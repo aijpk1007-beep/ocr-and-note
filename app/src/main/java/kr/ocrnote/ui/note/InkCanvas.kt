@@ -157,7 +157,18 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     }
 }
 
+private class ElementGesture(
+    val down: PointerInputChange, val page: Page, val target: Element?, val handle: Int?, val consume: Boolean,
+    val wasSelected: Boolean, val density: Float,
+) {
+    var distance = 0f
+    fun track(position: Offset) {
+        distance = maxOf(distance, (position - down.position).getDistance() / density)
+    }
+}
+
 internal class PageInk {
+    private var moving by mutableStateOf<Element?>(null)
     private var live by mutableStateOf<Session?>(null)
     private var sideButton = false
     private var canceled = false
@@ -176,6 +187,7 @@ internal class PageInk {
             try {
                 awaitPointerEventScope {
                     var writing: PointerId? = null
+                    var gesture: ElementGesture? = null
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val pen = event.changes.firstOrNull { it.isPen() && it.pressed }
@@ -183,32 +195,76 @@ internal class PageInk {
                         if (writing != null && finger && event.changes.count { it.pressed } > 1) {
                             live = null
                             writing = null
+                            moving = null
+                            gesture = null
                             continue
                         }
                         val start = pen ?: event.changes.singleOrNull()?.takeIf {
-                            (model.ink.finger || model.ink.lasso || model.ink.shapes) && it.type == PointerType.Touch && !it.isConsumed
+                            it.type == PointerType.Touch && !it.isConsumed
                         }
                         if (start != null && start.changedToDownIgnoreConsumed()) {
                             writing = start.id
                             live = null
+                            moving = null
+                            gesture = null
                             model.ink.panel = false
-                            model.selected = null
-                            focus.clearFocus()
                             val sheet = model.document?.sheets?.find { it.page.id == pageId }
-                            if (sheet != null && !model.busy && model.importing == null && model.writable(sheet)) {
+                            if (sheet != null && !model.busy && model.importing == null) {
                                 val erase = model.ink.erasing || start.type == PointerType.Eraser || sideButton
-                                val selection = model.picked?.takeIf { model.ink.lasso && !erase &&
-                                    it.pageId == sheet.page.id && it.layerId == sheet.activeId }?.items
                                 val point = InkPoint(transform.points(start.position.x), transform.points(start.position.y))
-                                val handle = selection?.bounds?.handle(point, transform.points(16.dp.toPx()))
-                                if (handle == null) model.picked = null
-                                live = Session(sheet, model.ink, erase, selection, handle)
+                                val draw = pen != null || model.ink.finger || model.ink.lasso || model.ink.shapes
+                                if (!model.ink.lasso && !model.ink.shapes && !sideButton && start.type != PointerType.Eraser) {
+                                    val visible = sheet.layers.filter { it.visible }
+                                    val selected = sheet.elements.find { e ->
+                                        e.id == model.selected && visible.any { it.id == e.layerId }
+                                    }
+                                    val grip = selected?.box?.elementHandle(point, transform, density)
+                                    val target = if (grip != null) selected else if (erase && draw) null else
+                                        visible.asReversed().firstNotNullOfOrNull { layer ->
+                                            sheet.elements.filter { it.layerId == layer.id && it.box.containsPoint(point) }
+                                                .maxByOrNull { it.z }
+                                        }
+                                    gesture = ElementGesture(start, sheet.page, target, grip, draw || grip != null,
+                                        selected != null, density)
+                                    if (grip == null && draw) model.selected = null
+                                } else model.selected = null
+                                focus.clearFocus()
+                                model.editing = null
+                                if (draw && gesture?.handle == null && model.writable(sheet)) {
+                                    val selection = model.picked?.takeIf { model.ink.lasso && !erase &&
+                                        it.pageId == sheet.page.id && it.layerId == sheet.activeId }?.items
+                                    val handle = selection?.bounds?.handle(point, transform.points(16.dp.toPx()))
+                                    if (handle == null) model.picked = null
+                                    live = Session(sheet, model.ink, erase, selection, handle)
+                                }
                             }
                         }
                         val change = event.changes.find { it.id == writing } ?: continue
                         // Compose dispatches a consumed synthetic up on Android ACTION_CANCEL.
                         val interrupted = canceled || (!change.pressed && change.isConsumed)
-                        event.changes.forEach { it.consume() }
+                        val action = gesture
+                        if (action?.consume != false) event.changes.forEach { it.consume() }
+                        if (action != null && !interrupted) {
+                            change.historical.forEach { action.track(it.position) }
+                            action.track(change.position)
+                            val target = action.target
+                            if (action.handle != null && target != null && action.distance > 8f) {
+                                val page = action.page
+                                val delta = change.position - action.down.position
+                                val drag = target.box.drag(action.handle, transform.points(delta.x),
+                                    transform.points(delta.y), page.width, page.height)
+                                moving = Picked(elements = listOf(target)).transform(drag).elements.single()
+                                if (!change.pressed) model.replaceElement(pageId, target, moving)
+                            } else if (!change.pressed && isElementTap(action.distance, change.uptimeMillis - action.down.uptimeMillis)
+                                && (target != null || action.wasSelected)) {
+                                live = null
+                                model.selected = target?.id
+                                if (action.handle != null && target?.type == BlockType.TEXT) {
+                                    val origin = Offset(transform.screen(target.x), transform.screen(target.y))
+                                    model.editing = NotesModel.TextEdit(target.id, action.down.position - origin)
+                                }
+                            }
+                        }
                         val session = live
                         if (session != null && !interrupted) {
                             val pressure = if (change.isPen()) change.pressure.coerceIn(0f, 1f) else .5f
@@ -222,6 +278,8 @@ internal class PageInk {
                         }
                         if (!change.pressed || interrupted) {
                             live = null
+                            moving = null
+                            gesture = null
                             writing = null
                         }
                     }
@@ -242,7 +300,12 @@ internal class PageInk {
             }
         }
         val preview = current?.preview
-        val sheet = if (preview != null && picked != null) original.replacePicked(picked, preview) else original
+        val drag = moving
+        val sheet = when {
+            drag != null -> original.copy(elements = original.elements.map { if (it.id == drag.id) drag else it })
+            preview != null && picked != null -> original.replacePicked(picked, preview)
+            else -> original
+        }
         val strokes = current?.changed ?: sheet.strokes
         val cache = remember { mutableMapOf<String, Pair<Stroke, Trace>>() }
         val traces = remember(strokes) {
@@ -283,7 +346,7 @@ internal class PageInk {
                         this.color = color.toArgb()
                     })
                 }
-                (preview ?: picked)?.bounds?.let { box ->
+                (drag?.box ?: (preview ?: picked)?.bounds)?.let { box ->
                     drawRect(color, Offset(box.x, box.y), androidx.compose.ui.geometry.Size(box.w, box.h),
                         style = Outline(weight, pathEffect = PathEffect.dashPathEffect(floatArrayOf(weight * 4, weight * 2))))
                     for (corner in box.corners()) {

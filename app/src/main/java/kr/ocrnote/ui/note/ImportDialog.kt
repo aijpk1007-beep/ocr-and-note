@@ -58,7 +58,8 @@ internal fun ImportDialog(model: NotesModel) {
                 if (cancelable) SmallAction("취소") { model.cancelImport() }
                 if (step is ImportStep.Crop) {
                     SmallAction("전체") { step.box = PixelBox(0, 0, step.source.width, step.source.height) }
-                    SmallAction("다음") { model.importing = ImportStep.Options(step) }
+                    if (step.target != null) SmallAction("자르기") { model.insert(step, ImportMode.IMAGE) }
+                    else SmallAction("다음") { model.importing = ImportStep.Options(step) }
                 }
             }
             when (step) {

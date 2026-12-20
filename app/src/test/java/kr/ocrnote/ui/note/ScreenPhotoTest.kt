@@ -225,7 +225,7 @@ class ScreenPhotoTest {
         }
     }
 
-    @Test fun inkScreens() {
+    private fun exampleSheet(): Pair<Note, Sheet> {
         start()
         val note = Note(title = "벡터와 방향", paper = Paper.GRID)
         val base = note.sheet(0)
@@ -247,6 +247,76 @@ class ScreenPhotoTest {
             x = 48f, y = 62f, w = 490f, h = 28f, text = "두 점을 연결하고 방향을 표시해 보세요.")
         ui.runOnIdle { model.open(newBook = Document(note, listOf(base.copy(elements = listOf(image, label))))) }
         ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        return note to base.copy(elements = listOf(image, label))
+    }
+
+    @Test fun elementActions() {
+        val (_, sheet) = exampleSheet()
+        val (image, label) = sheet.elements
+        fun page() = model.document!!.sheets.single()
+        fun picture() = page().elements.single { it.type == BlockType.IMAGE }
+        val photo = ui.onNode(hasContentDescription("사진") and !hasClickAction())
+        val bounds = photo.fetchSemanticsNode().boundsInRoot
+        val text = ui.onNodeWithText(label.text).fetchSemanticsNode().boundsInRoot.center
+        stylus(text)
+        photos("text-selection", "글 수정")
+        stylus(text)
+        ui.onNode(isFocused() and hasSetTextAction()).assertExists()
+        ui.onNodeWithText("잘라내기").performClick()
+        ui.runOnIdle {
+            check(page().elements.single() == image && model.clipboard?.elements == listOf(label))
+            model.replay(true)
+        }
+        stylus(bounds.center)
+        photos("image-selection", "글자로 읽기")
+        stylus(bounds.bottomRight, bounds.bottomRight - Offset(100f, 50f))
+        ui.runOnIdle {
+            check(picture().w < image.w && page().strokes.isEmpty())
+            model.replay(true)
+        }
+        stylus(bounds.center)
+        stylus(bounds.center, bounds.center + Offset(0f, 60f))
+        ui.runOnIdle { check(picture().y > image.y && page().strokes.isEmpty()) }
+        stylus(bounds.bottomCenter + Offset(0f, 180f))
+        ui.runOnIdle {
+            check(model.selected == null && page().strokes.isEmpty())
+            model.replay(true)
+        }
+        ui.onNodeWithText("자르기").assertDoesNotExist()
+        photo.performTouchInput { click() }
+        ui.onNodeWithText("자르기").performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); check(model.importing !is ImportStep.Failure); model.importing is ImportStep.Crop }
+        ui.runOnIdle {
+            (model.importing as ImportStep.Crop).box = kr.ocrnote.core.note.PixelBox(0, 0, 200, 100)
+        }
+        ui.onNode(hasText("자르기") and hasAnyAncestor(isDialog())).performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); check(model.importing !is ImportStep.Failure); model.importing == null }
+        ui.runOnIdle {
+            check(picture().w == image.w / 2 && picture().imagePath != image.imagePath)
+            check(model.store.image(image.imagePath!!).exists())
+            model.replay(true)
+            check(picture() == image)
+            model.pictureAction(image, true) { bitmap ->
+                check(bitmap.width == 400)
+                kr.ocrnote.core.scan.OcrPage(listOf(kr.ocrnote.core.scan.OcrBlock(listOf("인식한 글"))))
+            }
+        }
+        ui.waitUntil(10000) { ui.waitForIdle(); check(model.importing !is ImportStep.Failure); model.importing == null }
+        ui.runOnIdle {
+            val added = page().elements.last()
+            check(added.text == "인식한 글" && added.y > image.y + image.h)
+        }
+        ui.onNodeWithText("삭제").performScrollTo().performClick()
+        ui.runOnIdle {
+            check(page().elements.size == 2)
+            model.replay(true)
+            check(page().elements.size == 3)
+        }
+    }
+
+    @Test fun inkScreens() {
+        val (note, base) = exampleSheet()
+        val label = base.elements.last()
         val photo = ui.onNode(hasContentDescription("사진") and !hasClickAction())
         fun strokes() = model.document!!.sheets.single().strokes
         fun click(label: String) = ui.onNodeWithContentDescription(label).performClick()

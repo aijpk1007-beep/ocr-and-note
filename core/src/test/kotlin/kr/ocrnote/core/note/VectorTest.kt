@@ -5,6 +5,20 @@ import org.junit.jupiter.api.Test
 import kotlin.math.*
 
 class VectorTest {
+    @Test fun elementInput() {
+        assertTrue(isElementTap(8f, 300))
+        assertFalse(isElementTap(8.1f, 30))
+        assertFalse(isElementTap(0f, 301))
+        val box = PaperBox(50f, 50f, 200f, 100f)
+        for (zoom in listOf(1f, 5f)) {
+            val scale = PageScale(zoom)
+            assertEquals(0, box.elementHandle(InkPoint(50f - 48f / zoom, 50f), scale, 2f))
+            assertNull(box.elementHandle(InkPoint(50f - 49f / zoom, 50f), scale, 2f))
+            assertEquals(-1, box.elementHandle(InkPoint(150f, 100f), scale, 2f))
+        }
+        assertEquals(PaperBox(100f, 50f, 150f, 50f), box.crop(PixelBox(25,0,100,25),100,50))
+        assertEquals(PaperBox(50f, 166f, 200f, LINE), box.textBelow("한글"))
+    }
     @Test fun concaveSelectionAndRatio() {
         fun p(x: Int, y: Int) = InkPoint(x.toFloat(), y.toFloat())
         val lasso = Lasso(listOf(p(0,0), p(10,0), p(10,10), p(5,5), p(0,10)))

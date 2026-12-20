@@ -94,3 +94,25 @@ fun pageIndices(input: String, count: Int): List<Int>? {
     }
     return pages.toList()
 }
+
+fun isElementTap(maxDistanceDp: Float, elapsedMillis: Long) =
+    maxDistanceDp <= 8f && elapsedMillis in 0..300
+
+fun PaperBox.elementHandle(point: InkPoint, scale: PageScale, density: Float): Int? {
+    val radius = scale.points(24f * density)
+    val corners = corners()
+    return corners.indices.filter {
+        kotlin.math.abs(point.x - corners[it].x) <= radius &&
+            kotlin.math.abs(point.y - corners[it].y) <= radius
+    }.minByOrNull { hypot(point.x - corners[it].x, point.y - corners[it].y) }
+        ?: (-1).takeIf { containsPoint(point) }
+}
+
+fun PaperBox.containsPoint(point: InkPoint) = point.x in x..x + w && point.y in y..y + h
+
+fun PaperBox.crop(box: PixelBox, width: Int, height: Int) = PaperBox(
+    x + w * box.left / width, y + h * box.top / height,
+    w * (box.right - box.left) / width, h * (box.bottom - box.top) / height,
+)
+
+fun PaperBox.textBelow(text: String) = PaperBox(x, y + h + 16f, w, textHeight(text, w))

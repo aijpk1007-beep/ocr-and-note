@@ -49,6 +49,28 @@ class NoteStoreTest {
         } finally { db.close() }
     }
 
+    @Test fun repeatedCropsKeepOriginalUntilPictureIsRemoved() {
+        val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val bytes = byteArrayOf(1, 2, 3)
+            val path = bytes.inputStream().use(store::copyImage)
+            val blank = Document(Note(title = "원본"))
+            fun save(value: String) = store.save(blank.insert(0, listOf(Content(path = value))).first)
+            save(path)
+            val crop = store.copyCrop(path, byteArrayOf(2, 3).inputStream())
+            save(crop)
+            val next = store.copyCrop(crop, byteArrayOf(3).inputStream())
+            save(next)
+            val reopened = NoteStore(db, context.filesDir)
+            val original = reopened.image("$next.original")
+            assertArrayEquals(bytes, original.readBytes())
+            assertFalse(reopened.image("$crop.original").exists())
+            reopened.delete(blank.note.id)
+            assertFalse(original.exists())
+        } finally { db.close() }
+    }
+
     @Test fun cutImageSurvivesAutosaveAndUndo() {
         val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java).allowMainThreadQueries().build()
         try {

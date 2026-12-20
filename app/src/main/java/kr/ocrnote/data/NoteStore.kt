@@ -10,8 +10,38 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
     private val cacheDir: File? = null, private val keep: (String) -> Boolean = { false }) {
     private val undoImages = java.util.concurrent.ConcurrentHashMap<String, File>()
 
+    // A crop and its original share a lifetime, including undo and clipboard retention.
+    private val File.original get() = File(parentFile, "$name.original")
+
+    private fun File.deletePicture() {
+        original.delete()
+        delete()
+    }
+
+    private fun File.movePicture(target: File): Boolean {
+        if (!renameTo(target)) return false
+        if (original.exists() && !original.renameTo(target.original)) {
+            check(target.renameTo(this))
+            return false
+        }
+        return true
+    }
+
+    internal fun copyCrop(source: String, input: InputStream): String {
+        val path = copyImage(input)
+        val crop = image(path)
+        try {
+            val previous = image(source)
+            (previous.original.takeIf { it.exists() } ?: previous).copyTo(crop.original)
+            return path
+        } catch (e: Exception) {
+            crop.deletePicture()
+            throw e
+        }
+    }
+
     fun clearUndoImages() {
-        undoImages.values.forEach { it.delete() }
+        undoImages.values.forEach { it.deletePicture() }
         undoImages.clear()
     }
 
@@ -21,8 +51,8 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         val file = image(path)
         if (cacheDir != null && keep(path) && file.exists()) {
             val backup = File(cacheDir, "undo-" + UUID.randomUUID())
-            if (file.renameTo(backup)) undoImages[path] = backup
-        } else file.delete()
+            if (file.movePicture(backup)) undoImages[path] = backup
+        } else file.deletePicture()
     }
 
     private fun restoreImages(sheets: List<Sheet>) {
@@ -30,11 +60,11 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         for (sheet in sheets) for (element in sheet.elements) {
             val path = element.imagePath ?: continue
             val backup = undoImages[path] ?: continue
-            check(backup.renameTo(File(filesDir, path)))
+            check(backup.movePicture(File(filesDir, path)))
             undoImages.remove(path)
         }
         for ((path, file) in undoImages) {
-            if (!keep(path) && undoImages.remove(path, file)) file.delete()
+            if (!keep(path) && undoImages.remove(path, file)) file.deletePicture()
         }
     }
 

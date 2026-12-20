@@ -12,6 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kr.ocrnote.core.note.ShapeKind
 import kr.ocrnote.data.InkTool
+import kr.ocrnote.data.Element
+import kr.ocrnote.data.BlockType
+import kr.ocrnote.data.Sheet
 import kr.ocrnote.ui.*
 
 @Composable
@@ -96,6 +99,35 @@ internal fun SelectionTools(model: NotesModel) {
                     }
                 }
                 null -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ElementTools(model: NotesModel, sheet: Sheet, e: Element, modifier: Modifier) {
+    var layers by remember { mutableStateOf(false) }
+    val text = e.type == BlockType.TEXT
+    Panel(modifier) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            if (text) {
+                SmallAction("글 수정") { model.editing = NotesModel.TextEdit(e.id) }
+            } else {
+                SmallAction("자르기") { model.pictureAction(e, false) }
+                SmallAction("글자로 읽기") { model.pictureAction(e, true) }
+            }
+            SmallAction("복사") { model.duplicate(e.id) }
+            if (text) SmallAction("잘라내기") { model.replaceElement(sheet.page.id, e, null, cut = true) }
+            SmallAction("삭제") { model.replaceElement(sheet.page.id, e, null) }
+            SmallAction("앞으로") { model.edit(e.id) { it.copy(z = Int.MAX_VALUE) } }
+            SmallAction("뒤로") { model.edit(e.id) { it.copy(z = -1) } }
+            SmallAction("다른 층으로 옮기기", sheet.layers.size > 1) { layers = !layers }
+        }
+        if (layers) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            for (layer in sheet.layers.filter { it.id != e.layerId }) {
+                SmallAction(layer.name + if (layer.visible) "" else " (숨김)") {
+                    model.replaceElement(sheet.page.id, e, e.copy(layerId = layer.id, z = sheet.nextZ(layer.id)))
+                }
             }
         }
     }
