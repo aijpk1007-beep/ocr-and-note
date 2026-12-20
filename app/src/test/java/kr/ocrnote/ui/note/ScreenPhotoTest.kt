@@ -58,10 +58,13 @@ class ScreenPhotoTest {
             runBlocking(Dispatchers.IO) { model.store.save(Document(note)) }
             ui.onNodeWithContentDescription("더보기").performClick()
             ui.onNodeWithText("묶음 만들기").performClick()
+            // 빈 묶음의 저장과 화면 반영이 끝나야 공책 추가를 받을 수 있다.
+            val summary = ui.onNode(hasText("요약") and hasClickAction() and isEnabled())
             ui.waitUntil(10000) {
-                ui.onAllNodes(hasText("요약") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                ui.waitForIdle()
+                model.links.exists && !model.busy && summary.isDisplayed()
             }
-            ui.onNodeWithText("요약").performClick()
+            summary.performClick()
         }
         ui.waitUntil(5000) { ui.waitForIdle(); !model.busy }
         check(model.error == null) { model.error.orEmpty() }
