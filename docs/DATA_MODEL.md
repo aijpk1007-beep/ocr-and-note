@@ -47,3 +47,13 @@ Note (id, title, createdAt, updatedAt, cover, paper, folderId?)
 - `pdfs/<pdfId>/<pdfPage>.boxes`가 없으면 추출 전, 0바이트면 글자 없음이다. 임시 파일을 다 쓴 뒤 이름을 바꾼다.
 - DataOutputStream 순서는 글자 수와 글자 상자들, 줄 수와 각 줄의 데이터다. 각 줄은 줄 상자, 단어 수, 단어 상자들로 구성한다. 개수는 Int다.
 - 상자는 UTF-8 바이트 길이(Int), UTF-8 글자, 왼쪽·위·오른쪽·아래(Float) 순이다. 원점은 회전된 쪽의 왼쪽 위이며 단위는 pt다.
+
+## 교재 묶음과 연결 • [Room 7](../app/schemas/kr.ocrnote.data.NoteDatabase/7.json)
+
+6→7 이전은 두 테이블과 공책별 조회용 인덱스를 만들고 Element에 nullable 열 9개를 추가한다. 기존 요소의 연결 열은 모두 null이다. 기존 공책·쪽·층·필기와 PDF 파일 및 경로는 그대로 둔다.
+
+- StudyBundle(bookId, createdAt)의 기본 키는 교재 Note.id다. 교재 한 권에 묶음 하나를 두고 교재 제목을 공유한다.
+- Member(bookId, noteId, color, position)는 묶음과 공책의 ID 쌍을 기본 키로 쓴다. color는 ARGB 정수이고 position은 탭 순서다. 교재나 공책을 삭제하면 해당 소속도 삭제한다. 묶음에서 빼기는 소속만 지워 공책 내용과 기존 원문 링크를 유지한다.
+- Element 하나에 SourceLink 하나를 선택적으로 저장한다. 연결 ID는 Element.id이며 대상 공책과 쪽은 Layer와 Page로 찾는다. 링크만 넣은 경우에는 빈 TEXT 요소도 저장한다. 요소를 지우거나 실행 취소하면 연결도 함께 삭제·복원한다.
+- src_bookId와 src_pageId는 교재와 쪽 ID다. src_number는 연결 당시 1부터 센 쪽 번호다. 쪽 삽입 뒤에도 원래 쪽 ID를 따라간다. 전체 저장 시 쪽을 다시 쓰므로 원문 쪽에는 삭제 연쇄를 걸지 않는다.
+- src_left, src_top, src_right, src_bottom은 회전 적용 후 왼쪽 위를 원점으로 너비·높이 각각에 대해 0~1로 정규화한 영역이다. src_label은 수정할 수 있는 칩 이름이고 src_createdAt은 생성 시각(Unix 밀리초)이다.

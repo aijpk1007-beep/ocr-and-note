@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
 import androidx.room.Room
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
@@ -36,12 +37,97 @@ internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
     result
 }
 
-class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration).build()
+class NotesModel private constructor(app: Application, private val state: SavedStateHandle,
+    private val parent: NotesModel?) : AndroidViewModel(app) {
+    constructor(app: Application, state: SavedStateHandle) : this(app, state, null)
+    private val db: NoteDatabase = parent?.db ?: Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration).build()
     val books = db.notes().books()
     val folders = db.notes().folders()
     var folder by mutableStateOf(state.get<String>("folder"))
         private set
+
+    internal val tabs = db.notes().tabs()
+    internal val bundles = db.notes().bundles()
+    internal var paired by mutableStateOf(false)
+    internal val links = LinkSession(this)
+    private val children = androidx.lifecycle.ViewModelStore()
+    internal val partner by lazy {
+        val factory = androidx.lifecycle.viewmodel.viewModelFactory {
+            initializer { NotesModel(getApplication(), SavedStateHandle(), this@NotesModel) }
+        }
+        androidx.lifecycle.ViewModelProvider(children, factory)[NotesModel::class.java]
+    }
+
+    internal fun manage(member: Member? = null, remove: Boolean = false, new: Note? = null) =
+        perform("묶음을 저장할 수 없습니다.") {
+            val id = document!!.note.id
+            withContext(Dispatchers.IO) {
+                db.runInTransaction {
+                    db.notes().create(StudyBundle(id))
+                    if (new != null) store.save(Document(new))
+                    if (member != null) {
+                        if (remove) db.notes().remove(member) else db.notes().put(member)
+                    }
+                }
+            }
+        }
+
+    internal fun switchTo(id: String?, page: String? = null) = perform("공책을 열 수 없습니다.") {
+        timer?.cancel()
+        persist()
+        val next = withContext(Dispatchers.IO) { id?.let(store::load) }
+        clearSelection()
+        editing = null
+        zoom = 1f
+        current = next?.sheets?.indexOfFirst { it.page.id == page }?.coerceAtLeast(0) ?: 0
+        scrollTo = current
+        saved = next
+        document = next
+        if (parent == null) state["noteId"] = id
+    }
+
+    internal suspend fun source(link: SourceLink): Sheet? {
+        document?.sheets?.find { it.page.id == link.pageId }?.let { return it }
+        return withContext(Dispatchers.IO) {
+            db.runInTransaction<Sheet?> { db.notes().page(link.pageId)?.let(store::readSheet) }
+        }
+    }
+
+    internal fun connect(target: DropTarget, link: SourceLink, bitmap: Bitmap?, read: Boolean) =
+        perform("연결을 만들 수 없습니다.") {
+            val doc = document ?: return@perform
+            val sheet = doc.sheets.first { it.page.id == target.page }
+            if (!writable(sheet)) return@perform
+            val app = getApplication<Application>()
+            val text = if (!read || bitmap == null) "" else withContext(Dispatchers.Default) {
+                try {
+                    selectRegion(bitmap, PixelBox(0,0,bitmap.width,bitmap.height), ImportMode.TEXT) {
+                        recognizePage(app, it, {}, {})
+                    }.texts.joinToString("\n")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Keep the original region accessible when local recognition is unavailable.
+                    ""
+                }
+            }
+            if (read && text.isBlank()) error = "글자를 인식하지 못해 링크만 넣었습니다."
+            val path = if (bitmap == null || read) null else withContext(Dispatchers.IO) {
+                app.withImportFile { file ->
+                    file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                    file.inputStream().use(store::copyImage)
+                }
+            }
+            val box = linkPlacement(target.at, sheet.page.width, sheet.page.height, text,
+                if (path == null) null else bitmap!!.width.toFloat() / bitmap.height)
+            val element = Element(layerId = sheet.activeId, z = sheet.nextZ(),
+                type = if (path == null) BlockType.TEXT else BlockType.IMAGE,
+                x = box.x, y = box.y, w = box.w, h = box.h, text = text, imagePath = path,
+                link = link.copy(label = link.label.ifBlank { text.take(18).ifBlank { "연결" } }))
+            val edit = Edit.Group(sheet.page.id, sheet.activeId, Picked(), Picked(elements = listOf(element)), sheet.activeId)
+            history.record(edit)
+            replaceSheet(doc, edit.apply(sheet, false))
+        }
 
     fun enter(id: String?) {
         folder = id
@@ -67,7 +153,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         withContext(Dispatchers.IO) { withCover(note) { store.update(it.copy(updatedAt = System.currentTimeMillis())) } }
     }
 
-    val store = NoteStore(db, app.filesDir, app.cacheDir) { path ->
+    val store: NoteStore = parent?.store ?: NoteStore(db, app.filesDir, app.cacheDir) { path ->
         clipboard?.elements?.any { it.imagePath == path } == true || histories.values.any { it.keeps(path) }
     }
     internal val export = NoteExport(app, viewModelScope, store, state)
@@ -77,9 +163,9 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    internal val ink = InkSettings(app)
+    internal val ink: InkSettings = parent?.ink ?: InkSettings(app)
     internal val recognized = android.util.LruCache<String, List<List<PdfBox>>>(16)
-    private val histories = java.util.concurrent.ConcurrentHashMap<String, EditHistory>()
+    private val histories: java.util.concurrent.ConcurrentHashMap<String, EditHistory> = parent?.histories ?: java.util.concurrent.ConcurrentHashMap<String, EditHistory>()
     internal val history get() = histories.getOrPut(checkNotNull(document).note.id) { EditHistory() }
     private var timer: Job? = null
     private val writes = Mutex()
@@ -494,6 +580,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         val old = sheet.elements.first { it.id == id }
         if (sheet.layers.none { it.id == old.layerId && it.visible }) return
         val next = transform(old)
+        if (next == null && old.link != null) return replaceElement(sheet.page.id, old, null)
         if (next == null) history.forget {
             it is Edit.Move && it.before.id == id || it is Edit.Group && (id in it.before.ids || id in it.after.ids)
         }
@@ -585,6 +672,14 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     }
 
     fun close() = perform("저장하지 못했습니다. 다시 시도해 주세요.") {
+        if (paired) {
+            if (partner.busy) return@perform
+            partner.persist()
+            partner.document = null
+            partner.saved = null
+            paired = false
+        }
+        links.reset()
         timer?.cancel()
         persist(discardEmpty = true)
         state.remove<String>("noteId")
@@ -603,6 +698,8 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     override fun onCleared() {
         viewModelScope.launch(NonCancellable + renderer.worker) { renderer.release() }
         releasePdf()
+        children.clear()
+        if (parent != null) return
         store.clearUndoImages()
         db.close()
     }

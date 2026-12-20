@@ -82,3 +82,19 @@ object PdfMigration : Migration(5, 6) {
         db.execSQL("ALTER TABLE Page ADD COLUMN bookmark TEXT")
     }
 }
+
+object LinkMigration : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE StudyBundle(bookId TEXT NOT NULL PRIMARY KEY, createdAt INTEGER NOT NULL,
+            FOREIGN KEY(bookId) REFERENCES Note(id) ON DELETE CASCADE)""")
+        db.execSQL("""CREATE TABLE Member(bookId TEXT NOT NULL, noteId TEXT NOT NULL, color INTEGER NOT NULL,
+            position INTEGER NOT NULL, PRIMARY KEY(bookId,noteId),
+            FOREIGN KEY(bookId) REFERENCES StudyBundle(bookId) ON DELETE CASCADE,
+            FOREIGN KEY(noteId) REFERENCES Note(id) ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_Member_noteId ON Member(noteId)")
+        for (column in listOf("bookId TEXT", "pageId TEXT", "number INTEGER", "left REAL", "top REAL",
+            "right REAL", "bottom REAL", "label TEXT", "createdAt INTEGER")) {
+            db.execSQL("ALTER TABLE Element ADD COLUMN src_$column")
+        }
+    }
+}

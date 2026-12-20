@@ -55,6 +55,7 @@ data class Element(
     val x: Float, val y: Float, val w: Float, val h: Float,
     val text: String = "", val imagePath: String? = null,
     @ColumnInfo(defaultValue = "1.0") val textScale: Float = 1f,
+    @Embedded(prefix = "src_") val link: SourceLink? = null,
 )
 
 enum class InkTool { PEN, HIGHLIGHTER, SHAPE }
@@ -76,6 +77,16 @@ data class Summary(@Embedded val note: Note, val preview: String?, val picture: 
 
 @Dao
 interface NoteDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE) fun create(bundle: StudyBundle)
+    @Upsert fun put(member: Member)
+    @Delete fun remove(member: Member)
+    @Query("SELECT * FROM StudyBundle") fun bundles(): Flow<List<StudyBundle>>
+    @Query("""SELECT m.*, n.title, (SELECT count(*) FROM Element e JOIN Layer l ON e.layerId=l.id
+        JOIN Page p ON p.id=l.pageId WHERE p.noteId=m.noteId AND e.src_bookId=m.bookId) AS total
+        FROM Member m JOIN Note n ON n.id=m.noteId ORDER BY m.position""")
+    fun tabs(): Flow<List<TabInfo>>
+    @Query("SELECT * FROM Page WHERE id=:id") fun page(id: String): Page?
+    @Query("SELECT EXISTS(SELECT 1 FROM Member WHERE noteId=:id)") fun isMember(id: String): Boolean
     @Query("SELECT DISTINCT pdfId FROM Page WHERE noteId=:id AND pdfId IS NOT NULL") fun sources(id: String): List<String>
     @Query("SELECT EXISTS(SELECT 1 FROM Page WHERE pdfId=:id)") fun referencesPdf(id: String): Boolean
     @Query("SELECT * FROM Folder ORDER BY position, createdAt") fun folders(): Flow<List<Folder>>
@@ -125,7 +136,23 @@ interface NoteDao {
 }
 
 @TypeConverters(InkConverter::class)
-@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class], version = 6, exportSchema = true)
+@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class, StudyBundle::class, Member::class], version = 7, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
 }
+
+@Entity(foreignKeys = [ForeignKey(Note::class, ["id"], ["bookId"], onDelete = ForeignKey.CASCADE)])
+data class StudyBundle(@PrimaryKey val bookId: String, val createdAt: Long = System.currentTimeMillis())
+
+@Entity(primaryKeys = ["bookId", "noteId"], indices = [Index("noteId")], foreignKeys = [
+    ForeignKey(StudyBundle::class, ["bookId"], ["bookId"], onDelete = ForeignKey.CASCADE),
+    ForeignKey(Note::class, ["id"], ["noteId"], onDelete = ForeignKey.CASCADE)])
+data class Member(val bookId: String, val noteId: String, val color: Int, val position: Int)
+
+data class SourceLink(
+    val bookId: String, val pageId: String, val number: Int,
+    val left: Float, val top: Float, val right: Float, val bottom: Float,
+    val label: String, val createdAt: Long = System.currentTimeMillis(),
+)
+
+data class TabInfo(@Embedded val member: Member, val title: String, val total: Int)

@@ -33,9 +33,117 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "ko-rKR-w390dp-h844dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenPhotoTest {
-    @Test
-    @Config(sdk = [35])
-    fun textbook() {
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
+    fun linksLandscape() = links("land")
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw800dp-w800dp-h1200dp-port-mdpi")
+    fun linksPortrait() = links("port")
+
+    @Test @Config(sdk=[35])
+    fun linksPhone() = links("phone")
+
+    private fun links(device: String) {
+        openTextbook()
+        val page = model.document!!.sheets.first().page
+        val note = Note(title="요약",paper=Paper.LINED)
+        ui.runOnIdle {
+            val sheet = model.document!!.sheets.first()
+            model.commitInk(page.id,sheet.activeId,emptyList(),listOf(Stroke(layerId=sheet.activeId,
+                z=0,tool=InkTool.HIGHLIGHTER,color=Color.YELLOW,width=24f,
+                points=kr.ocrnote.core.note.InkPoints(listOf(kr.ocrnote.core.note.InkPoint(130f,115f),
+                    kr.ocrnote.core.note.InkPoint(330f,115f))))))
+            if (device != "phone") model.manage(Member(page.noteId,note.id,Color.BLUE,0),new=note)
+        }
+        if (device == "phone") {
+            runBlocking(Dispatchers.IO) { model.store.save(Document(note)) }
+            ui.onNodeWithContentDescription("더보기").performClick()
+            ui.onNodeWithText("묶음 만들기").performClick()
+            ui.waitUntil(10000) {
+                ui.onAllNodes(hasText("요약") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithText("요약").performClick()
+        }
+        ui.waitUntil(5000) { ui.waitForIdle(); !model.busy }
+        check(model.error == null) { model.error.orEmpty() }
+        ui.waitUntil(15000) { ui.waitForIdle(); model.links.members.isNotEmpty() && !model.busy }
+        if (device == "phone") {
+            ui.onNodeWithText("색 바꾸기").performClick()
+            ui.onNodeWithContentDescription("초록").performClick()
+            ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.links.members.single().member.color == kr.ocrnote.ui.PaperColors.palette[3] }
+            ui.onNodeWithText("나란히 보기").performClick()
+        } else ui.runOnIdle { model.links.pair(model,true) }
+        ui.waitUntil(15000) { ui.waitForIdle(); model.partner.document != null && model.links.surfaces.isNotEmpty() }
+        ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
+        photos("links-$device-pair","요약 · 0")
+        val partner = model.partner
+        val target = partner.document!!.sheets.first().page
+        val source = ui.onNodeWithTag(page.id)
+        ui.onNodeWithText("영역 선택").performClick()
+        val bounds = source.fetchSemanticsNode().boundsInRoot
+        val dest = ui.onNodeWithTag(target.id).fetchSemanticsNode().boundsInRoot
+        val start = Offset(bounds.width*.04f,bounds.width*.13f)
+        val end = Offset(bounds.width*.72f,bounds.width*.27f)
+        source.performTouchInput { swipe(start,end) }
+        check(model.links.area != null)
+        val mid = (start+end)/2f
+        val point = dest.topLeft + Offset(dest.width*.10f,dest.height*.24f) - bounds.topLeft
+        source.performTouchInput { down(mid); moveTo((mid+point)/2f) }
+        check(model.links.drag != null)
+        photos("links-$device-drag","요약 · 0")
+        source.performTouchInput { moveTo(point); up() }
+        ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithText("링크만").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodes(hasText("그림으로") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        photos("links-$device-menu","그림으로")
+        ui.onNodeWithText(if (device == "port") "그림으로" else "링크만").performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); !partner.busy }
+        ui.runOnIdle { partner.flush() }
+        ui.waitUntil(15000) { ui.waitForIdle(); partner.document!!.sheets.first().elements.isNotEmpty() && partner.isSaved }
+        val e = partner.document!!.sheets.first().elements.single()
+        if (device == "port") {
+            check(e.imagePath != null)
+            ui.waitUntil(10000) { ui.onAllNodesWithText("사진 미리보기 없음").fetchSemanticsNodes().isEmpty() }
+            ui.onNodeWithText("사진 미리보기 없음").assertDoesNotExist()
+        }
+        val label = "교재 p.1 · ${e.link!!.label}"
+        photos("links-$device-chip",label)
+        ui.onNodeWithText(label).performClick()
+        ui.runOnIdle { check(model.links.flash != null); model.scrollTo=2 }
+        ui.waitUntil(15000) { ui.waitForIdle(); model.current == 2 }
+        ui.onNodeWithText(label).performClick()
+        ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithContentDescription("교재 원문").fetchSemanticsNodes().isNotEmpty() }
+        photos("links-$device-peek","교재 열기")
+        ui.onNodeWithText("교재 열기").performClick()
+        ui.waitUntil(15000) { ui.waitForIdle(); model.current == 0 }
+        if (device == "land") {
+            ui.runOnIdle { model.scrollTo=2; partner.addPage() }
+            ui.waitUntil(10000) { ui.waitForIdle(); model.current == 2 && partner.current == 1 }
+            ui.runOnIdle { rotate.value = true }
+            ui.waitForIdle()
+            val top = ui.onNodeWithTag(model.document!!.sheets[2].page.id).fetchSemanticsNode().boundsInRoot
+            val bottom = ui.onNodeWithTag(partner.document!!.sheets[1].page.id).fetchSemanticsNode().boundsInRoot
+            check(top.bottom <= bottom.top && model.current == 2 && partner.current == 1)
+            check(model.paired && partner.document!!.note.id == note.id)
+        }
+        ui.runOnIdle { partner.replaceElement(target.id,e,null); partner.flush() }
+        ui.waitUntil(15000) { ui.waitForIdle(); partner.isSaved }
+        check(runBlocking(Dispatchers.IO) { partner.store.load(note.id)!! }.sheets.first().elements.isEmpty())
+        ui.runOnIdle { partner.replay(true); partner.flush() }
+        ui.waitUntil(15000) { ui.waitForIdle(); partner.isSaved }
+        check(runBlocking(Dispatchers.IO) { partner.store.load(note.id)!! }.sheets.first().elements.single().link == e.link)
+        if (device == "phone") {
+            ui.runOnIdle { model.close() }
+            ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
+            ui.runOnIdle { model.open(note.id) }
+            ui.waitUntil(10000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(label).performClick()
+            ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("교재 원문").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("교재 열기").performClick()
+            ui.waitUntil(10000) { ui.waitForIdle(); model.document?.note?.id == page.noteId }
+            check(!model.paired && model.current == 0)
+        }
+    }
+
+    private fun openTextbook() {
         start()
         val context = host.context
         // Robolectric cannot detach an Android native file descriptor on the JVM.
@@ -78,6 +186,14 @@ class ScreenPhotoTest {
         ui.runOnIdle { model.bookPdf(uri) }
         ui.waitUntil(15000) { ui.onAllNodesWithText("1/8").fetchSemanticsNodes().isNotEmpty() || model.importing is ImportStep.Failure }
         check(model.document != null) { model.importing.toString() }
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun textbook() {
+        openTextbook()
+        val context = host.context
+        val uri = android.net.Uri.fromFile(File(context.cacheDir, "sample.pdf"))
         ui.runOnIdle {
             val sheet = model.document!!.sheets.first()
             model.bookmark(0, "복습할 부분")
@@ -149,6 +265,7 @@ class ScreenPhotoTest {
         ui.waitUntil(10000) { ui.onAllNodesWithText("5/9").fetchSemanticsNodes().isNotEmpty() }
     }
     @get:Rule val ui = createComposeRule()
+    private val rotate = mutableStateOf(false)
     private val dark = mutableStateOf(false)
     private lateinit var model: NotesModel
     private lateinit var host: android.view.View
@@ -172,7 +289,15 @@ class ScreenPhotoTest {
             OcrNoteTheme(dark.value) {
                 model = viewModel()
                 host = androidx.compose.ui.platform.LocalView.current
-                Surface { NotesScreen(model) }
+                val config = androidx.compose.ui.platform.LocalConfiguration.current
+                val screen = if (!rotate.value) config else android.content.res.Configuration(config).apply {
+                    orientation = android.content.res.Configuration.ORIENTATION_PORTRAIT
+                    screenWidthDp = config.screenHeightDp
+                    screenHeightDp = config.screenWidthDp
+                }
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides screen) {
+                    Surface { NotesScreen(model) }
+                }
             }
         }
     }
