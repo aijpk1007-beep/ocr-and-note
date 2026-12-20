@@ -112,7 +112,7 @@ private enum class ViewMode(val label: String) {
 private enum class Order(val label: String) { MODIFIED("수정일"), CREATED("만든 날"), TITLE("제목") }
 
 @Composable
-internal fun NoteList(model: NotesModel, scan: () -> Unit) {
+internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit) {
     val book = bookPicker(model)
     val pages by model.studyPages.collectAsStateWithLifecycle(emptyList())
     val tabs by model.tabs.collectAsStateWithLifecycle(emptyList())
@@ -140,6 +140,12 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
     val folder = folders.find { it.id == folderId }
     val back: (() -> Unit)? = if (folderId == null) null else ({ model.enter(null) })
     BackHandler(back != null) { model.enter(null) }
+    var reviewing by rememberSaveable { mutableStateOf(startReview) }
+    val due = dueReviews(model)
+    if (reviewing) {
+        ReviewScreen(model, due) { reviewing = false }
+        return
+    }
     if (creating) {
         NewBook(model) { creating = false }
         return
@@ -199,6 +205,11 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (folderId == null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Panel(Modifier.fillMaxWidth().clickable { reviewing = true }) {
+                            Row(Modifier.padding(12.dp)) { SectionTitle("오늘 복습 ${due.size}") }
+                        }
+                    }
                     if (books.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { Muted("최근", Modifier.padding(top = 8.dp)) }
                         item(span = { GridItemSpan(maxLineSpan) }) {

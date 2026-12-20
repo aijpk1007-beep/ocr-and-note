@@ -55,7 +55,7 @@ import kr.ocrnote.ui.scan.ScanScreen
 import java.io.File
 
 @Composable
-fun NotesScreen(model: NotesModel = viewModel()) {
+fun NotesScreen(model: NotesModel = viewModel(), startReview: Boolean = false) {
     var scanning by rememberSaveable { mutableStateOf(false) }
     if (scanning) {
         ScanScreen(onClose = { scanning = false })
@@ -71,7 +71,7 @@ fun NotesScreen(model: NotesModel = viewModel()) {
     BackHandler(enabled = doc != null || model.busy) { model.close() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         model.error?.let { Muted(it) }
-        if (doc == null) NoteList(model) { scanning = true }
+        if (doc == null) NoteList(model, startReview) { scanning = true }
         else StudyEditor(doc, model)
     }
 }
@@ -403,7 +403,7 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
 }
 
 @Composable
-internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boolean = false) {
+internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boolean = false, review: TapeReview? = null) {
     val page = sheet.page
     val scale = PageScale(with(LocalDensity.current) { width.toPx() } / page.width)
     val ink = remember(page.id) { PageInk() }
@@ -444,7 +444,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
             val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
             val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else
                 sheet.elements.find { it.id == model.selected }?.let { Picked(elements = listOf(it)) }
-            ink.Content(this, model, sheet, scale, picked ?: single) { e ->
+            ink.Content(this, model, sheet, scale, picked ?: single, review) { e ->
                 PaperElement(e, page, scale, model, preview, ink)
             }
         }

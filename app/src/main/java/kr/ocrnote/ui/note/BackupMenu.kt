@@ -163,7 +163,10 @@ internal fun BackupMenu(model: NotesModel, books: List<Note>): () -> Unit {
             confirmButton = {}, text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     when (page) {
-                        BackupPage.SETTINGS -> SmallAction("백업") { state.page = BackupPage.MENU }
+                        BackupPage.SETTINGS -> {
+                            SmallAction("백업") { state.page = BackupPage.MENU }
+                            ReviewSettings(model)
+                        }
                         BackupPage.MENU -> {
                             SmallAction("전체 백업") { save(BackupScope()) }
                             for (next in listOf(BackupPage.NOTE, BackupPage.GROUP, BackupPage.AUTO))

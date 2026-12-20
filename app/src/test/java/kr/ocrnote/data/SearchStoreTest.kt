@@ -42,7 +42,7 @@ class SearchStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("s7", 8, true, SearchMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "s7").addMigrations(SearchMigration, PracticeMigration)
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "s7").addMigrations(SearchMigration, PracticeMigration, ReviewMigration)
             .allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
@@ -135,6 +135,37 @@ class SearchStoreTest {
             assertEquals(10f, hit.entry.x, .01f)
             assertEquals(100f, hit.entry.y, .01f)
             assertTrue(hit.entry.w > 0f)
+        } finally { db.close() }
+    }
+
+    @Test fun wrongAnswerReviewAndManualOverride() {
+        val db = memory()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val source = doc("공책", "복습")
+            store.save(source)
+            val sheet = source.sheets.single()
+            val id = store.createExcerpt(source.note, sheet.page, emptyList(), sheet.elements,
+                "", listOf("default-0"))!!.id
+            val dao = db.reviews()
+            fun cards(auto: Boolean) = runBlocking { dao.cards(auto).first() }
+            assertTrue(cards(false).isEmpty())
+            assertEquals(id, cards(true).single().id)
+            dao.rate(id, 10, Recall.KNOWN)
+            dao.rate(id, 10, Recall.KNOWN)
+            dao.rate(id, 11, Recall.KNOWN)
+            assertEquals(14L, cards(true).single().due)
+            db.query("SELECT count(*) FROM ReviewLog", emptyArray()).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(2, it.getInt(0))
+            }
+            dao.select(id, false)
+            assertTrue(cards(true).isEmpty())
+            dao.select(id, true)
+            store.tagExcerpt(id, "default-0", false)
+            assertEquals(3, cards(false).single().days)
+            store.deleteExcerpt(id)
+            assertTrue(cards(true).isEmpty())
         } finally { db.close() }
     }
 

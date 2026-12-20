@@ -167,6 +167,7 @@ internal fun ExcerptShelf(model: NotesModel, back: () -> Unit) {
         AlertDialog(onDismissRequest = { target = null }, title = { SectionTitle("발췌", 1) }, text = {
             Column {
                 if (!row.alive) Muted("원본 없음 — 원래 공책이나 쪽이 지워졌습니다.")
+                ReviewChoice(model, row.excerpt.id) { target = null }
                 SmallAction("태그 고르기") { retag = row.excerpt.id; target = null }
                 SmallAction("삭제") { deleting = row.excerpt.id; target = null }
             }
