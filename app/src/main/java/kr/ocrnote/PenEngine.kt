@@ -1,7 +1,9 @@
 package kr.ocrnote
 
 import android.graphics.Matrix
-import androidx.core.view.doOnPreDraw
+import androidx.compose.runtime.mutableStateOf
+import androidx.ink.authoring.InProgressStrokesFinishedListener
+import androidx.ink.strokes.Stroke as InkStroke
 import androidx.compose.ui.unit.IntOffset
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesView
@@ -65,8 +67,73 @@ private class PenInputs(val nib: Nib, val sensitivity: Int) {
     }
 }
 
-internal class LivePen(private val view: InProgressStrokesView, private val nib: Nib, sensitivity: Int,
+// Ink may deliver several pen-ups together, even after an undo or a layer change.
+internal class StrokeHandoff<T>(targets: Collection<String>, private val remove: () -> Unit) {
+    private val remaining = targets.toMutableSet()
+    private val result = mutableStateOf<T?>(null)
+    private val finished get() = result.value
+    private var removed = false
+
+    fun finish(value: T) {
+        result.value = value
+        releaseIfReady()
+    }
+
+    fun draw(id: String, render: (T) -> Unit) {
+        val stroke = finished ?: return
+        render(stroke)
+        retire(id)
+    }
+
+    fun retire(id: String) {
+        if (remaining.remove(id)) releaseIfReady()
+    }
+
+    private fun releaseIfReady() {
+        if (!removed && remaining.isEmpty() && finished != null) {
+            removed = true
+            remove()
+        }
+    }
+}
+
+internal class PenSurface(val view: InProgressStrokesView) : InProgressStrokesFinishedListener {
+    private val waiting = mutableMapOf<InProgressStrokeId, StrokeHandoff<InkStroke>>()
+    private val targets = mutableMapOf<String, Pair<Stroke, StrokeHandoff<InkStroke>>>()
+
+    init { view.addFinishedStrokesListener(this) }
+
+    fun finish(id: InProgressStrokeId, input: StrokeInput, added: List<Stroke>) {
+        val transfer = StrokeHandoff<InkStroke>(added.map { it.id }) {
+            view.removeFinishedStrokes(setOf(id))
+            added.forEach { targets.remove(it.id) }
+        }
+        waiting[id] = transfer
+        added.forEach { targets[it.id] = it to transfer }
+        view.finishStroke(input, id)
+    }
+
+    override fun onStrokesFinished(strokes: Map<InProgressStrokeId, InkStroke>) {
+        strokes.forEach { (id, stroke) -> waiting.remove(id)?.finish(stroke) }
+    }
+
+    fun draw(line: Stroke, render: (InkStroke?) -> Unit) {
+        val pending = targets[line.id]
+        if (pending == null) render(null)
+        else pending.second.draw(line.id) { render(if (pending.first == line) it else null) }
+    }
+
+    fun reconcile(visible: Map<String, Stroke>) {
+        // An erased or hidden target no longer needs a visible handoff.
+        for ((line, transfer) in targets.values.toList()) {
+            if (line.id !in visible) transfer.retire(line.id)
+        }
+    }
+}
+
+internal class LivePen(private val surface: PenSurface, private val nib: Nib, sensitivity: Int,
     private val origin: IntOffset) {
+    private val view get() = surface.view
     private val stream = PenInputs(nib, sensitivity)
     private var id: InProgressStrokeId? = null
 
@@ -85,13 +152,10 @@ internal class LivePen(private val view: InProgressStrokesView, private val nib:
         }
     }
 
-    // The document owns the final stroke, including shape substitutions and undo.
-    fun handoff() {
+    fun handoff(added: List<Stroke>, end: InkPoint) {
         val stroke = id ?: return
         id = null
-        // Retain the prediction until the frame containing the committed path is ready.
-        view.doOnPreDraw { view.cancelStroke(stroke) }
-        view.invalidate()
+        surface.finish(stroke, stream.input(end), added)
     }
 
     fun clear() {
@@ -100,17 +164,22 @@ internal class LivePen(private val view: InProgressStrokesView, private val nib:
     }
 }
 
-// Both Android Path and PDF use these same nonzero-winding contours.
-internal fun Stroke.outlines(move: (Float, Float) -> Unit, line: (Float, Float) -> Unit, close: () -> Unit) {
-    val nib = points.nib ?: return
+internal fun Stroke.inkStrokes(): List<InkStroke> {
+    val nib = points.nib ?: return emptyList()
     val brush = nib.pen(width, color, points.smoothing)
-    val vertex = MutableVec()
-    for (path in points.paths(width)) {
-        if (path.isEmpty()) continue
+    return points.paths(width).mapNotNull { path ->
+        if (path.isEmpty()) return@mapNotNull null
         val batch = MutableStrokeInputBatch()
         val stream = PenInputs(nib, points.sensitivity)
         for (p in path) batch.add(stream.input(p))
-        val mesh = androidx.ink.strokes.Stroke(brush, batch).shape
+        InkStroke(brush, batch)
+    }
+}
+
+internal fun Stroke.outlines(move: (Float, Float) -> Unit, line: (Float, Float) -> Unit, close: () -> Unit) {
+    val vertex = MutableVec()
+    for (stroke in inkStrokes()) {
+        val mesh = stroke.shape
         repeat(mesh.getRenderGroupCount()) { group ->
             repeat(mesh.getOutlineCount(group)) { outline ->
                 repeat(mesh.getOutlineVertexCount(group, outline)) { i ->

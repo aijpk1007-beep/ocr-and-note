@@ -2,6 +2,9 @@ package kr.ocrnote.pdf
 
 import android.content.Context
 import kr.ocrnote.ui.note.trace
+import kr.ocrnote.ui.note.TraceCache
+import kr.ocrnote.StrokeHandoff
+import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -218,11 +221,13 @@ class NotePdfTest {
                 textSize = 9f
             }
             names.forEachIndexed { i, name -> canvas.drawText(name, 7f, 30f + i * 53, caption) }
+            val renderer = CanvasStrokeRenderer.create()
+            val matrix = android.graphics.Matrix().apply { setScale(4f, 4f) }
             for (stroke in rows) {
                 val line = if (dark && stroke.tool == InkTool.PEN) stroke.copy(color = -1) else stroke
                 val trace = line.trace()
-                assertFalse(trace.path.isEmpty)
-                canvas.drawPath(trace.path, trace.paint)
+                assertTrue(trace.meshes.isNotEmpty() || !trace.path.isEmpty)
+                trace.draw(canvas, renderer, matrix)
             }
             save(bitmap, if (dark) "dark" else "light")
         }
@@ -233,11 +238,61 @@ class NotePdfTest {
         }
         for (nib in Nib.entries) {
             val dot = pen.copy(points = InkPoints(listOf(InkPoint(3f, 4f)), nib = nib))
-            assertFalse(nib.name, dot.trace().path.isEmpty)
+            assertFalse(nib.name, dot.trace().meshes.isEmpty())
         }
     }
 
+    @Test fun handoffKeepsInkVisibleThroughDelayedFramesAndSubstitution() {
+        for (count in 1..3) {
+            val ids = List(count) { it.toString() }
+            var live = true
+            val drawn = mutableSetOf<String>()
+            val transfer = StrokeHandoff<Any>(ids) {
+                assertTrue(live)
+                assertEquals(ids.toSet(), drawn)
+                live = false
+            }
+            val stroke = Any()
+            repeat(8) { frame ->
+                if (frame == 2) transfer.finish(stroke)
+                val id = ids.getOrNull(frame - 4) ?: ids.first()
+                if (frame < 2 || frame >= 4) transfer.draw(id) {
+                    assertTrue(frame >= 4)
+                    assertSame(stroke, it)
+                    drawn.add(id)
+                }
+                assertTrue(live || drawn.size == count)
+            }
+            assertFalse(live)
+        }
+    }
+
+    @Test fun addOneToThousand() {
+        val canvas = android.graphics.Canvas(Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888))
+        val renderer = CanvasStrokeRenderer.create()
+        val matrix = android.graphics.Matrix()
+        val cache = TraceCache()
+        val lines = List(1001) { i ->
+            pen.copy(id = i.toString(), points = InkPoints(List(16) { j ->
+                InkPoint(i % 40 * 28f + j, i / 40 * 32f + 10f + 4f * kotlin.math.sin(j * .42f), .5f, 5)
+            }, nib = Nib.FOUNTAIN))
+        }
+        val old = lines.take(1000).map { cache.get(it).also { t -> t.draw(canvas, renderer, matrix) } }
+        val start = System.nanoTime()
+        val finished = lines.last().trace().meshes.single()
+        val ready = System.nanoTime()
+        val next = lines.map { line ->
+            cache.get(line, if (line === lines.last()) finished else null).also { it.draw(canvas, renderer, matrix) }
+        }
+        val end = System.nanoTime()
+        old.indices.forEach { assertSame(old[it], next[it]) }
+        assertSame(finished, next.last().meshes.single())
+        println("Ink add 1001 buildMs=${(ready-start)/1e6} drawMs=${(end-ready)/1e6}")
+    }
+
     @Test fun denseInkSoftwareReplay() {
+        val renderer = CanvasStrokeRenderer.create()
+        val matrix = android.graphics.Matrix()
         val bitmap = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
         val start = System.nanoTime()
@@ -249,7 +304,7 @@ class NotePdfTest {
             pen.copy(points = InkPoints(samples, nib = Nib.FOUNTAIN)).trace()
         }
         val buildMs = (System.nanoTime() - start) / 1_000_000
-        assertTrue(traces.none { it.path.isEmpty })
+        assertTrue(traces.none { it.meshes.isEmpty() })
         for (zoom in listOf(false, true)) {
             val times = List(25) { frame ->
                 kotlin.system.measureNanoTime {
@@ -257,8 +312,9 @@ class NotePdfTest {
                     canvas.save()
                     val scale = if (zoom) 2f + frame / 20f else 2f
                     canvas.scale(scale, scale)
+                    matrix.setScale(scale, scale)
                     if (!zoom) canvas.translate(0f, -frame * 4f)
-                    for (trace in traces) canvas.drawPath(trace.path, trace.paint)
+                    for (trace in traces) trace.draw(canvas, renderer, matrix)
                     canvas.restore()
                 } / 1_000_000.0
             }.drop(5).sorted()
