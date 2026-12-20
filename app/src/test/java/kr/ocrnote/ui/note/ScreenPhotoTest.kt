@@ -559,7 +559,7 @@ class ScreenPhotoTest {
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("글상자").assertIsDisplayed()
         ui.onNodeWithContentDescription("쪽 추가").performScrollTo().assertIsDisplayed()
-        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        waitForPagePhoto()
         photos("toolbar", "1/2")
         ui.onNode(hasContentDescription("사진") and !hasClickAction()).performTouchInput { click() }
         ui.runOnIdle { check(model.selected != null) }
@@ -651,6 +651,18 @@ class ScreenPhotoTest {
         }
     }
 
+    private fun waitForPagePhoto() {
+        // 도구 막대의 사진 버튼은 폭과 스크롤 위치에 따라 보이지 않을 수 있다.
+        val photo = ui.onNode(hasContentDescription("사진") and !hasClickAction())
+        val mainLooper = shadowOf(android.os.Looper.getMainLooper())
+        ui.waitUntil(10000) {
+            mainLooper.idle()
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            photo.isDisplayed()
+        }
+    }
+
     private fun exampleSheet(): Pair<Note, Sheet> {
         start()
         val note = Note(title = "벡터와 방향", paper = Paper.GRID)
@@ -672,7 +684,7 @@ class ScreenPhotoTest {
         val label = Element(layerId = base.activeId, z = 1, type = BlockType.TEXT,
             x = 48f, y = 62f, w = 490f, h = 28f, text = "두 점을 연결하고 방향을 표시해 보세요.")
         ui.runOnIdle { model.open(newBook = Document(note, listOf(base.copy(elements = listOf(image, label))))) }
-        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        waitForPagePhoto()
         return note to base.copy(elements = listOf(image, label))
     }
 
