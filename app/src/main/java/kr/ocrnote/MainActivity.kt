@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.MaterialTheme
+import kr.ocrnote.ui.theme.OcrNoteTheme
 import androidx.compose.material3.Surface
 import kr.ocrnote.ui.note.NotesScreen
 
@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme {
+            OcrNoteTheme {
                 Surface {
                     NotesScreen()
                 }

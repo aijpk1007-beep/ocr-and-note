@@ -25,7 +25,8 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         private set
     private var timer: Job? = null
     private val writes = Mutex()
-    private var saved: Document? = null
+    private var saved by mutableStateOf<Document?>(null)
+    val isSaved get() = document === saved
     private var anchor: String? = null
     var scrollTo by mutableStateOf<Int?>(null)
     internal var importing by mutableStateOf<ImportStep?>(null)
@@ -178,7 +179,13 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     }
 
     fun delete(id: String) = perform("노트를 삭제할 수 없습니다.") {
-        withContext(Dispatchers.IO) { store.delete(id) }
+        writes.withLock {
+            withContext(Dispatchers.IO) { store.delete(id) }
+            if (document?.note?.id == id) {
+                timer?.cancel()
+                leaveEditor()
+            }
+        }
     }
 
     private fun change(next: Document) {
@@ -244,6 +251,10 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     fun close() = perform("저장하지 못했습니다. 다시 시도해 주세요.") {
         timer?.cancel()
         persist(discardEmpty = true)
+        leaveEditor()
+    }
+
+    private fun leaveEditor() {
         state.remove<String>("noteId")
         document = null
         anchor = null

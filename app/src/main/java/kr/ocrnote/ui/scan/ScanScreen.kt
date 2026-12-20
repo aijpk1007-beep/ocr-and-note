@@ -13,11 +13,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
@@ -29,21 +33,24 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import java.io.File
 import kotlinx.coroutines.*
+import kr.ocrnote.core.scan.ScanFormat
 import kr.ocrnote.scan.LockedPdf
 import kr.ocrnote.scan.ModelUnavailable
 import kr.ocrnote.scan.PdfStage
+import kr.ocrnote.scan.decodePage
 import kr.ocrnote.scan.ocrPdf
 import kr.ocrnote.scan.pdfOutputName
-import kr.ocrnote.scan.decodePage
 import kr.ocrnote.scan.saveScan
 import kr.ocrnote.scan.saveScanText
-import kr.ocrnote.core.scan.ScanFormat
+import kr.ocrnote.ui.AppBar
 import kr.ocrnote.ui.ChoiceRow
 import kr.ocrnote.ui.Muted
+import kr.ocrnote.ui.Panel
 import kr.ocrnote.ui.PrimaryButton
 import kr.ocrnote.ui.SectionTitle
-import java.io.File
+import kr.ocrnote.ui.SmallAction
 
 private const val MODEL_ERROR = "글자 인식 모델을 받지 못했어요. 인터넷 연결 후 다시 시도"
 
@@ -265,29 +272,60 @@ fun ScanScreen(pickPdf: Boolean = false, onPicked: () -> Unit = {}, onClose: () 
             }
     }
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle("스캔해서 PDF 만들기")
-        Muted("본인이 가진 책·문서를 개인 공부용으로 스캔하세요.")
-        OutlinedTextField(model.name, model::rename, Modifier.fillMaxWidth(),
-            enabled = idle, singleLine = true, label = { Text("문서 이름") })
-        Muted("저장 형식")
-        ChoiceRow(ScanFormat.entries, format, idle, { it.label }) { format = it }
-        if (pages.size > 1) Muted("사진을 길게 누르면 순서를 바꿀 수 있어요.")
-        LazyVerticalGrid(GridCells.Adaptive(108.dp), Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        AppBar("문서 스캔", if (idle) close else null)
+        LazyVerticalGrid(
+            GridCells.Adaptive(108.dp), Modifier.weight(1f),
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Muted("본인이 가진 책·문서를 개인 공부용으로 스캔하세요.")
+                    OutlinedTextField(model.name, model::rename, Modifier.fillMaxWidth(),
+                        enabled = idle, singleLine = true, label = { Text("문서 이름") },
+                        shape = MaterialTheme.shapes.small)
+                    SectionTitle("저장 형식")
+                    ChoiceRow(ScanFormat.entries, format, idle, { it.label }) { format = it }
+                    if (pages.size > 1) Muted("사진을 길게 누르면 순서를 바꿀 수 있어요.")
+                    if (pages.isEmpty()) {
+                        Panel(Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(Icons.Default.DocumentScanner, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                                Muted("촬영한 쪽이 여기에 표시돼요")
+                            }
+                        }
+                    }
+                }
+            }
             itemsIndexed(pages, key = { _, file -> file.name }) { index, file ->
                 val thumbnail by produceState<Bitmap?>(null, file) {
                     value = withContext(Dispatchers.IO) { runCatching { decodePage(file, 360) }.getOrNull() }
                 }
-                Column {
+                Panel {
                     Box(Modifier.fillMaxWidth().aspectRatio(.75f).combinedClickable(
                         enabled = idle, onLongClick = { moving = index }, onClick = { moving = index },
                     )) {
                         thumbnail?.let { Image(it.asImageBitmap(), "${index + 1}쪽", Modifier.fillMaxSize()) }
                     }
-                    TextButton(enabled = idle, onClick = { model.remove(file) }) {
-                        Text("${index + 1}쪽 삭제")
+                    SmallAction("${index + 1}쪽 삭제", idle) { model.remove(file) }
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        SmallAction(if (pages.isEmpty()) "닫기" else "취소", idle, close)
+                        OutlinedButton(enabled = idle, onClick = ::startScan) { Text(if (pages.isEmpty()) "촬영" else "더 찍기") }
+                    }
+                    OutlinedButton(
+                        onClick = { openPdf.launch(arrayOf("application/pdf")) },
+                        enabled = idle, modifier = Modifier.fillMaxWidth(),
+                    ) { Text("PDF 불러와 글자 입히기") }
+                    PrimaryButton("${format.label} 저장", enabled = idle && pages.isNotEmpty() && model.name.isNotBlank()) {
+                        val title = model.name.trim()
+                        create.launch(format.fileName(title))
                     }
                 }
             }
@@ -295,21 +333,9 @@ fun ScanScreen(pickPdf: Boolean = false, onPicked: () -> Unit = {}, onClose: () 
         model.progress?.let {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(it)
-            if (model.canCancelPdf) TextButton(onClick = model::cancelPdf) { Text("취소") }
+            if (model.canCancelPdf) SmallAction("취소", action = model::cancelPdf)
         }
-        if (model.message.isNotEmpty()) Muted(model.message)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(enabled = idle, onClick = close) { Text(if (pages.isEmpty()) "닫기" else "취소") }
-            OutlinedButton(enabled = idle, onClick = ::startScan) { Text(if (pages.isEmpty()) "촬영" else "더 찍기") }
-        }
-        OutlinedButton(
-            onClick = { openPdf.launch(arrayOf("application/pdf")) },
-            enabled = idle, modifier = Modifier.fillMaxWidth(),
-        ) { Text("PDF 불러와 글자 입히기") }
-        PrimaryButton("${format.label} 저장", enabled = idle && pages.isNotEmpty() && model.name.isNotBlank()) {
-            val title = model.name.trim()
-            create.launch(format.fileName(title))
-        }
+        if (model.message.isNotEmpty()) Snackbar { Text(model.message) }
     }
     moving?.let { from ->
         var number by remember { mutableStateOf("") }
