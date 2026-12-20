@@ -6,7 +6,7 @@ internal data class DrawGroup(val markers: List<Stroke>, val pens: List<Stroke>,
 
 internal fun Sheet.drawGroups(id: String, ink: List<Stroke> = strokes): List<DrawGroup> = buildList {
     val items = elements.filter { it.layerId == id }.sortedBy { it.z }
-    val lines = ink.filter { it.layerId == id }.sortedBy { it.z }
+    val lines = ink.filter { it.layerId == id && it.tool != InkTool.TAPE }.sortedBy { it.z }
     var item = 0
     var line = 0
     while (true) {
@@ -20,4 +20,8 @@ internal fun Sheet.drawGroups(id: String, ink: List<Stroke> = strokes): List<Dra
         if (picture == null) break
         item++
     }
+}
+
+internal fun Sheet.tapes(hidden: Boolean = false) = strokes.filter { line ->
+    line.tool == InkTool.TAPE && layers.any { it.id == line.layerId && (hidden || it.visible) }
 }

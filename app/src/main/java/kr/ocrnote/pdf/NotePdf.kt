@@ -21,7 +21,7 @@ import java.io.File
 import java.io.OutputStream
 import kotlin.math.hypot
 
-internal data class PdfOptions(val hidden: Boolean = false, val paper: Boolean = true)
+internal data class PdfOptions(val hidden: Boolean = false, val paper: Boolean = true, val tape: Boolean = true)
 
 internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOptions,
     image: (String) -> File, output: OutputStream, checkpoint: (Int) -> Unit = {}) {
@@ -56,7 +56,10 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
                                 source = context.openBookPdf(pdfFile(context.filesDir, id))
                                 last = id
                             }
+                            saveGraphicsState()
+                            transform(Matrix(1f, 0f, 0f, 1f, 0f, page.bottomMargin))
                             background(checkNotNull(source), checkNotNull(page.pdfPage), importer)
+                            restoreGraphicsState()
                         }
                         // Match the editor's top-left origin. Flip text and pictures back locally.
                         transform(Matrix(1f, 0f, 0f, -1f, 0f, page.height))
@@ -83,6 +86,7 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
                                 }
                             }
                         }
+                        if (options.tape) sheet.tapes(options.hidden).forEach(::draw)
                     }
                 }
             }
@@ -146,7 +150,7 @@ private fun PDPageContentStream.ink(line: Stroke, alpha: PDExtendedGraphicsState
     val sensitivity = line.points.sensitivity
     val paths by lazy { line.points.paths(line.width) }
     val samples = line.points.samples
-    if (line.points.nib != null) {
+    if (line.tool != InkTool.TAPE && line.points.nib != null) {
         if (line.points.nib == Nib.PENCIL) setGraphicsStateParameters(pencil)
         var vertex = 0
         line.outlines(::moveTo, { x, y ->
@@ -154,8 +158,9 @@ private fun PDPageContentStream.ink(line: Stroke, alpha: PDExtendedGraphicsState
             lineTo(x, y)
         }, ::closePath)
         fill()
-    } else if (line.points.band && line.points.style == LineStyle.SOLID) {
-        line.points.bandOutline(line.width).forEachIndexed { i, p ->
+    } else if (line.tool == InkTool.TAPE || (line.points.band && line.points.style == LineStyle.SOLID)) {
+        val outline = if (line.tool == InkTool.TAPE) line.points.tapeOutline(line.width) else line.points.bandOutline(line.width)
+        outline.forEachIndexed { i, p ->
             if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
         }
         closePath()

@@ -25,6 +25,28 @@ import java.io.File
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NotePdfTest {
+    @Test fun tapeOptionAndExtendedTextbook() {
+        val id = "b".repeat(64)
+        val file = pdfFile(context.filesDir, id)
+        file.parentFile!!.mkdirs()
+        pdf(listOf(base.copy(elements = listOf(label))), PdfOptions()).use { it.save(file) }
+        val extended = base.page.copy(pdfId = id, pdfPage = 0, paper = Paper.BLANK,
+            width = base.page.width + 100, height = base.page.height + 200, rightMargin = 100f, bottomMargin = 200f)
+        val sheet = base.copy(page = extended, strokes = listOf(pen.copy(tool = InkTool.TAPE, width = 24f, points = InkPoints(listOf(InkPoint(12f, 23f), InkPoint(120f, 23f)), 0))))
+        for (include in listOf(false, true)) {
+            pdf(listOf(sheet, book.sheet(1), base), PdfOptions(tape = include)).use { doc ->
+                assertEquals(3, doc.numberOfPages)
+                val page = doc.getPage(0)
+                assertEquals(extended.width, page.mediaBox.width)
+                assertEquals(extended.height, page.mediaBox.height)
+                val ops = page.contents.bufferedReader().use { it.readText() }
+                assertTrue(ops.contains("1 0 0 1 0 200 cm"))
+                assertEquals(include, ops.contains("12 11 m\n120 11 l\n120 35 l\n12 35 l"))
+                assertTrue(PDFTextStripper().getText(doc).contains("PDF"))
+            }
+        }
+    }
+
     @Test fun thousandPageImportCanStopAndResumeWithSelection() {
         val id = "b".repeat(64)
         PDDocument().use { source ->

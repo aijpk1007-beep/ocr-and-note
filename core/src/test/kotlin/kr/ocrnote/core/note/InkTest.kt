@@ -4,6 +4,14 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class InkTest {
+    @Test fun tapeAndMargins() {
+        val tape = InkPoints(listOf(InkPoint(0f, 0f), InkPoint(100f, 0f)), 0)
+        assertEquals(listOf(InkPoint(0f, -5f), InkPoint(100f, -5f), InkPoint(100f, 5f), InkPoint(0f, 5f)), tape.tapeOutline(10f))
+        assertTrue(tape.hitsTape(InkPoint(50f, 4f), 10f))
+        assertFalse(tape.hitsTape(InkPoint(50f, 8f), 10f))
+        assertEquals(100f, marginStep(500f, 100f))
+        assertEquals(0f, marginStep(800f, 400f))
+    }
     @Test fun losslessVectors() {
         for (size in listOf(0, 1, 100_000)) {
             val ink = InkPoints(List(size) { InkPoint(it / 8f, it % 30 + .23f, it % 10 / 10f, it % 16) }, 71)
