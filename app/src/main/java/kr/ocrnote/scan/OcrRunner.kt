@@ -1,7 +1,9 @@
 package kr.ocrnote.scan
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import com.google.mlkit.vision.text.Text
 import com.google.android.gms.common.moduleinstall.InstallStatusListener
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -17,7 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kr.ocrnote.core.scan.TextBox
+import kr.ocrnote.core.scan.*
+import java.io.OutputStream
 import java.io.File
 
 internal class ModelUnavailable : Exception()
@@ -59,6 +62,54 @@ internal suspend fun saveScan(
     uri: Uri,
     downloading: () -> Unit,
     progress: (Int) -> Unit,
+) = writeScan(context, uri, downloading, progress) { output, recognize ->
+    buildScanPdf(context, files, output) { index, bitmap ->
+        recognize(index, bitmap).textBlocks.flatMap { block ->
+            block.lines.mapNotNull { line ->
+                line.boundingBox?.let {
+                    ScanLine(line.text, TextBox(it.left, it.top, it.right, it.bottom))
+                }
+            }
+        }
+    }
+}
+
+internal suspend fun saveScanText(
+    context: Context,
+    files: List<File>,
+    uri: Uri,
+    format: ScanFormat,
+    title: String,
+    downloading: () -> Unit,
+    progress: (Int) -> Unit,
+) = writeScan(context, uri, downloading, progress) { output, recognize ->
+    val document = OcrDocument(files.mapIndexed { index, file ->
+        ensureActive()
+        val bitmap = decodePage(file)
+        try {
+            OcrPage(recognize(index, bitmap).textBlocks.map { block ->
+                OcrBlock(block.lines.map { it.text })
+            })
+        } finally {
+            bitmap.recycle()
+        }
+    })
+    ensureActive()
+    when (format) {
+        ScanFormat.TEXT -> output.write(document.toPlainText().toByteArray(Charsets.UTF_8))
+        ScanFormat.MARKDOWN -> output.write(document.toMarkdown(title).toByteArray(Charsets.UTF_8))
+        ScanFormat.WORD -> document.writeDocx(output)
+        ScanFormat.HWPX -> document.writeHwpx(output)
+        ScanFormat.PDF -> error("Use saveScan for PDF")
+    }
+}
+
+private suspend fun writeScan(
+    context: Context,
+    uri: Uri,
+    downloading: () -> Unit,
+    progress: (Int) -> Unit,
+    write: kotlinx.coroutines.CoroutineScope.(OutputStream, (Int, Bitmap) -> Text) -> Unit,
 ) = withContext(Dispatchers.IO) {
     val client = try {
         TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
@@ -76,18 +127,11 @@ internal suspend fun saveScan(
         }
         ensureActive()
         checkNotNull(context.contentResolver.openOutputStream(uri)).use { output ->
-            buildScanPdf(context, files, output) { index, bitmap ->
+            write(output) { index, bitmap ->
                 ensureActive()
                 progress(index + 1)
                 // 인식 작업이 끝난 뒤에만 비트맵을 해제한다.
-                val result = Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)))
-                result.textBlocks.flatMap { block ->
-                    block.lines.mapNotNull { line ->
-                        line.boundingBox?.let {
-                            ScanLine(line.text, TextBox(it.left, it.top, it.right, it.bottom))
-                        }
-                    }
-                }
+                Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)))
             }
         }
     } finally {

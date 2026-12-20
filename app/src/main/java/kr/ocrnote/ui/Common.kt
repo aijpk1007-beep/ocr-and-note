@@ -2,9 +2,11 @@ package kr.ocrnote.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,4 +40,25 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
             .background(if (enabled) Palette.blue else Palette.offBg).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (enabled) Color.White else Palette.muted) }
+}
+
+@Composable
+fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) -> String, select: (T) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { option ->
+            val active = option == selected
+            Box(
+                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (active) Palette.blue else Palette.offBg)
+                    .selectable(active, enabled, role = androidx.compose.ui.semantics.Role.RadioButton) { select(option) }
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label(option), fontSize = 13.sp, color = if (active) Palette.offBg else Palette.text)
+            }
+        }
+    }
 }
