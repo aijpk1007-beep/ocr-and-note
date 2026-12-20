@@ -104,7 +104,7 @@ internal fun Photo(file: File, limit: Int = 1600, cover: Boolean = false, linked
 }
 
 @Composable
-internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, menu: () -> Unit) {
+internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, input: PanelInput, menu: () -> Unit) {
     val book = bookPicker(model)
     var showPages by remember { mutableStateOf(false) }
     if (showPages) PageBrowser(doc, model) { showPages = false }
@@ -113,8 +113,9 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, men
     var more by remember { mutableStateOf(false) }
     var layers by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    if (layers) LayerPanel(doc.sheets[model.current], model) { layers = false }
-    BackHandler(model.ink.panel) { model.ink.panel = false }
+    if (layers) LayerPanel(doc.sheets[model.current], model, input) { layers = false }
+    val ink = model.ink
+    BackHandler(ink.panel || ink.shapePanel || ink.selectionOption != null) { ink.closePanel() }
     var rename by rememberSaveable { mutableStateOf(false) }
     if (rename) NameDialog("이름 바꾸기", doc.note.title, { rename = false }, model::title)
     Row(verticalAlignment = Alignment.CenterVertically) {

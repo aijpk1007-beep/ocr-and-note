@@ -66,13 +66,23 @@ class ScreenPhotoTest {
             photos("a4-panel", "손떨림 보정 20%")
             val point = bounds.centerRight - Offset(100f, 0f)
             stylus(point, point - Offset(90f, 0f))
-            fun empty() = ui.runOnIdle {
-                check(!model.ink.panel && !model.history.canUndo && model.document!!.sheets.single().strokes.isEmpty())
+            fun empty(open: Boolean = false) = ui.runOnIdle {
+                check(model.ink.panel == open && !model.history.canUndo && model.document!!.sheets.single().strokes.isEmpty())
             }
             empty()
             ui.runOnIdle { model.ink.useFinger(true) }
             pen.performClick()
             ui.onRoot().performTouchInput { swipe(point, point - Offset(120f, 0f)) }
+            empty(open = true)
+            ui.onRoot().performTouchInput { longClick(point) }
+            empty(open = true)
+            ui.mainClock.advanceTimeBy(500)
+            panelTouch(point, major = 180f)
+            empty(open = true)
+            panelTouch(point, hover = true)
+            empty(open = true)
+            ui.mainClock.advanceTimeBy(500)
+            ui.onRoot().performTouchInput { click(point) }
             empty()
             stylus(point)
             ui.runOnIdle { check(model.document!!.sheets.single().strokes.size == 1 && model.history.canUndo) }
@@ -524,6 +534,32 @@ class ScreenPhotoTest {
         ui.runOnIdle { check(model.document!!.sheets.last().elements.single().text == "새 쪽") }
     }
 
+    private fun panelTouch(point: Offset, major: Float = 20f, hover: Boolean = false, target: android.view.View = host) {
+        ui.runOnIdle {
+            val start = android.os.SystemClock.uptimeMillis()
+            fun send(action: Int, pen: Boolean, delay: Long) {
+                val properties = MotionEvent.PointerProperties().apply {
+                    id = 0
+                    toolType = if (pen) MotionEvent.TOOL_TYPE_STYLUS else MotionEvent.TOOL_TYPE_FINGER
+                }
+                val coords = MotionEvent.PointerCoords().apply {
+                    x = point.x
+                    y = point.y
+                    touchMajor = major
+                }
+                val source = if (pen) android.view.InputDevice.SOURCE_STYLUS else android.view.InputDevice.SOURCE_TOUCHSCREEN
+                val event = MotionEvent.obtain(start, start + delay, action, 1, arrayOf(properties),
+                    arrayOf(coords), 0, 0, 1f, 1f, 0, 0, source, 0)
+                if (pen) target.dispatchGenericMotionEvent(event) else target.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            if (hover) send(MotionEvent.ACTION_HOVER_ENTER, true, 0)
+            send(MotionEvent.ACTION_DOWN, false, 10)
+            send(MotionEvent.ACTION_UP, false, 60)
+            if (hover) send(MotionEvent.ACTION_HOVER_EXIT, true, 70)
+        }
+    }
+
     private fun stylus(a: Offset, b: Offset? = null, c: Offset? = null, button: Boolean = false, cancel: Boolean = false) {
         stylusPath(listOfNotNull(a, b, c), button, cancel)
     }
@@ -708,7 +744,16 @@ class ScreenPhotoTest {
         click("층 2 숨기기")
         click("층 추가")
         photos("layers", "현재 층")
-        click("층 닫기")
+        val dialog = ui.runOnIdle { org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView }
+        val outside = Offset(100f, 100f)
+        ui.onNodeWithContentDescription("층 닫기").assertIsDisplayed()
+        panelTouch(outside, major = 180f, target = dialog)
+        ui.onNodeWithContentDescription("층 닫기").assertIsDisplayed()
+        panelTouch(outside, hover = true, target = dialog)
+        ui.onNodeWithContentDescription("층 닫기").assertIsDisplayed()
+        ui.mainClock.advanceTimeBy(500)
+        panelTouch(outside, target = dialog)
+        ui.onNodeWithContentDescription("층 닫기").assertDoesNotExist()
         // The eraser must leave the visible ink on the base layer alone.
         stylus(center)
         ui.runOnIdle { check(strokes().size == 5) }

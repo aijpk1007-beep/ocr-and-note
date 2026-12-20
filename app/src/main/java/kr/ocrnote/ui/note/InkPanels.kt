@@ -1,5 +1,13 @@
 package kr.ocrnote.ui.note
 
+import android.view.MotionEvent
+import android.view.Window
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import kr.ocrnote.core.note.LineStyle
 import kr.ocrnote.core.note.MarkerMode
 
@@ -160,7 +168,7 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LayerPanel(sheet: Sheet, model: NotesModel, close: () -> Unit) {
+internal fun LayerPanel(sheet: Sheet, model: NotesModel, input: PanelInput, close: () -> Unit) {
     val layers = sheet.layers
     val current = sheet.layer
     var rename by remember { mutableStateOf(false) }
@@ -174,8 +182,48 @@ internal fun LayerPanel(sheet: Sheet, model: NotesModel, close: () -> Unit) {
         delete = false
         model.layers(sheet.removeLayer(current.id, merge = false))
     }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    ModalBottomSheet(onDismissRequest = close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        // The sheet's scrim receives input in a separate dialog window.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window, input) {
+            val original = window?.callback
+            if (window == null || original == null) return@DisposableEffect onDispose {}
+            val filter = object : Window.Callback by original {
+                private var outside = false
+
+                override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+                    input.observe(event)
+                    return original.dispatchGenericMotionEvent(event)
+                }
+
+                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                    input.observe(event)
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        outside = Offset(event.x, event.y) !in bounds
+                    }
+                    if (outside) {
+                        val action = event.actionMasked
+                        val tool = event.getToolType(event.actionIndex)
+                        val penDown = (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) &&
+                            (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)
+                        if (penDown || (action == MotionEvent.ACTION_UP &&
+                                tool == MotionEvent.TOOL_TYPE_FINGER && !input.rejectFinger)) close()
+                        return true
+                    }
+                    return original.dispatchTouchEvent(event)
+                }
+            }
+            window.callback = filter
+            onDispose {
+                if (window.callback === filter) window.callback = original
+                input.resetProximity()
+            }
+        }
+        Column(Modifier.fillMaxWidth().onGloballyPositioned {
+            bounds = (it.parentLayoutCoordinates ?: it).boundsInWindow()
+        }.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { SectionTitle("${sheet.page.position + 1}쪽의 층") }
                 IconAction(Icons.Default.Add, "층 추가") {
