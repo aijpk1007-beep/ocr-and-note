@@ -5,6 +5,16 @@ import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
 @Entity
+data class Folder(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val color: Int = 0xFF28559B.toInt(),
+    val position: Int,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(foreignKeys = [ForeignKey(Folder::class, ["id"], ["folderId"], onDelete = ForeignKey.SET_NULL)],
+    indices = [Index("folderId")])
 data class Note(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val title: String = "",
@@ -12,6 +22,7 @@ data class Note(
     val updatedAt: Long = createdAt,
     @ColumnInfo(defaultValue = "'plain'") val cover: String = "plain",
     @ColumnInfo(defaultValue = "'BLANK'") val paper: Paper = Paper.BLANK,
+    val folderId: String? = null,
 )
 
 enum class BlockType { TEXT, IMAGE }
@@ -46,6 +57,11 @@ data class Summary(@Embedded val note: Note, val preview: String?, val picture: 
 
 @Dao
 interface NoteDao {
+    @Query("SELECT * FROM Folder ORDER BY position, createdAt") fun folders(): Flow<List<Folder>>
+    @Query("SELECT * FROM Note ORDER BY updatedAt DESC") fun books(): Flow<List<Note>>
+    @Insert fun insert(folder: Folder)
+    @Update fun update(note: Note)
+
     @Query("""
         SELECT Note.*,
         (SELECT substr(e.text,1,60) FROM Layer l JOIN Element e ON l.id=e.layerId
@@ -57,6 +73,8 @@ interface NoteDao {
     fun summaries(): Flow<List<Summary>>
 
     @Query("SELECT * FROM Note WHERE id=:id") fun note(id: String): Note?
+    @Query("SELECT EXISTS(SELECT 1 FROM Note WHERE cover='photo:' || :path)") fun coverUsed(path: String): Boolean
+    @Query("SELECT * FROM Page WHERE noteId=:id ORDER BY position LIMIT 1") fun firstPage(id: String): Page?
     @Query("SELECT * FROM Page WHERE noteId=:id ORDER BY position") fun pages(id: String): List<Page>
     @Query("SELECT * FROM Layer WHERE pageId=:id ORDER BY position") fun layers(id: String): List<Layer>
     @Query("SELECT * FROM Element WHERE layerId=:id ORDER BY z") fun elements(id: String): List<Element>
@@ -72,7 +90,7 @@ interface NoteDao {
     @Query("DELETE FROM Note WHERE id=:id") fun delete(id: String)
 }
 
-@Database(entities = [Note::class, Page::class, Layer::class, Element::class], version = 2, exportSchema = true)
+@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class], version = 3, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
 }

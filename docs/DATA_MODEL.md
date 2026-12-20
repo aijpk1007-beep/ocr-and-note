@@ -1,18 +1,21 @@
 # 종이 공책 저장 구조
 
-앱 내부 notes.db의 [버전 1](../app/schemas/kr.ocrnote.data.NoteDatabase/1.json)을 [버전 2](../app/schemas/kr.ocrnote.data.NoteDatabase/2.json)로 이전한다.
+앱 내부 notes.db의 [버전 1](../app/schemas/kr.ocrnote.data.NoteDatabase/1.json)을 [버전 2](../app/schemas/kr.ocrnote.data.NoteDatabase/2.json)를 거쳐 [버전 3](../app/schemas/kr.ocrnote.data.NoteDatabase/3.json)으로 이전한다.
 
 ```
-Note (id, title, createdAt, updatedAt, cover, paper)
+Folder (id, name, color, position, createdAt)
+Note (id, title, createdAt, updatedAt, cover, paper, folderId?)
  └─ Page (id, noteId, position, paper, width, height)
      └─ Layer (id, pageId, position, name, visible)
          └─ Element (id, layerId, z, type, x, y, w, h, text, imagePath)
 ```
 
-- 기본 키는 UUID 문자열이다. 각 자식은 바로 위 부모를 참조하며 부모 삭제 시 함께 삭제된다.
+- 기본 키는 UUID 문자열이다. 쪽·층·요소는 바로 위 부모를 참조하며 부모 삭제 시 함께 삭제된다.
 - 표지 키 기본값은 plain이다. 새 쪽은 공책의 기본 속지(BLANK, LINED, GRID, DOT 중 하나)를 복사한다. 기본 크기는 A4 세로 595×842pt다. 쪽과 층의 position은 0부터 시작한다.
 - 지금은 쪽마다 보이는 기본 층 하나를 만든다. 나중에 필기 획은 층을 참조한다. 요소는 z가 클수록 앞에 그린다. 왼쪽 위를 원점으로 위치와 크기를 pt로 기록한다.
-- 목록은 updatedAt(Unix 밀리초) 내림차순이다. 첫 쪽의 글 앞 60자와 첫 그림을 미리 본다.
+- 최근은 updatedAt(Unix 밀리초) 내림차순으로 10개까지 표시한다. 서재는 본문이나 그림을 읽지 않고 Note와 Folder만 조회한다.
+- 2→3 이전은 Folder와 Note.folderId 및 색인을 추가한다. 기존 공책은 폴더 미지정(null)이며 폴더 삭제 시 참조만 null로 바뀐다. 폴더는 한 단계다.
+- 첫 쪽은 A4(595×842), ISO B5(499×709), 편지(612×792) 중 하나이며 가로는 폭과 높이를 맞바꾼다. 추가 쪽은 첫 쪽 크기를 따른다. 마지막 표지·속지·크기·방향은 기기 내 SharedPreferences의 book_defaults에 기록한다. 제목은 비워 두면 빈 문자열로 저장하고 화면에서는 제목 없음으로 표시한다.
 
 ## 이전과 저장
 

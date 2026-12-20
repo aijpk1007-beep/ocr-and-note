@@ -21,6 +21,59 @@ class NoteStoreTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
+    @Test fun photoCoverLifetime() {
+        val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val art = android.graphics.Bitmap.createBitmap(71, 100, android.graphics.Bitmap.Config.ARGB_8888)
+            val first = store.copyCover(art)
+            val second = store.copyCover(art)
+            fun exists(key: String) = store.image(key.removePrefix("photo:")).exists()
+            val note = Note(title = "기록", cover = first)
+            val doc = Document(note)
+            store.save(doc)
+            assertEquals(doc.sheets.first(), store.firstSheet(note.id))
+            store.update(note.copy(title = "일기"))
+            assertTrue(exists(first))
+            store.update(note.copy(cover = second))
+            assertFalse(exists(first))
+            assertTrue(exists(second))
+            val other = Note(cover = second)
+            store.save(Document(other))
+            store.delete(note.id)
+            assertTrue(exists(second))
+            store.delete(other.id)
+            assertFalse(exists(second))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun folderMigrationPreservesPagesAndElements() {
+        helper.createDatabase("books", 2).apply {
+            execSQL("INSERT INTO Note VALUES ('n','기록',1,2,'plain','DOT')")
+            execSQL("INSERT INTO Page VALUES ('p','n',0,'DOT',595,842)")
+            execSQL("INSERT INTO Layer VALUES ('l','p',0,'기본',1)")
+            execSQL("INSERT INTO Element VALUES ('e','l',0,'TEXT',10,20,100,28,'본문',NULL)")
+            close()
+        }
+        helper.runMigrationsAndValidate("books", 3, true, FolderMigration).close()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "books").allowMainThreadQueries().build()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val expected = Document(Note("n", "기록", 1, 2, paper = Paper.DOT), listOf(
+                Sheet(Page("p", "n", 0, Paper.DOT), Layer("l", "p"),
+                    listOf(Element("e", "l", 0, BlockType.TEXT, 10f, 20f, 100f, 28f, "본문")))
+            ))
+            assertEquals(expected, store.load("n"))
+            db.notes().insert(Folder("f", "일기", position = 0))
+            db.notes().update(expected.note.copy(folderId = "f"))
+            assertEquals("f", store.load("n")!!.note.folderId)
+            db.openHelper.writableDatabase.execSQL("DELETE FROM Folder WHERE id='f'")
+            assertEquals(expected, store.load("n"))
+        } finally { db.close() }
+    }
+
     @Test fun migrate() {
         val long = "문단\n".repeat(150) + "가".repeat(3600) + "\n".repeat(70)
         val path = "note-images/original"
@@ -40,6 +93,7 @@ class NoteStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("old", 2, true, PaperMigration(context.filesDir)).close()
+        helper.runMigrationsAndValidate("old", 3, true, FolderMigration).close()
         val db = Room.databaseBuilder(context, NoteDatabase::class.java, "old").allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
@@ -58,6 +112,20 @@ class NoteStoreTest {
             assertTrue(doc.sheets.size > 2)
             assertTrue(store.load("b")!!.sheets.single().elements.isEmpty())
         } finally { db.close() }
+    }
+
+    @Test fun landscapePicturesStayInsidePages() {
+        val note = Note(paper = Paper.DOT)
+        val first = Page(noteId = note.id, position = 0, paper = note.paper, width = 709f, height = 499f)
+        val doc = Document(note, listOf(Sheet(first)))
+        val result = doc.insert(0, List(2) { Content(path = "picture", ratio = .5f) }).first
+        assertEquals(2, result.sheets.size)
+        for (sheet in result.sheets) {
+            assertEquals(first, sheet.page.copy(id = first.id, position = 0))
+            val e = sheet.elements.single()
+            assertTrue(e.y + e.h <= sheet.page.height)
+            assertEquals(.5f, e.w / e.h, .001f)
+        }
     }
 
     @Test fun roundTripAndCascade() {

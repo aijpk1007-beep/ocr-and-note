@@ -1,6 +1,7 @@
 package kr.ocrnote.data
 
 import kr.ocrnote.core.note.*
+import android.graphics.Bitmap
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
@@ -15,6 +16,28 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
                 val layer = dao.layers(page.id).single()
                 Sheet(page, layer, dao.elements(layer.id))
             })
+        }
+    }
+
+    fun firstSheet(id: String): Sheet? = db.runInTransaction<Sheet?> {
+        dao.firstPage(id)?.let { page ->
+            val layer = dao.layers(page.id).single()
+            Sheet(page, layer, dao.elements(layer.id))
+        }
+    }
+
+    fun update(note: Note) = replace(note.id) { dao.update(note) }
+
+    fun copyCover(bitmap: Bitmap): String {
+        val path = "note-images/${UUID.randomUUID()}"
+        val file = image(path)
+        file.parentFile?.mkdirs()
+        try {
+            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            return "photo:$path"
+        } catch (e: Exception) {
+            file.delete()
+            throw e
         }
     }
 
@@ -60,9 +83,10 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
 
     private fun replace(id: String, write: () -> Unit) {
         val removed = db.runInTransaction<List<String>> {
-            val old = dao.paths(id).distinct()
+            val cover = dao.note(id)?.cover?.takeIf { it.startsWith("photo:") }?.removePrefix("photo:")
+            val old = (dao.paths(id) + listOfNotNull(cover)).distinct()
             write()
-            old.filterNot(dao::used)
+            old.filterNot { dao.used(it) || dao.coverUsed(it) }
         }
         removed.forEach { image(it).delete() }
     }
@@ -77,6 +101,12 @@ data class Sheet(
 fun Note.sheet(position: Int) = Sheet(Page(noteId = id, position = position, paper = paper))
 
 data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(0))) {
+    fun newSheet(position: Int): Sheet {
+        val first = sheets.first().page
+        return Sheet(Page(noteId = note.id, position = position, paper = note.paper,
+            width = first.width, height = first.height))
+    }
+
     fun insert(index: Int, items: List<Content>): Pair<Document, Int> {
         val result = sheets.toMutableList()
         val current = sheets[index]
@@ -86,10 +116,30 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
             val needed = if (last == null) LINE else last.y + last.h - MARGIN
             availableTop(current.elements.map { PaperBox(it.x, it.y, it.w, it.h) }, needed)
         }
-        val parts = if (top == MARGIN) initial else layoutPaper(items, top)
+        val page = current.page
+        val parts = if (page.width == PAGE_WIDTH && page.height == PAGE_HEIGHT) {
+            if (top == MARGIN) initial else layoutPaper(items, top)
+        } else {
+            // 기본 배치의 각 요소를 실제 쪽 안쪽에 맞추고 공간이 없으면 새 쪽에 넣는다.
+            var offset = 0
+            val boxes = current.elements.map { PaperBox(it.x, it.y, it.w, it.h) }.toMutableList()
+            initial.map { part ->
+                val text = part.content.text.takeIf { part.content.path == null }
+                val box = PaperBox(MARGIN, MARGIN, part.w, part.h)
+                    .resize(0f, text, page.width - MARGIN, page.height - MARGIN)
+                var y = availableTop(boxes, box.h)
+                if (boxes.isNotEmpty() && y + box.h > page.height - MARGIN) {
+                    offset++
+                    boxes.clear()
+                    y = MARGIN
+                }
+                boxes.add(box.copy(y = y))
+                part.copy(page = offset, y = y, w = box.w, h = box.h)
+            }
+        }
         for ((offset, group) in parts.groupBy { it.page }) {
             val target = index + offset
-            if (offset > 0) result.add(target, note.sheet(target))
+            if (offset > 0) result.add(target, newSheet(target))
             val sheet = result[target]
             val added = group.mapIndexed { i, part ->
                 val path = part.content.path

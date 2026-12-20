@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +45,6 @@ import kr.ocrnote.data.*
 import kr.ocrnote.ui.*
 import kr.ocrnote.ui.scan.ScanScreen
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
 
 @Composable
 fun NotesScreen(model: NotesModel = viewModel()) {
@@ -67,46 +64,19 @@ fun NotesScreen(model: NotesModel = viewModel()) {
 }
 
 @Composable
-private fun NoteList(model: NotesModel, scan: () -> Unit) {
-    val rows by model.store.summaries.collectAsStateWithLifecycle(initialValue = emptyList())
-    var deleting by remember { mutableStateOf<String?>(null) }
-    val date = remember { DateFormat.getDateInstance() }
-    LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { PrimaryButton("스캔해서 PDF 만들기", enabled = !model.busy, onClick = scan) }
-        item { SectionTitle("노트") }
-        item { PrimaryButton("새 노트", enabled = !model.busy) { model.open() } }
-        if (rows.isEmpty()) item { Muted("아직 노트가 없습니다. 새 노트를 만들어 보세요.") }
-        items(rows, key = { it.note.id }) { row ->
-            EntryRow(
-                row.note.title.trim().ifEmpty { row.preview.orEmpty().trim().ifEmpty { "제목 없음" } },
-                listOfNotNull(row.preview, date.format(Date(row.note.updatedAt))).joinToString("\n"),
-                { model.open(row.note.id) },
-                { if (!model.busy) deleting = row.note.id },
-            ) { row.picture?.let { Box(Modifier.size(80.dp)) { Photo(model.store.image(it)) } } }
-        }
-    }
-    deleting?.let { id ->
-        ConfirmDelete("노트와 사진을 삭제할까요?", { deleting = null }) {
-            deleting = null
-            model.delete(id)
-        }
-    }
-}
-
-@Composable
-private fun Photo(file: File) {
-    val bitmap by produceState<android.graphics.Bitmap?>(null, file) {
+internal fun Photo(file: File, limit: Int = 1600, cover: Boolean = false) {
+    val bitmap by produceState<android.graphics.Bitmap?>(null, file, limit) {
         value = withContext(Dispatchers.IO) {
             try {
                 if (Build.VERSION.SDK_INT >= 28) {
                     ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-                        decoder.setTargetSampleSize((maxOf(info.size.width, info.size.height) / 1600).coerceAtLeast(1))
+                        decoder.setTargetSampleSize((maxOf(info.size.width, info.size.height) / limit).coerceAtLeast(1))
                     }
                 } else {
                     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(file.path, options)
                     options.inJustDecodeBounds = false
-                    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > 2048) {
+                    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > (if (limit == 1600) 2048 else limit)) {
                         options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
                     }
                     BitmapFactory.decodeFile(file.path, options)
@@ -119,9 +89,9 @@ private fun Photo(file: File) {
     val photo = bitmap
     if (photo == null) Muted("사진 미리보기 없음")
     else Image(
-        photo.asImageBitmap(), "사진",
+        photo.asImageBitmap(), if (cover) "사진 표지" else "사진",
         Modifier.fillMaxSize(),
-        contentScale = ContentScale.Fit,
+        contentScale = if (cover) ContentScale.Crop else ContentScale.Fit,
     )
 }
 
@@ -147,14 +117,17 @@ private fun Editor(doc: Document, model: NotesModel) {
             }?.index
         }.collect { if (it != null) model.current = it }
     }
+    var rename by rememberSaveable { mutableStateOf(false) }
+    if (rename) NameDialog("이름 바꾸기", doc.note.title, { rename = false }, model::title)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconAction(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, model::close)
-        Box(Modifier.weight(1f)) {
-            EditField(doc.note.title, "제목", enabled, true, { model.selected = null }, model::title)
+        ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, model::close)
+        Box(Modifier.weight(1f).clickable(enabled) { model.selected = null; rename = true }
+            .padding(vertical = 12.dp)) {
+            SectionTitle(doc.note.displayTitle, 1)
         }
         Muted(if (model.isSaved) "저장됨" else "저장 중")
         Box {
-            IconAction(Icons.Default.MoreVert, "더보기") { more = true }
+            ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
             DropdownMenu(more, { more = false }) {
                 DropdownMenuItem({ Text("쪽 너비에 맞추기") }, { model.scrollTo = model.current; model.zoom = 1f; more = false })
             }
@@ -168,17 +141,17 @@ private fun Editor(doc: Document, model: NotesModel) {
             val neutral = LocalContentColor.current
             val accent = MaterialTheme.colorScheme.primary
             CompositionLocalProvider(LocalContentColor provides if (selected == BlockType.TEXT) accent else neutral) {
-                IconAction(Icons.Default.TextFields, "글상자", enabled, model::addText)
+                ToolIcon(Icons.Default.TextFields, "글상자", enabled, model::addText)
             }
             CompositionLocalProvider(LocalContentColor provides if (selected == BlockType.IMAGE) accent else neutral) {
-                IconAction(Icons.Default.Photo, "사진", enabled) {
+                ToolIcon(Icons.Default.Photo, "사진", enabled) {
                     picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                 }
             }
-            IconAction(Icons.Default.FileOpen, "가져오기", enabled) { model.importing = ImportStep.Sources }
-            IconAction(Icons.Default.Edit, "펜", enabled, soon)
-            IconAction(Icons.Default.Layers, "층", enabled, soon)
-            IconAction(Icons.AutoMirrored.Filled.NoteAdd, "쪽 추가", enabled, model::addPage)
+            ToolIcon(Icons.Default.FileOpen, "가져오기", enabled) { model.importing = ImportStep.Sources }
+            ToolIcon(Icons.Default.Edit, "펜", enabled, soon)
+            ToolIcon(Icons.Default.Layers, "층", enabled, soon)
+            ToolIcon(Icons.AutoMirrored.Filled.NoteAdd, "쪽 추가", enabled, model::addPage)
         }
         Muted("${model.current + 1}/${doc.sheets.size}", Modifier.padding(horizontal = 8.dp))
     }
@@ -212,15 +185,15 @@ private fun Editor(doc: Document, model: NotesModel) {
 }
 
 @Composable
-private fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp) {
+internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boolean = false) {
     val page = sheet.page
     val focus = LocalFocusManager.current
     val scale = PageScale(with(LocalDensity.current) { width.toPx() } / page.width)
     Box(Modifier.width(width).height(width * (page.height / page.width)).shadow(2.dp)
         .background(PaperColors.sheet).clipToBounds()) {
-        Canvas(Modifier.matchParentSize().pointerInput(Unit) {
+        Canvas(Modifier.matchParentSize().then(if (preview) Modifier else Modifier.pointerInput(Unit) {
             detectTapGestures { model.selected = null; focus.clearFocus() }
-        }) {
+        })) {
             val step = scale.screen(LINE)
             val color = PaperColors.rule
             if (page.paper != Paper.BLANK) {
@@ -238,14 +211,14 @@ private fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp) {
             }
         }
         if (sheet.layer.visible) sheet.elements.forEach { e ->
-            key(e.id) { PaperElement(e, page, scale, model) }
+            key(e.id) { PaperElement(e, page, scale, model, preview) }
         }
     }
 }
 
 @Composable
-private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesModel) {
-    val active = model.selected == e.id
+private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesModel, preview: Boolean) {
+    val active = !preview && model.selected == e.id
     var menu by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val focus = LocalFocusManager.current
@@ -296,24 +269,29 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
         }
     }
     Box(Modifier.offset { IntOffset(scale.screen(e.x).roundToInt(), scale.screen(e.y).roundToInt()) }
-        .width(dp(e.w)).heightIn(min = dp(minOf(e.h, page.height - e.y)), max = dp(page.height - e.y)).then(border).then(gestures)) {
+        .width(dp(e.w)).heightIn(min = dp(minOf(e.h, page.height - e.y)), max = dp(page.height - e.y)).then(border).then(if (preview) Modifier else gestures)) {
         if (e.type == BlockType.TEXT) {
+            val style = TextStyle(color = PaperColors.ink,
+                fontSize = with(density) { dp(20f).toSp() }, lineHeight = with(density) { dp(LINE).toSp() })
+            if (preview) {
+                Text(e.text, style = style)
+                return@Box
+            }
             val requester = remember { FocusRequester() }
             LaunchedEffect(active) { if (active && e.text.isEmpty()) requester.requestFocus() }
             BasicTextField(e.text, { value ->
                 model.edit(e.id) { it.copy(text = value, h = textHeight(value, it.w)) }
             }, Modifier.fillMaxWidth().focusRequester(requester).onFocusChanged {
                 if (it.isFocused) model.selected = e.id
-            }, enabled = !model.busy, textStyle = TextStyle(color = PaperColors.ink,
-                fontSize = with(density) { dp(20f).toSp() }, lineHeight = with(density) { dp(LINE).toSp() }))
-        } else e.imagePath?.let { Box(Modifier.height(dp(e.h))) { Photo(model.store.image(it)) } }
+            }, enabled = !model.busy, textStyle = style)
+        } else e.imagePath?.let { Box(Modifier.height(dp(e.h))) { Photo(model.store.image(it), if (preview) 320 else 1600) } }
         if (active) {
             Box(Modifier.align(Alignment.BottomEnd).size(10.dp).background(color))
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("앞으로") }, { menu = false; model.edit(e.id) { it.copy(z = Int.MAX_VALUE) } })
                 DropdownMenuItem({ Text("뒤로") }, { menu = false; model.edit(e.id) { it.copy(z = -1) } })
                 DropdownMenuItem({ Text("복사") }, { menu = false; model.duplicate(e.id) })
-                DropdownMenuItem({ Text("삭제") }, { menu = false; model.edit(e.id) { null }; model.selected = null })
+                DropdownMenuItem({ Text("삭제", color = MaterialTheme.colorScheme.error) }, { menu = false; model.edit(e.id) { null }; model.selected = null })
             }
         }
     }
