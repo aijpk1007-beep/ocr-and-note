@@ -26,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -465,7 +466,16 @@ class ScreenPhotoTest {
             ui.onNodeWithText(label).performClick()
         }
         view("첫 쪽으로 보기")
-        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        // 최근과 모든 공책에서 첫 쪽 조회와 그림 디코딩이 각각 끝나야 한다.
+        val previews = ui.onAllNodes(hasText(note.title) and hasContentDescription("사진"))
+        val mainLooper = shadowOf(android.os.Looper.getMainLooper())
+        ui.waitUntil(10000) {
+            // IO 결과를 메인 스레드에 반영하고 다음 프레임에서 재구성한다.
+            mainLooper.idle()
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            previews.fetchSemanticsNodes().size == 2
+        }
         photos("pages", "최근")
         view("목록")
         photos("list", "모든 공책")
