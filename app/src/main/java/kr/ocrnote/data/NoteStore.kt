@@ -32,11 +32,14 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
         return File(filesDir, path)
     }
 
-    fun save(document: Document) {
+    fun save(document: Document, discardEmpty: Boolean = false) {
         val note = document.note
         val blocks = document.blocks.withoutEmptyText {
             if (it.type == BlockType.TEXT) it.text else null
         }.mapIndexed { index, block -> block.copy(noteId = note.id, position = index) }
+        if (discardEmpty && note.title.isBlank() && blocks.isEmpty()) {
+            return delete(note.id)
+        }
         replace(note.id, blocks) {
             dao.put(note)
             dao.clearBlocks(note.id)

@@ -14,6 +14,41 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class NoteStoreTest {
+    @Test fun discardOnlyEmptyNotesOnExit() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val note = Note()
+            val blank = NoteBlock(noteId = note.id, text = "  ")
+            store.save(Document(note, emptyList()))
+            assertNotNull(store.load(note.id))
+            store.save(Document(note, listOf(blank)), discardEmpty = true)
+            assertNull(store.load(note.id))
+
+            val titled = Document(note.copy(title = "제목"), emptyList())
+            store.save(titled, discardEmpty = true)
+            assertEquals(titled, store.load(note.id))
+
+            val text = Document(note, listOf(blank.copy(text = "본문")))
+            store.save(text, discardEmpty = true)
+            assertEquals(text, store.load(note.id))
+
+            val path = byteArrayOf(1).inputStream().use(store::copyImage)
+            val image = NoteBlock(noteId = note.id, type = BlockType.IMAGE, imagePath = path)
+            store.save(Document(note, listOf(blank, image)), discardEmpty = true)
+            assertEquals(Document(note, listOf(image)), store.load(note.id))
+            assertTrue(store.image(path).exists())
+
+            store.save(Document(note.copy(title = " "), emptyList()), discardEmpty = true)
+            assertNull(store.load(note.id))
+            assertFalse(store.image(path).exists())
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun roundTripAndCascade() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java)

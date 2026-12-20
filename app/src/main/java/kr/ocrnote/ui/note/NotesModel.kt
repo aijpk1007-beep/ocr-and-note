@@ -66,7 +66,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         timer?.cancel()
         timer = viewModelScope.launch {
             delay(450)
-            flush()
+            flush(discardEmpty = false)
         }
     }
 
@@ -95,19 +95,21 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         persist()
     }
 
-    private suspend fun persist() = writes.withLock {
+    private suspend fun persist(discardEmpty: Boolean = false) = writes.withLock {
         val current = document ?: return@withLock
-        if (current !== saved) {
-            withContext(Dispatchers.IO) { store.save(current) }
+        if (discardEmpty || current !== saved) {
+            withContext(Dispatchers.IO) { store.save(current, discardEmpty) }
             saved = current
             error = null
         }
     }
 
-    fun flush() {
+    fun flush() = flush(discardEmpty = true)
+
+    private fun flush(discardEmpty: Boolean) {
         viewModelScope.launch {
             try {
-                persist()
+                persist(discardEmpty)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -118,7 +120,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
 
     fun close() = perform("저장하지 못했습니다. 다시 시도해 주세요.") {
         timer?.cancel()
-        persist()
+        persist(discardEmpty = true)
         state.remove<String>("noteId")
         document = null
         saved = null
