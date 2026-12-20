@@ -71,7 +71,9 @@ class ScreenPhotoTest {
             model.title("기록")
         }
         ui.onNodeWithContentDescription("뒤로").performClick()
+        // 뒤로 간 직후 저장이 끝나기 전엔 빈 서재의 '새 공책' 버튼이 함께 보일 수 있어, 공책이 목록에 뜰 때까지 기다린다
         ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(10000) { ui.onAllNodesWithText("아직 공책이 없습니다.").fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithContentDescription("추가").performClick()
         ui.onNodeWithText("새 공책").performClick()
         choices.forEach { ui.onNodeWithText(it).assertIsSelected() }
