@@ -85,6 +85,19 @@ interface NoteDao {
         JOIN Page p ON p.id=l.pageId WHERE p.noteId=m.noteId AND e.src_bookId=m.bookId) AS total
         FROM Member m JOIN Note n ON n.id=m.noteId ORDER BY m.position""")
     fun tabs(): Flow<List<TabInfo>>
+    @Query("""SELECT e.id, p.noteId, p.id AS destination, e.x, e.y, e.h, substr(e.text,1,80) AS preview,
+        e.src_bookId, e.src_pageId, e.src_number, e.src_left, e.src_top, e.src_right, e.src_bottom,
+        e.src_label, e.src_createdAt FROM Element e JOIN Layer l ON l.id=e.layerId
+        JOIN Page p ON p.id=l.pageId JOIN Member m ON m.noteId=p.noteId AND m.bookId=e.src_bookId
+        WHERE m.bookId=:book ORDER BY m.position,p.position,e.y""")
+    fun backlinks(book: String): Flow<List<Backlink>>
+    @Query("""SELECT p.noteId, p.id, p.position FROM Page p JOIN StudyBundle b ON b.bookId=p.noteId
+        ORDER BY p.position""")
+    fun studyPages(): Flow<List<StudyPage>>
+    @Query("""SELECT DISTINCT e.src_pageId FROM Element e JOIN Layer l ON l.id=e.layerId
+        JOIN Page p ON p.id=l.pageId JOIN Member m ON m.noteId=p.noteId AND m.bookId=e.src_bookId
+        WHERE e.src_pageId IS NOT NULL""")
+    fun linkedPages(): Flow<List<String>>
     @Query("SELECT * FROM Page WHERE id=:id") fun page(id: String): Page?
     @Query("SELECT EXISTS(SELECT 1 FROM Member WHERE noteId=:id)") fun isMember(id: String): Boolean
     @Query("SELECT DISTINCT pdfId FROM Page WHERE noteId=:id AND pdfId IS NOT NULL") fun sources(id: String): List<String>
@@ -156,3 +169,8 @@ data class SourceLink(
 )
 
 data class TabInfo(@Embedded val member: Member, val title: String, val total: Int)
+
+data class StudyPage(val noteId: String, val id: String, val position: Int)
+data class Backlink(val id: String, val noteId: String, val destination: String,
+    val x: Float, val y: Float, val h: Float, val preview: String,
+    @Embedded(prefix = "src_") val link: SourceLink)

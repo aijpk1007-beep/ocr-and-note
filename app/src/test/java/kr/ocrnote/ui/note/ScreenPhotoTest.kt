@@ -160,8 +160,11 @@ class ScreenPhotoTest {
         photos("links-$device-pair","요약  연결 0곳")
         val partner = model.partner
         val target = partner.document!!.sheets.first().page
+        check(model.links.visible == (device != "phone"))
+        if (device == "phone") ui.onNodeWithText("실 보기").performScrollTo().performClick()
+        ui.waitForIdle()
         val source = ui.onNodeWithTag(page.id)
-        ui.onNodeWithText("영역 선택").performClick()
+        ui.onNodeWithText("영역 선택").performScrollTo().performClick()
         val bounds = source.fetchSemanticsNode().boundsInRoot
         val dest = ui.onNodeWithTag(target.id).fetchSemanticsNode().boundsInRoot
         val start = Offset(bounds.width*.04f,bounds.width*.13f)
@@ -190,7 +193,16 @@ class ScreenPhotoTest {
         val label = "교재 p.1 · ${e.link!!.label}"
         photos("links-$device-chip",label)
         ui.onNodeWithText(label).performClick()
-        ui.runOnIdle { check(model.links.flash != null); model.scrollTo=2 }
+        ui.runOnIdle { check(model.links.flash != null && model.links.chosen == e.id) }
+        photos("links-$device-selected",label)
+        ui.onNodeWithContentDescription("교재 여백 1").performClick()
+        photos("links-$device-margin","교재 p.1을 쓴 공책 1곳")
+        ui.onNodeWithText("닫기").performClick()
+        ui.onNodeWithContentDescription("공부 지도 1").performClick()
+        photos("links-$device-rail","교재 p.1을 쓴 공책 1곳")
+        ui.onNodeWithText("열기").performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); partner.jump == null }
+        ui.runOnIdle { model.scrollTo=2 }
         ui.waitUntil(15000) { ui.waitForIdle(); model.current == 2 }
         ui.onNodeWithText(label).performClick()
         ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithContentDescription("교재 원문").fetchSemanticsNodes().isNotEmpty() }
@@ -209,6 +221,20 @@ class ScreenPhotoTest {
             preview.performTouchInput { swipe(center, center - Offset(0f, 150f)) }
         } else ui.onNodeWithText("교재 그 쪽으로").performClick()
         ui.waitUntil(15000) { ui.waitForIdle(); model.current == 0 }
+        fun write() = ui.runOnIdle {
+            val layer = partner.document!!.sheets.first().activeId
+            partner.commitInk(target.id,layer,emptyList(),listOf(Stroke(layerId=layer,
+                z=3,tool=InkTool.PEN,color=Color.BLACK,width=3f,
+                points=kr.ocrnote.core.note.InkPoints(listOf(kr.ocrnote.core.note.InkPoint(60f,70f),
+                    kr.ocrnote.core.note.InkPoint(130f,90f))))))
+        }
+        write()
+        ui.mainClock.advanceTimeBy(1500)
+        photos("links-$device-suggestion","괜찮아요")
+        ui.onNodeWithText("괜찮아요").performClick()
+        write()
+        ui.mainClock.advanceTimeBy(1500)
+        ui.onNodeWithText("괜찮아요").assertDoesNotExist()
         if (device == "land") {
             ui.runOnIdle { model.scrollTo=2; partner.addPage() }
             ui.waitUntil(10000) { ui.waitForIdle(); model.current == 2 && partner.current == 1 }
@@ -225,9 +251,30 @@ class ScreenPhotoTest {
         ui.runOnIdle { partner.replay(true); partner.flush() }
         ui.waitUntil(15000) { ui.waitForIdle(); partner.isSaved }
         check(runBlocking(Dispatchers.IO) { partner.store.load(note.id)!! }.sheets.first().elements.single().link == e.link)
+        if (device == "port") {
+            val id = ui.runOnIdle {
+                model.recognized.put("pdf:${page.pdfId}:${page.pdfPage}",
+                    listOf(listOf(kr.ocrnote.core.note.PdfBox("수증기",.1f,.2f,.3f,.25f))))
+                partner.addText()
+                partner.editing = null
+                checkNotNull(partner.selected).also { id -> partner.edit(id) { it.copy(text="수증기") } }
+            }
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(1500)
+            ui.waitUntil(15000) { ui.onAllNodesWithText("잇기").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("잇기").performClick()
+            ui.runOnIdle {
+                val added = partner.document!!.sheets.flatMap { it.elements }.single { it.id == id }
+                check(added.link?.pageId == page.id)
+                partner.edit(id) { null }
+            }
+        }
+        ui.runOnIdle { rotate.value = false; model.close() }
+        ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
+        val summaryText = "교재 1권 · 공책 1권 · 연결 1곳"
+        ui.waitUntil(15000) { ui.onAllNodesWithText(summaryText).fetchSemanticsNodes().isNotEmpty() }
+        photos("links-$device-cover","내 공책")
         if (device == "phone") {
-            ui.runOnIdle { model.close() }
-            ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
             ui.runOnIdle { model.open(note.id) }
             ui.waitUntil(10000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithText(label).performClick()
@@ -235,6 +282,11 @@ class ScreenPhotoTest {
             ui.onNodeWithText("교재 그 쪽으로").performClick()
             ui.waitUntil(10000) { ui.waitForIdle(); model.document?.note?.id == page.noteId }
             check(!model.paired && model.current == 0)
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("공부 지도 1").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithContentDescription("공부 지도 1").performClick()
+            ui.onNodeWithText("열기").performClick()
+            ui.waitUntil(15000) { ui.waitForIdle(); model.document?.note?.id == note.id && model.jump == null }
+            ui.onNodeWithText(label).assertIsDisplayed()
         }
     }
 
