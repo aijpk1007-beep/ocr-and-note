@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -102,8 +104,10 @@ private fun Editor(doc: Document, model: NotesModel) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val horizontal = rememberScrollState()
     var more by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val soon = { android.widget.Toast.makeText(context, "곧 생겨요", android.widget.Toast.LENGTH_SHORT).show() }
+    var layers by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    if (layers) LayerPanel(doc.sheets[model.current], model) { layers = false }
+    BackHandler(model.ink.panel) { model.ink.panel = false }
     ImportDialog(model)
     LaunchedEffect(model.scrollTo) {
         model.scrollTo?.let { list.scrollToItem(it) }
@@ -125,6 +129,8 @@ private fun Editor(doc: Document, model: NotesModel) {
             .padding(vertical = 12.dp)) {
             SectionTitle(doc.note.displayTitle, 1)
         }
+        ToolIcon(Icons.AutoMirrored.Filled.Undo, "실행 취소", enabled && model.history.canUndo) { model.replay(true) }
+        ToolIcon(Icons.AutoMirrored.Filled.Redo, "다시 실행", enabled && model.history.canRedo) { model.replay(false) }
         Muted(if (model.isSaved) "저장됨" else "저장 중")
         Box {
             ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
@@ -138,20 +144,28 @@ private fun Editor(doc: Document, model: NotesModel) {
             val selected = remember(doc, model.selected) {
                 doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
             }
-            val neutral = LocalContentColor.current
-            val accent = MaterialTheme.colorScheme.primary
-            CompositionLocalProvider(LocalContentColor provides if (selected == BlockType.TEXT) accent else neutral) {
-                ToolIcon(Icons.Default.TextFields, "글상자", enabled, model::addText)
+            InkTools(model, enabled)
+            ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
+                model.ink.panel = false
+                model.addText()
             }
-            CompositionLocalProvider(LocalContentColor provides if (selected == BlockType.IMAGE) accent else neutral) {
-                ToolIcon(Icons.Default.Photo, "사진", enabled) {
-                    picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-                }
+            ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
+                model.ink.panel = false
+                if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
             }
-            ToolIcon(Icons.Default.FileOpen, "가져오기", enabled) { model.importing = ImportStep.Sources }
-            ToolIcon(Icons.Default.Edit, "펜", enabled, soon)
-            ToolIcon(Icons.Default.Layers, "층", enabled, soon)
-            ToolIcon(Icons.AutoMirrored.Filled.NoteAdd, "쪽 추가", enabled, model::addPage)
+            ToolChoice(Icons.Default.FileOpen, "가져오기", enabled) {
+                model.ink.panel = false
+                if (model.writable()) model.importing = ImportStep.Sources
+            }
+            ToolChoice(Icons.Default.Layers, "층", enabled) {
+                focus.clearFocus()
+                model.ink.panel = false
+                layers = true
+            }
+            ToolChoice(Icons.AutoMirrored.Filled.NoteAdd, "쪽 추가", enabled) {
+                model.ink.panel = false
+                model.addPage()
+            }
         }
         Muted("${model.current + 1}/${doc.sheets.size}", Modifier.padding(horizontal = 8.dp))
     }
@@ -161,7 +175,9 @@ private fun Editor(doc: Document, model: NotesModel) {
                 awaitFirstDown(false, PointerEventPass.Initial)
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.changes.count { it.pressed } >= 2) {
+                    if (event.changes.any { it.isPen() }) {
+                        event.changes.filterNot { it.isPen() }.forEach { it.consume() }
+                    } else if (event.changes.count { it.pressed } >= 2) {
                         val old = model.zoom
                         model.zoom = (old * event.calculateZoom()).coerceIn(1f, 5f)
                         val center = event.calculateCentroid(useCurrent = true)
@@ -181,6 +197,7 @@ private fun Editor(doc: Document, model: NotesModel) {
                 items(doc.sheets, key = { it.page.id }) { sheet -> PaperSheet(sheet, model, width) }
             }
         }
+        if (model.ink.panel) BrushPanel(model.ink, Modifier.align(Alignment.TopCenter).shadow(4.dp))
     }
 }
 
@@ -189,8 +206,10 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
     val page = sheet.page
     val focus = LocalFocusManager.current
     val scale = PageScale(with(LocalDensity.current) { width.toPx() } / page.width)
+    val ink = remember(page.id) { PageInk() }
+    val input = if (preview) Modifier else with(ink) { Modifier.inkInput(page.id, scale, model) }
     Box(Modifier.width(width).height(width * (page.height / page.width)).shadow(2.dp)
-        .background(PaperColors.sheet).clipToBounds()) {
+        .background(PaperColors.sheet).clipToBounds().then(input)) {
         Canvas(Modifier.matchParentSize().then(if (preview) Modifier else Modifier.pointerInput(Unit) {
             detectTapGestures { model.selected = null; focus.clearFocus() }
         })) {
@@ -210,9 +229,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
                 }
             }
         }
-        if (sheet.layer.visible) sheet.elements.forEach { e ->
-            key(e.id) { PaperElement(e, page, scale, model, preview) }
-        }
+        ink.Content(this, sheet, scale) { e -> PaperElement(e, page, scale, model, preview) }
     }
 }
 
@@ -226,9 +243,12 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
     fun dp(pt: Float) = with(density) { scale.screen(pt).toDp() }
     val border = if (active) Modifier.border(1.dp, color.copy(alpha = .6f)) else Modifier
     val currentScale by rememberUpdatedState(scale)
+    val latest by rememberUpdatedState(e)
     val gestures = Modifier.pointerInput(active) {
         awaitEachGesture {
             val down = awaitFirstDown(false, PointerEventPass.Initial)
+            if (down.isConsumed || down.isPen()) return@awaitEachGesture
+            val before = latest
             val resize = active && down.position.x >= size.width - 20.dp.toPx() &&
                 down.position.y >= size.height - 20.dp.toPx()
             var moving = false
@@ -261,6 +281,7 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
                         it.copy(x = next.x, y = next.y, w = next.w, h = next.h)
                     }
                 } while (true)
+                model.finishMove(page.id, before)
             } else if (up != false) {
                 if (e.type == BlockType.IMAGE || up == null) focus.clearFocus()
                 model.selected = e.id

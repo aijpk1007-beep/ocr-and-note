@@ -3,6 +3,7 @@ package kr.ocrnote.data
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
+import kr.ocrnote.core.note.*
 
 @Entity
 data class Folder(
@@ -53,6 +54,21 @@ data class Element(
     val text: String = "", val imagePath: String? = null,
 )
 
+enum class InkTool { PEN, HIGHLIGHTER }
+
+class InkConverter {
+    @TypeConverter fun encode(value: InkPoints) = encodeInk(value)
+    @TypeConverter fun decode(bytes: ByteArray) = decodeInk(bytes)
+}
+
+@Entity(foreignKeys = [ForeignKey(Layer::class, ["id"], ["layerId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("layerId", "z")])
+data class Stroke(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val layerId: String, val z: Int, val tool: InkTool, val color: Int, val width: Float,
+    val points: InkPoints, val createdAt: Long = System.currentTimeMillis(),
+)
+
 data class Summary(@Embedded val note: Note, val preview: String?, val picture: String?)
 
 @Dao
@@ -65,9 +81,9 @@ interface NoteDao {
     @Query("""
         SELECT Note.*,
         (SELECT substr(e.text,1,60) FROM Layer l JOIN Element e ON l.id=e.layerId
-         WHERE l.pageId=p.id AND e.type='TEXT' ORDER BY e.y,e.x LIMIT 1) AS preview,
+         WHERE l.pageId=p.id AND l.visible=1 AND e.type='TEXT' ORDER BY e.y,e.x LIMIT 1) AS preview,
         (SELECT e.imagePath FROM Layer l JOIN Element e ON l.id=e.layerId
-         WHERE l.pageId=p.id AND e.type='IMAGE' ORDER BY e.y,e.x LIMIT 1) AS picture
+         WHERE l.pageId=p.id AND l.visible=1 AND e.type='IMAGE' ORDER BY e.y,e.x LIMIT 1) AS picture
         FROM Note LEFT JOIN Page p ON p.noteId=Note.id AND p.position=0 ORDER BY updatedAt DESC
     """)
     fun summaries(): Flow<List<Summary>>
@@ -86,11 +102,15 @@ interface NoteDao {
     @Insert fun insert(page: Page)
     @Insert fun insert(layer: Layer)
     @Insert fun insert(elements: List<Element>)
+    @Insert fun insertStrokes(strokes: List<Stroke>)
+    @Query("SELECT * FROM Stroke WHERE layerId=:id ORDER BY z, rowid") fun strokes(id: String): List<Stroke>
+    @Query("DELETE FROM Stroke WHERE id=:id") fun deleteStroke(id: String)
     @Query("DELETE FROM Page WHERE noteId=:id") fun clear(id: String)
     @Query("DELETE FROM Note WHERE id=:id") fun delete(id: String)
 }
 
-@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class], version = 3, exportSchema = true)
+@TypeConverters(InkConverter::class)
+@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class], version = 4, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
 }

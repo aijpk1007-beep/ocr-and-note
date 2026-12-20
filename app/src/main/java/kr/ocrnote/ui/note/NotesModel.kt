@@ -36,7 +36,7 @@ internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
 }
 
 class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration).build()
+    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration).build()
     val books = db.notes().books()
     val folders = db.notes().folders()
     var folder by mutableStateOf(state.get<String>("folder"))
@@ -73,6 +73,9 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    internal val ink = InkSettings(app)
+    private val histories = mutableMapOf<String, EditHistory>()
+    internal val history get() = histories.getOrPut(checkNotNull(document).note.id) { EditHistory() }
     private var timer: Job? = null
     private val writes = Mutex()
     private var saved by mutableStateOf<Document?>(null)
@@ -234,6 +237,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
 
     fun delete(id: String) = perform("노트를 삭제할 수 없습니다.") {
         withContext(Dispatchers.IO) { store.delete(id) }
+        histories.remove(id)
     }
 
     private fun change(next: Document) {
@@ -250,16 +254,77 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         change(doc.copy(note = doc.note.copy(title = value)))
     }
 
+    internal fun writable(sheet: Sheet = checkNotNull(document).sheets[current]): Boolean {
+        if (!sheet.layer.visible) {
+            android.widget.Toast.makeText(getApplication(), "숨긴 층입니다. 층을 보이게 하거나 다른 층을 선택하세요.",
+                android.widget.Toast.LENGTH_SHORT).show()
+            return false
+        }
+        return true
+    }
+
+    private fun replaceSheet(doc: Document, sheet: Sheet) {
+        change(doc.copy(sheets = doc.sheets.map { if (it.page.id == sheet.page.id) sheet else it }))
+    }
+
+    internal fun layers(next: Sheet) {
+        val doc = document ?: return
+        val old = doc.sheets.first { it.page.id == next.page.id }
+        val removed = old.layers.map { it.id } - next.layers.map { it.id }.toSet()
+        if (removed.isNotEmpty()) history.forget { it.layerId in removed }
+        selected = null
+        replaceSheet(doc, next)
+    }
+
+    internal fun commitInk(pageId: String, layerId: String, removed: List<Stroke>, added: List<Stroke>) {
+        val doc = document ?: return
+        if (busy || importing != null || (removed.isEmpty() && added.isEmpty())) return
+        val sheet = doc.sheets.find { it.page.id == pageId } ?: return
+        if (sheet.activeId != layerId || !writable(sheet)) return
+        val edit = Edit.Ink(pageId, layerId, removed, added)
+        history.record(edit)
+        replaceSheet(doc, edit.apply(sheet, false))
+    }
+
+    internal fun replay(undo: Boolean) {
+        val doc = document ?: return
+        val step = history.take(undo) ?: return
+        val index = doc.sheets.indexOfFirst { it.page.id == step.pageId }
+        if (index < 0) return
+        selected = null
+        if (current != index) scrollTo = index
+        replaceSheet(doc, step.apply(doc.sheets[index], undo))
+    }
+
+    internal fun finishMove(pageId: String, before: Element) {
+        val sheet = document?.sheets?.find { it.page.id == pageId } ?: return
+        val after = sheet.elements.find { it.id == before.id } ?: return
+        if (before != after) history.record(Edit.Move(pageId, before, after))
+    }
+
     fun edit(id: String, transform: (Element) -> Element?) {
         val doc = document ?: return
         if (busy || importing != null) return
-        change(doc.copy(sheets = doc.sheets.map { sheet ->
-            if (sheet.elements.none { it.id == id }) sheet else {
-                val elements = sheet.elements.mapNotNull { if (it.id == id) transform(it) else it }
-                    .sortedBy { it.z }.mapIndexed { index, e -> e.copy(z = index) }
-                sheet.copy(elements = elements)
+        val sheet = doc.sheets.find { page -> page.elements.any { it.id == id } } ?: return
+        val old = sheet.elements.first { it.id == id }
+        if (sheet.layers.none { it.id == old.layerId && it.visible }) return
+        val next = transform(old)
+        if (next == null) history.forget { it is Edit.Move && it.before.id == id }
+        val front = next?.z == Int.MAX_VALUE
+        val back = next?.z == -1
+        val elements = sheet.elements.mapNotNull {
+            when {
+                it.id == id && front -> old.copy(z = sheet.nextZ(old.layerId))
+                it.id == id && back -> old.copy(z = 0)
+                it.id == id -> next
+                back && it.layerId == old.layerId -> it.copy(z = it.z + 1)
+                else -> it
             }
-        }))
+        }.sortedBy { it.z }
+        val strokes = if (!back) sheet.strokes else sheet.strokes.map {
+            if (it.layerId == old.layerId) it.copy(z = it.z + 1) else it
+        }
+        replaceSheet(doc, sheet.copy(elements = elements, strokes = strokes))
     }
 
     fun duplicate(id: String) {
@@ -268,7 +333,8 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         if (index < 0) return
         val sheet = doc.sheets[index]
         val e = sheet.elements.first { it.id == id }
-        val copy = e.copy(id = java.util.UUID.randomUUID().toString(), z = sheet.elements.size,
+        if (!writable(sheet)) return
+        val copy = e.copy(id = java.util.UUID.randomUUID().toString(), layerId = sheet.activeId, z = sheet.nextZ(),
             x = minOf(e.x + 16, sheet.page.width - e.w),
             y = minOf(e.y + 16, sheet.page.height - e.h).coerceAtLeast(0f))
         selected = copy.id
@@ -286,6 +352,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
 
     private fun add(content: Content) {
         val doc = document ?: return
+        if (!writable()) return
         val (next, index) = doc.insert(current, listOf(content))
         selected = next.sheets[index].elements.last().id
         if (index != current) scrollTo = index
@@ -295,6 +362,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     fun addText() = add(Content())
 
     fun photo(uri: Uri) = perform("사진을 넣을 수 없습니다.") {
+        if (!writable()) return@perform
         val content = withContext(Dispatchers.IO) {
             val path = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri)).use(store::copyImage)
             Content(path = path, ratio = imageRatio(store.image(path)))
@@ -306,7 +374,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     private suspend fun persist(discardEmpty: Boolean = false) = writes.withLock {
         val current = document ?: return@withLock
         if (discardEmpty || current !== saved) {
-            withContext(Dispatchers.IO) { store.save(current, discardEmpty) }
+            withContext(Dispatchers.IO) { store.save(current, discardEmpty, saved) }
             saved = current
             error = null
         }
@@ -330,6 +398,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         timer?.cancel()
         persist(discardEmpty = true)
         state.remove<String>("noteId")
+        ink.panel = false
         document = null
         current = 0
         selected = null

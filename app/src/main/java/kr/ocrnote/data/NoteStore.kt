@@ -10,20 +10,17 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
     private val dao = db.notes()
     val summaries = dao.summaries()
 
+    private fun readSheet(page: Page): Sheet {
+        val layers = dao.layers(page.id)
+        return Sheet(page, layers, layers.flatMap { dao.elements(it.id) }, layers.flatMap { dao.strokes(it.id) })
+    }
+
     fun load(id: String): Document? = db.runInTransaction<Document?> {
-        dao.note(id)?.let { note ->
-            Document(note, dao.pages(id).map { page ->
-                val layer = dao.layers(page.id).single()
-                Sheet(page, layer, dao.elements(layer.id))
-            })
-        }
+        dao.note(id)?.let { Document(it, dao.pages(id).map(::readSheet)) }
     }
 
     fun firstSheet(id: String): Sheet? = db.runInTransaction<Sheet?> {
-        dao.firstPage(id)?.let { page ->
-            val layer = dao.layers(page.id).single()
-            Sheet(page, layer, dao.elements(layer.id))
-        }
+        dao.firstPage(id)?.let(::readSheet)
     }
 
     fun update(note: Note) = replace(note.id) { dao.update(note) }
@@ -60,20 +57,42 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
         return File(filesDir, path)
     }
 
-    fun save(document: Document, discardEmpty: Boolean = false) {
+    fun save(document: Document, discardEmpty: Boolean = false, previous: Document? = null) {
         val note = document.note
         val sheets = document.sheets.map { sheet ->
             val kept = sheet.elements.filter { it.type == BlockType.IMAGE || it.text.isNotEmpty() }
-            sheet.copy(elements = kept.mapIndexed { z, element -> element.copy(z = z) })
+            sheet.copy(elements = kept)
         }
-        val empty = sheets.all { sheet -> sheet.elements.all { it.type == BlockType.TEXT && it.text.isBlank() } }
+        val empty = sheets.all { sheet -> sheet.strokes.isEmpty() && sheet.elements.all { it.type == BlockType.TEXT && it.text.isBlank() } }
         if (discardEmpty && note.title.isBlank() && empty) return delete(note.id)
+        // During handwriting only the affected rows need compression and SQLite writes.
+        if (previous != null && previous.note.id == note.id && previous.sheets.size == sheets.size &&
+            dao.firstPage(note.id) != null &&
+            sheets.indices.all { i ->
+                val old = previous.sheets[i]
+                val new = document.sheets[i]
+                old.page == new.page && old.layers == new.layers && old.elements == new.elements
+            }) {
+            db.runInTransaction {
+                dao.put(note)
+                for ((i, sheet) in sheets.withIndex()) {
+                    val before = previous.sheets[i].strokes
+                    if (before === sheet.strokes) continue
+                    val old = before.associateBy { it.id }
+                    val next = sheet.strokes.associateBy { it.id }
+                    before.filter { next[it.id] != it }.forEach { dao.deleteStroke(it.id) }
+                    dao.insertStrokes(sheet.strokes.filter { old[it.id] != it })
+                }
+            }
+            return
+        }
         replace(note.id) {
             dao.put(note)
             dao.clear(note.id)
             sheets.forEach { sheet ->
                 dao.insert(sheet.page)
-                dao.insert(sheet.layer)
+                sheet.layers.forEach { dao.insert(it) }
+                dao.insertStrokes(sheet.strokes)
                 dao.insert(sheet.elements)
             }
         }
@@ -94,9 +113,39 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
 
 data class Sheet(
     val page: Page,
-    val layer: Layer = Layer(pageId = page.id),
+    val layers: List<Layer> = listOf(Layer(pageId = page.id)),
     val elements: List<Element> = emptyList(),
-)
+    val strokes: List<Stroke> = emptyList(),
+    val activeId: String = layers.last().id,
+) {
+    constructor(page: Page, layer: Layer, elements: List<Element>) : this(page, listOf(layer), elements)
+
+    val layer get() = layers.first { it.id == activeId }
+
+    fun nextZ(id: String = activeId) = maxOf(
+        elements.filter { it.layerId == id }.maxOfOrNull { it.z } ?: -1,
+        strokes.filter { it.layerId == id }.maxOfOrNull { it.z } ?: -1,
+    ) + 1
+
+    fun reindex(order: List<Layer>, active: String = activeId) =
+        copy(layers = order.mapIndexed { i, l -> l.copy(position = i) }, activeId = active)
+
+    fun removeLayer(id: String, merge: Boolean): Sheet {
+        val i = layers.indexOfFirst { it.id == id }
+        if (layers.size <= 1 || i < 0 || (merge && i == 0)) return this
+        val target = layers[if (i == 0) 1 else i - 1]
+        val offset = nextZ(target.id)
+        val kept = layers.filterNot { it.id == id }
+        return reindex(kept, if (activeId == id) target.id else activeId).copy(
+            elements = elements.mapNotNull {
+                if (it.layerId != id) it else if (merge) it.copy(layerId = target.id, z = offset + it.z) else null
+            },
+            strokes = strokes.mapNotNull {
+                if (it.layerId != id) it else if (merge) it.copy(layerId = target.id, z = offset + it.z) else null
+            },
+        )
+    }
+}
 
 fun Note.sheet(position: Int) = Sheet(Page(noteId = id, position = position, paper = paper))
 
@@ -110,11 +159,13 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
     fun insert(index: Int, items: List<Content>): Pair<Document, Int> {
         val result = sheets.toMutableList()
         val current = sheets[index]
+        require(current.layer.visible)
         val initial = layoutPaper(items)
-        val top = if (current.elements.isEmpty()) MARGIN else {
+        val existing = current.elements.filter { it.layerId == current.activeId }
+        val top = if (existing.isEmpty()) MARGIN else {
             val last = initial.lastOrNull { it.page == 0 }
             val needed = if (last == null) LINE else last.y + last.h - MARGIN
-            availableTop(current.elements.map { PaperBox(it.x, it.y, it.w, it.h) }, needed)
+            availableTop(existing.map { PaperBox(it.x, it.y, it.w, it.h) }, needed)
         }
         val page = current.page
         val parts = if (page.width == PAGE_WIDTH && page.height == PAGE_HEIGHT) {
@@ -122,7 +173,7 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
         } else {
             // 기본 배치의 각 요소를 실제 쪽 안쪽에 맞추고 공간이 없으면 새 쪽에 넣는다.
             var offset = 0
-            val boxes = current.elements.map { PaperBox(it.x, it.y, it.w, it.h) }.toMutableList()
+            val boxes = existing.map { PaperBox(it.x, it.y, it.w, it.h) }.toMutableList()
             initial.map { part ->
                 val text = part.content.text.takeIf { part.content.path == null }
                 val box = PaperBox(MARGIN, MARGIN, part.w, part.h)
@@ -141,9 +192,10 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
             val target = index + offset
             if (offset > 0) result.add(target, newSheet(target))
             val sheet = result[target]
+            val z = sheet.nextZ()
             val added = group.mapIndexed { i, part ->
                 val path = part.content.path
-                Element(layerId = sheet.layer.id, z = sheet.elements.size + i,
+                Element(layerId = sheet.layer.id, z = z + i,
                     type = if (path == null) BlockType.TEXT else BlockType.IMAGE,
                     x = MARGIN, y = part.y, w = part.w, h = part.h,
                     text = part.content.text, imagePath = path)

@@ -1,6 +1,6 @@
 package kr.ocrnote.data
 
-import kr.ocrnote.core.note.Content
+import kr.ocrnote.core.note.*
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -58,7 +58,7 @@ class NoteStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("books", 3, true, FolderMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "books").allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "books").addMigrations(StrokeMigration).allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
             val expected = Document(Note("n", "기록", 1, 2, paper = Paper.DOT), listOf(
@@ -71,6 +71,59 @@ class NoteStoreTest {
             assertEquals("f", store.load("n")!!.note.folderId)
             db.openHelper.writableDatabase.execSQL("DELETE FROM Folder WHERE id='f'")
             assertEquals(expected, store.load("n"))
+        } finally { db.close() }
+    }
+
+    @Test fun strokesMigrationPreservesFolderAndContents() {
+        helper.createDatabase("ink", 3).apply {
+            execSQL("INSERT INTO Folder VALUES ('f','공부',42,0,1)")
+            execSQL("INSERT INTO Note VALUES ('n','기록',1,2,'moss','GRID','f')")
+            execSQL("INSERT INTO Page VALUES ('p','n',0,'GRID',709,499)")
+            execSQL("INSERT INTO Layer VALUES ('l','p',0,'문제',1)")
+            execSQL("INSERT INTO Element VALUES ('e','l',0,'TEXT',10,20,100,28,'본문',NULL)")
+            close()
+        }
+        helper.runMigrationsAndValidate("ink", 4, true, StrokeMigration).close()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "ink").allowMainThreadQueries().build()
+        try {
+            val expected = Document(Note("n", "기록", 1, 2, "moss", Paper.GRID, "f"), listOf(
+                Sheet(Page("p", "n", 0, Paper.GRID, 709f, 499f), Layer("l", "p", name = "문제"),
+                    listOf(Element("e", "l", 0, BlockType.TEXT, 10f, 20f, 100f, 28f, "본문")))
+            ))
+            assertEquals(expected, NoteStore(db, context.filesDir).load("n"))
+            assertEquals(Folder("f", "공부", 42, 0, 1), runBlocking { db.notes().folders().first().single() })
+        } finally { db.close() }
+    }
+
+    @Test fun untitledInkReopensWithSameShapeAndOrder() {
+        val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val note = Note()
+            val base = note.sheet(0)
+            val layer = Layer(pageId = base.page.id, position = 1, visible = false)
+            val points = InkPoints(listOf(InkPoint(1f, 20f), InkPoint(22.8f, 30f, .74f, 8)), 82)
+            val stroke = Stroke(layerId = layer.id, z = 0, tool = InkTool.PEN, color = -123, width = 3.5f, points = points)
+            val sheet = Sheet(base.page, base.layers + layer, strokes = listOf(stroke))
+            val doc = Document(note, listOf(sheet))
+            store.save(doc, true)
+            assertEquals(doc, store.load(note.id))
+            assertEquals(sheet, store.firstSheet(note.id))
+            assertThrows(IllegalArgumentException::class.java) { doc.insert(0, listOf(Content("숨김"))) }
+            val extra = stroke.copy(id = "extra", z = 1, tool = InkTool.HIGHLIGHTER)
+            val updated = doc.copy(sheets = listOf(sheet.copy(strokes = listOf(extra))))
+            store.save(updated, true, doc)
+            assertEquals(updated, store.load(note.id))
+            val visible = sheet.copy(layers = base.layers + layer.copy(visible = true))
+            val added = doc.copy(sheets = listOf(visible)).insert(0, listOf(Content("풀이"))).first
+            val item = added.sheets.single().elements.single()
+            assertEquals(layer.id, item.layerId)
+            assertEquals(1, item.z)
+            val merged = added.sheets.single().removeLayer(layer.id, merge = true)
+            assertEquals(base.activeId, merged.elements.single().layerId)
+            assertEquals(base.activeId, merged.strokes.single().layerId)
+            db.openHelper.writableDatabase.execSQL("DELETE FROM Layer WHERE id=?", arrayOf(layer.id))
+            assertTrue(db.notes().strokes(layer.id).isEmpty())
         } finally { db.close() }
     }
 
@@ -94,7 +147,7 @@ class NoteStoreTest {
         }
         helper.runMigrationsAndValidate("old", 2, true, PaperMigration(context.filesDir)).close()
         helper.runMigrationsAndValidate("old", 3, true, FolderMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "old").allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "old").addMigrations(StrokeMigration).allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
             val doc = store.load("a")!!

@@ -1,0 +1,185 @@
+package kr.ocrnote.ui.note
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+import kr.ocrnote.core.note.moveBlock
+import kr.ocrnote.data.InkTool
+import kr.ocrnote.data.Layer
+import kr.ocrnote.data.Sheet
+import kr.ocrnote.ui.*
+import kotlin.math.roundToInt
+
+@Composable
+internal fun InkTools(model: NotesModel, enabled: Boolean) {
+    val settings = model.ink
+    val focus = LocalFocusManager.current
+    fun select(tool: InkTool?) {
+        focus.clearFocus()
+        model.selected = null
+        if (tool == null) {
+            settings.panel = !settings.erasing || !settings.panel
+            settings.erasing = true
+        } else settings.choose(tool)
+    }
+    val drawing = model.selected == null && !settings.erasing
+    ToolChoice(Icons.Default.Edit, "펜", enabled, drawing && settings.brush.tool == InkTool.PEN) {
+        select(InkTool.PEN)
+    }
+    ToolChoice(Icons.Default.BorderColor, "형광펜", enabled, drawing && settings.brush.tool == InkTool.HIGHLIGHTER) {
+        select(InkTool.HIGHLIGHTER)
+    }
+    ToolChoice(EraserIcon, "지우개", enabled, settings.erasing && model.selected == null) {
+        select(null)
+    }
+}
+
+@Composable
+private fun Sample(brush: Brush) {
+    Box(Modifier.width(27.dp).height(brush.width.dp).background(Color(brush.color), CircleShape))
+}
+
+@Composable
+private fun Colors(settings: InkSettings, colors: List<Int>) {
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        colors.forEach { color ->
+            val name = listOf("먹색", "파랑", "빨강", "초록", "보라", "분홍", "주황", "노랑")[PaperColors.palette.indexOf(color)]
+            SampleChoice(name, color == settings.brush.color, { settings.applyBrush(settings.brush.copy(color = color)) }) {
+                Box(Modifier.size(24.dp).background(Color(color), CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Adjustment(label: String, value: Int, change: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Muted("$label $value%", Modifier.width(126.dp))
+        Slider(value.toFloat(), { change(it.roundToInt()) }, valueRange = 0f..100f)
+    }
+}
+
+@Composable
+internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
+    val brush = settings.brush
+    Panel(modifier.widthIn(max = 420.dp).fillMaxWidth()) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    SectionTitle(if (settings.erasing) "지우개" else if (brush.tool == InkTool.PEN) "펜" else "형광펜")
+                }
+                Muted("손가락으로도 쓰기")
+                Switch(settings.finger, settings::useFinger, Modifier.padding(horizontal = 6.dp))
+                IconAction(Icons.Default.Close, "도구 설정 닫기") { settings.panel = false }
+            }
+            if (settings.erasing) {
+                ChoiceRow(listOf(true, false), settings.whole, true, { if (it) "획 전체 지우기" else "부분 지우기" }) {
+                    settings.eraser(all = it)
+                }
+                ChoiceRow(listOf(0, 1, 2), settings.eraserSize, true, { listOf("작게", "보통", "크게")[it] }) {
+                    settings.eraser(size = it)
+                }
+            } else {
+                Colors(settings, PaperColors.palette)
+                if (settings.recent.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Muted("최근 색", Modifier.width(86.dp))
+                    Colors(settings, settings.recent)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Muted("굵기", Modifier.width(86.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        repeat(5) { size ->
+                            val next = brush.copy(size = size)
+                            SampleChoice("굵기 ${size + 1}단계", brush.size == size, { settings.applyBrush(next) }) {
+                                Sample(next)
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    Muted("즐겨찾기 펜", Modifier.width(86.dp))
+                    val saved = brush in settings.favorites
+                    IconAction(if (saved) Icons.Default.Star else Icons.Default.StarBorder,
+                        if (saved) "즐겨찾기 해제" else "즐겨찾기 추가", action = settings::favorite)
+                    settings.favorites.forEachIndexed { i, item ->
+                        SampleChoice("즐겨찾기 펜 ${i + 1}", item == brush, { settings.applyBrush(item) }) { Sample(item) }
+                    }
+                }
+                Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
+                Adjustment("손떨림 보정", brush.smoothing) { settings.applyBrush(brush.copy(smoothing = it)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LayerPanel(sheet: Sheet, model: NotesModel, close: () -> Unit) {
+    val layers = sheet.layers
+    val current = sheet.layer
+    var rename by remember { mutableStateOf(false) }
+    var delete by remember { mutableStateOf(false) }
+    if (rename) NameDialog("층 이름 바꾸기", current.name, { rename = false }) { name ->
+        if (name.isNotBlank()) model.layers(sheet.copy(layers = layers.map {
+            if (it == current) it.copy(name = name) else it
+        }))
+    }
+    if (delete) ConfirmDelete("이 층과 내용을 삭제할까요?", { delete = false }) {
+        delete = false
+        model.layers(sheet.removeLayer(current.id, merge = false))
+    }
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SectionTitle("${sheet.page.position + 1}쪽의 층") }
+                IconAction(Icons.Default.Add, "층 추가") {
+                    val next = Layer(pageId = sheet.page.id, position = layers.size, name = "층 ${layers.size + 1}")
+                    model.layers(sheet.copy(layers = layers + next, activeId = next.id))
+                }
+                IconAction(Icons.Default.Close, "층 닫기", action = close)
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                for (layer in layers.asReversed()) {
+                    val selected = layer.id == current.id
+                    val i = layer.position
+                    Row(Modifier.fillMaxWidth().background(if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else Color.Transparent, MaterialTheme.shapes.small), verticalAlignment = Alignment.CenterVertically) {
+                        IconAction(if (layer.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                            layer.name + if (layer.visible) " 숨기기" else " 보이기") {
+                            model.layers(sheet.copy(layers = layers.map { if (it == layer) it.copy(visible = !it.visible) else it }))
+                        }
+                        Column(Modifier.weight(1f).clickable { model.layers(sheet.copy(activeId = layer.id)) }
+                            .padding(vertical = 12.dp)) {
+                            SectionTitle(layer.name, 1)
+                            if (selected) Muted(if (layer.visible) "현재 층" else "현재 층 · 숨김")
+                            else if (!layer.visible) Muted("숨김")
+                        }
+                        IconAction(Icons.Default.ArrowUpward, "${layer.name} 위로", i < layers.lastIndex) {
+                            model.layers(sheet.reindex(layers.moveBlock(i, 1)))
+                        }
+                        IconAction(Icons.Default.ArrowDownward, "${layer.name} 아래로", i > 0) {
+                            model.layers(sheet.reindex(layers.moveBlock(i, -1)))
+                        }
+                    }
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                SmallAction("이름 바꾸기") { rename = true }
+                SmallAction("아래 층과 합치기", current.position > 0) {
+                    model.layers(sheet.removeLayer(current.id, merge = true))
+                }
+                SmallAction("삭제", layers.size > 1) { delete = true }
+            }
+        }
+    }
+}

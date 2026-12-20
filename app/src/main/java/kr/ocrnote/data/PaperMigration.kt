@@ -57,3 +57,13 @@ object FolderMigration : Migration(2, 3) {
         db.execSQL("CREATE INDEX index_Note_folderId ON Note(folderId)")
     }
 }
+
+object StrokeMigration : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE Stroke (id TEXT NOT NULL PRIMARY KEY, layerId TEXT NOT NULL,
+            z INTEGER NOT NULL, tool TEXT NOT NULL, color INTEGER NOT NULL, width REAL NOT NULL,
+            points BLOB NOT NULL, createdAt INTEGER NOT NULL,
+            FOREIGN KEY(layerId) REFERENCES Layer(id) ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_Stroke_layerId_z ON Stroke(layerId,z)")
+    }
+}
