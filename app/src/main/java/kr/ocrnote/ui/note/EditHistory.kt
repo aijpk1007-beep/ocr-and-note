@@ -69,6 +69,8 @@ internal class EditHistory {
 
     fun keeps(path: String) = (past.toList().asSequence() + future.toList().asSequence()).any { it is Edit.Group && it.keeps(path) }
 
+    fun peek(undo: Boolean) = (if (undo) past else future).lastOrNull()
+
     fun take(undo: Boolean): Edit? {
         val source = if (undo) past else future
         if (source.isEmpty()) return null

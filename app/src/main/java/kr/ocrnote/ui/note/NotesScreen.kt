@@ -126,7 +126,12 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
     val pageNumber: @Composable () -> Unit = {
         SmallAction("${model.current + 1}/${doc.sheets.size}") { showPages = true }
     }
+    val sheet = doc.sheets[model.current]
+    val page = sheet.page
+    val taping = model.selected == null && !ink.erasing && !ink.shapes && !ink.lasso && ink.brush.tool == InkTool.TAPE
+    var practice by remember(page.id) { mutableStateOf("") }
     val tools: @Composable RowScope.() -> Unit = {
+        InkTools(model, enabled)
         val tools = rememberScrollState()
         val surface = MaterialTheme.colorScheme.surface
         Row(Modifier.weight(1f).drawWithContent {
@@ -135,7 +140,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             val clear = surface.copy(alpha = 0f)
             if (tools.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(surface, clear), 0f, edge))
             if (tools.canScrollForward) drawRect(Brush.horizontalGradient(listOf(clear, surface), size.width - edge, size.width))
-        }.horizontalScroll(tools).wrapContentWidth(), verticalAlignment = Alignment.CenterVertically) {
+        }.horizontalScroll(tools).wrapContentWidth(Alignment.Start), verticalAlignment = Alignment.CenterVertically) {
             val selected = remember(doc, model.selected) {
                 doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
             }
@@ -150,7 +155,14 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 if (root.links.selecting) SmallAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
                 if (root.links.phone) SmallAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
             }
-            InkTools(model, enabled)
+            ShapeTool(model, enabled)
+            ToolChoice(Icons.Default.VisibilityOff, "가리개", enabled, taping) {
+                focus.clearFocus()
+                model.clearSelection()
+                ink.shapePanel = false
+                ink.selectionOption = null
+                ink.choose(InkTool.TAPE)
+            }
             ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
                 model.ink.exitSpecial()
                 model.picked = null
@@ -167,7 +179,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 model.picked = null
                 if (model.writable()) model.importing = ImportStep.Sources
             }
-            ToolChoice(Icons.Default.Layers, "층", enabled) {
+            ToolChoice(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null) {
                 focus.clearFocus()
                 model.ink.exitSpecial()
                 model.picked = null
@@ -195,6 +207,24 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
         Box {
             ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
             DropdownMenu(more, { more = false }) {
+                if (page.retryFrom == null) DropdownMenuItem({ Text("다시 풀기") }, {
+                    more = false
+                    practice = "retry"
+                }, enabled = enabled)
+                DropdownMenuItem({ Text("빈 쪽 끼우기") }, {
+                    more = false
+                    practice = "blank"
+                }, enabled = enabled)
+                if (page.pdfId != null) {
+                    DropdownMenuItem({ Text("오른쪽 여백 늘리기") }, {
+                        more = false
+                        model.extend(true)
+                    }, enabled = enabled && page.rightMargin * 2 < page.width)
+                    DropdownMenuItem({ Text("아래 여백 늘리기") }, {
+                        more = false
+                        model.extend(false)
+                    }, enabled = enabled && page.bottomMargin * 2 < page.height)
+                }
                 if (root.document?.sheets?.any { it.page.pdfId != null } == true) {
                     DropdownMenuItem({ Text(if (root.links.exists) "묶음 관리" else "묶음 만들기") }, {
                         more = false
@@ -232,6 +262,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 tools()
                 pageNumber()
             }
+            PracticeTools(model, sheet, taping, practice) { practice = it }
         }
     }
     if (model.finder.open) NoteFindBar(model, doc.note.id)
@@ -382,6 +413,17 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
     Box(Modifier.testTag(page.id).width(width).height(width * (page.height / page.width)).shadow(2.dp)
         .background(PaperColors.sheet).clipToBounds()) {
         Box(Modifier.matchParentSize().then(input)) {
+            if (page.rightMargin > 0 || page.bottomMargin > 0) Canvas(Modifier.matchParentSize()) {
+                val tint = PaperColors.selection.copy(alpha = .055f)
+                val dash = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                val edge = PaperColors.selection.copy(alpha = .42f)
+                val x = scale.screen(page.width - page.rightMargin)
+                val y = scale.screen(page.height - page.bottomMargin)
+                drawRect(tint, Offset(x, 0f), androidx.compose.ui.geometry.Size(size.width - x, size.height))
+                drawRect(tint, Offset(0f, y), androidx.compose.ui.geometry.Size(x, size.height - y))
+                if (page.rightMargin > 0) drawLine(edge, Offset(x, 0f), Offset(x, y), 1.dp.toPx(), pathEffect = dash)
+                if (page.bottomMargin > 0) drawLine(edge, Offset(0f, y), Offset(x, y), 1.dp.toPx(), pathEffect = dash)
+            }
             if (page.pdfId != null) PdfBackground(page, width, preview, model, ink) else Canvas(Modifier.matchParentSize()) {
                 val step = scale.screen(LINE)
                 val color = PaperColors.rule
@@ -402,7 +444,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
             val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
             val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else
                 sheet.elements.find { it.id == model.selected }?.let { Picked(elements = listOf(it)) }
-            ink.Content(this, sheet, scale, picked ?: single) { e ->
+            ink.Content(this, model, sheet, scale, picked ?: single) { e ->
                 PaperElement(e, page, scale, model, preview, ink)
             }
         }

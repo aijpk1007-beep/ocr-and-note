@@ -67,12 +67,13 @@ internal class NoteExport(private val app: Context, private val scope: Coroutine
         state["pdfPages"] = pages.toIntArray()
         state["pdfHidden"] = options.hidden
         state["pdfPaper"] = options.paper
+        state["pdfTape"] = options.tape
     }
 
     fun save(uri: Uri?) {
         val id = state.remove<String>("pdfBook") ?: return
         val pages = state.remove<IntArray>("pdfPages") ?: return
-        val options = PdfOptions(state.remove<Boolean>("pdfHidden") == true, state.remove<Boolean>("pdfPaper") != false)
+        val options = PdfOptions(state.remove<Boolean>("pdfHidden") == true, state.remove<Boolean>("pdfPaper") != false, state.remove<Boolean>("pdfTape") != false)
         if (uri == null) return
         val source = book
         book = null
@@ -140,6 +141,7 @@ internal fun ExportDialog(export: NoteExport, store: NoteStore) {
     var range by rememberSaveable { mutableStateOf("") }
     var hidden by rememberSaveable { mutableStateOf(false) }
     var paper by rememberSaveable { mutableStateOf(true) }
+    var tape by rememberSaveable { mutableStateOf(true) }
     val pages = when (mode) {
         0 -> doc.sheets.indices.toList()
         1 -> listOf(export.current)
@@ -161,13 +163,17 @@ internal fun ExportDialog(export: NoteExport, store: NoteStore) {
                     Text("숨긴 층 포함")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(tape, { tape = it })
+                    Text("가리개 포함")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(paper, { paper = it })
                     Text("속지 포함")
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     SmallAction("취소") { export.book = null }
                     SmallAction(if (printing) PRINT else "저장", !pages.isNullOrEmpty()) {
-                        val options = PdfOptions(hidden, paper)
+                        val options = PdfOptions(hidden, paper, tape)
                         try {
                             if (printing) {
                                 printNote(context, pages!!.map(doc.sheets::get), options, store::image)

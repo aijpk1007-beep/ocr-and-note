@@ -63,8 +63,17 @@ internal fun InkTools(model: NotesModel, enabled: Boolean) {
         settings.erasing = false
         settings.lasso = true
     }
+}
+
+@Composable
+internal fun ShapeTool(model: NotesModel, enabled: Boolean) {
+    val settings = model.ink
+    val focus = LocalFocusManager.current
     ToolChoice(Icons.Default.Category, "도형", enabled, settings.shapes) {
-        select(InkTool.PEN)
+        focus.clearFocus()
+        model.clearSelection()
+        settings.selectionOption = null
+        settings.choose(InkTool.PEN)
         settings.panel = false
         settings.shapes = true
         settings.shapePanel = true
@@ -81,7 +90,8 @@ internal fun Colors(settings: InkSettings, colors: List<Int>, selected: Int? = s
     choose: (Int) -> Unit = { settings.applyBrush(settings.brush.copy(color = it)) }) {
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         colors.forEach { color ->
-            val name = listOf("먹색", "파랑", "빨강", "초록", "보라", "분홍", "주황", "노랑")[PaperColors.palette.indexOf(color)]
+            val name = listOf("먹색", "파랑", "빨강", "초록", "보라", "분홍", "주황", "노랑").getOrNull(PaperColors.palette.indexOf(color))
+                ?: listOf("민트", "연노랑", "연분홍", "연보라").getOrNull(PaperColors.tape.indexOf(color)) ?: "사용자 색"
             SampleChoice(name, color == selected, { choose(color) }) {
                 Box(Modifier.size(24.dp).background(Color(color), CircleShape)
                     .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
@@ -105,7 +115,7 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    SectionTitle(if (settings.erasing) "지우개" else if (brush.tool == InkTool.PEN) "펜" else "형광펜")
+                    SectionTitle(if (settings.erasing) "지우개" else if (brush.tool == InkTool.PEN) "펜" else if (brush.tool == InkTool.TAPE) "가리개" else "형광펜")
                 }
                 Muted("손가락으로도 쓰기")
                 Switch(settings.finger, settings::useFinger, Modifier.padding(horizontal = 6.dp))
@@ -119,8 +129,8 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                     settings.eraser(size = it)
                 }
             } else {
-                if (brush.tool == InkTool.HIGHLIGHTER) {
-                    ChoiceRow(MarkerMode.entries, brush.mode, true, {
+                if (brush.tool != InkTool.PEN) {
+                    ChoiceRow(if (brush.tool == InkTool.TAPE) listOf(MarkerMode.FIT, MarkerMode.STRAIGHT) else MarkerMode.entries, brush.mode, true, {
                         when (it) {
                             MarkerMode.FIT -> "글자 맞춤"
                             MarkerMode.FREE -> "자유"
@@ -129,8 +139,8 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                         }
                     }, compact = true) { settings.applyBrush(brush.copy(mode = it)) }
                 }
-                StyleChoices(settings)
-                Colors(settings, PaperColors.palette)
+                if (brush.tool != InkTool.TAPE) StyleChoices(settings)
+                Colors(settings, if (brush.tool == InkTool.TAPE) PaperColors.tape else PaperColors.palette)
                 if (settings.recent.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Muted("최근 색", Modifier.width(86.dp))
                     Colors(settings, settings.recent)
@@ -155,7 +165,7 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                         SampleChoice("즐겨찾기 펜 ${i + 1}", item == brush, { settings.applyBrush(item) }) { Sample(item) }
                     }
                 }
-                Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
+                if (brush.tool != InkTool.TAPE) Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
                 Adjustment("손떨림 보정", brush.smoothing) { settings.applyBrush(brush.copy(smoothing = it)) }
                 if (brush.tool == InkTool.PEN) Row(verticalAlignment = Alignment.CenterVertically) {
                     Muted("멈추면 도형 고치기", Modifier.weight(1f))

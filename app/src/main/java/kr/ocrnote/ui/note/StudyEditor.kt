@@ -119,7 +119,7 @@ internal fun InkSettings.closePanel() {
 }
 
 // Track the pen over the toolbar and brush controls as well as both pages.
-internal class PanelInput(private val palmSize: Float, private val slop: Float) {
+internal class PanelInput(private val palmSize: Float, private val slop: Float, private val maxDuration: Long = 250L) {
     private var origin = Offset.Zero
     private var penNear = false
     private var lastPen = -1000L
@@ -147,7 +147,7 @@ internal class PanelInput(private val palmSize: Float, private val slop: Float) 
                 MotionEvent.TOOL_TYPE_FINGER -> {
                     // Android may send a hover exit just before switching input devices.
                     if (penNear || event.eventTime - lastPen in 0..150L ||
-                        event.eventTime - event.downTime > 250L ||
+                        event.eventTime - event.downTime > maxDuration ||
                         (Offset(event.getX(i), event.getY(i)) - origin).getDistance() > slop ||
                         event.getTouchMajor(i) >= palmSize ||
                         (0 until event.historySize).any { event.getHistoricalTouchMajor(i, it) >= palmSize }

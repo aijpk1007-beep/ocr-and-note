@@ -38,6 +38,9 @@ data class Page(
     val height: Float = kr.ocrnote.core.note.PAGE_HEIGHT,
     val pdfId: String? = null, val pdfPage: Int? = null,
     val outline: String? = null, val bookmark: String? = null,
+    @ColumnInfo(defaultValue = "0") val rightMargin: Float = 0f,
+    @ColumnInfo(defaultValue = "0") val bottomMargin: Float = 0f,
+    val retryFrom: String? = null,
 )
 
 @Entity(foreignKeys = [ForeignKey(Page::class, ["id"], ["pageId"], onDelete = ForeignKey.CASCADE)],
@@ -45,6 +48,7 @@ data class Page(
 data class Layer(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val pageId: String, val position: Int = 0, val name: String = "기본", val visible: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val hiddenForRetry: Boolean = false,
 )
 
 @Entity(foreignKeys = [ForeignKey(Layer::class, ["id"], ["layerId"], onDelete = ForeignKey.CASCADE)],
@@ -58,7 +62,7 @@ data class Element(
     @Embedded(prefix = "src_") val link: SourceLink? = null,
 )
 
-enum class InkTool { PEN, HIGHLIGHTER, SHAPE }
+enum class InkTool { PEN, HIGHLIGHTER, SHAPE, TAPE }
 
 class InkConverter {
     @TypeConverter fun encode(value: InkPoints) = encodeInk(value)
@@ -151,7 +155,7 @@ interface NoteDao {
 
 @TypeConverters(InkConverter::class)
 @Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class, StudyBundle::class, Member::class,
-    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class], version = 8, exportSchema = true)
+    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class], version = 9, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
     abstract fun search(): SearchDao

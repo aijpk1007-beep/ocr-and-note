@@ -177,3 +177,21 @@ fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius:
     if (part.size >= 2) parts.add(ink.copy(samples = part))
     return parts
 }
+
+fun InkPoints.hitsTape(point: InkPoint, width: Float): Boolean =
+    eraseInk(this, width, point, point, 0.1f, whole = true) != null
+
+fun marginStep(total: Float, margin: Float): Float =
+    minOf((total - margin) / 4, (total - margin * 2).coerceAtLeast(0f))
+
+// Tape is horizontal in both fit and straight modes. Keep a single tap visible.
+fun InkPoints.tapeOutline(width: Float): List<InkPoint> {
+    val a = samples.first()
+    val b = samples.last()
+    val y = (a.y + b.y) / 2
+    val pad = if (a.x == b.x) width / 2 else 0f
+    val left = minOf(a.x, b.x) - pad
+    val right = maxOf(a.x, b.x) + pad
+    return listOf(InkPoint(left, y - width / 2), InkPoint(right, y - width / 2),
+        InkPoint(right, y + width / 2), InkPoint(left, y + width / 2))
+}

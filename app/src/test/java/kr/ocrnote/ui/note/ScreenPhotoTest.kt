@@ -64,6 +64,107 @@ class FileImageSourceShadow {
 @Config(sdk = [34], qualifiers = "ko-rKR-w390dp-h844dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenPhotoTest {
+
+    @Test fun tapeStylusAndPalm() {
+        val (_, base) = exampleSheet()
+        ui.onNodeWithContentDescription("가리개").performScrollTo().performClick()
+        val text = ui.onNodeWithText(base.elements.last().text).fetchSemanticsNode().boundsInRoot
+        stylus(text.centerLeft, text.center)
+        fun sheet() = model.document!!.sheets.single()
+        val tape = sheet().tapes().single()
+        check(tape.points.band)
+        val point = text.centerLeft + Offset(text.width * .18f, 0f)
+        panelTouch(point, major = 160f)
+        panelTouch(point, hover = true)
+        stylus(point, cancel = true)
+        ui.runOnIdle { check(model.openedTapes.isEmpty()) }
+        stylus(point)
+        ui.runOnIdle { check(model.openedTapes[tape.id] == true) }
+        stylus(point)
+        ui.runOnIdle { check(model.openedTapes[tape.id] != true) }
+        stylusPath(List(90) { point })
+        ui.onNodeWithContentDescription("연분홍").performClick()
+        ui.runOnIdle {
+            val changed = sheet().tapes().single()
+            check(changed.id == tape.id && changed.color != tape.color)
+        }
+        stylusPath(List(90) { point })
+        ui.onNodeWithText("삭제").performClick()
+        ui.runOnIdle { check(sheet().tapes().isEmpty()) }
+    }
+    @Test @Config(sdk=[35])
+    fun practicePhone() = practicePhotos("phone")
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
+    fun practiceWide() = practicePhotos("wide")
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun practiceLandscape() = practicePhotos("land")
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun practicePortrait() = practicePhotos("port")
+
+    private fun practicePhotos(device: String) {
+        openTextbook()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
+        fun sheet() = model.document!!.sheets.first()
+        fun line(tool: InkTool, y: Float, color: Int) = Stroke(layerId = sheet().activeId,
+            z = sheet().nextZ(), tool = tool, width = 4f, color = color,
+            points = kr.ocrnote.core.note.InkPoints(listOf(kr.ocrnote.core.note.InkPoint(41f, y),
+                kr.ocrnote.core.note.InkPoint(310f, y + 2)), 0))
+        fun add(line: Stroke) = model.commitInk(sheet().page.id, sheet().activeId, emptyList(), listOf(line))
+        fun photo(state: String) = photos("practice-$device-$state", "1/8")
+        ui.onNodeWithContentDescription("가리개").performScrollTo().performClick()
+        val page = sheet().page
+        check(host.context.cacheText(page))
+        val row = host.context.cachedRows(page).first()
+        val y = (row.first().top + row.first().bottom) / 2
+        val brush = model.ink.brush
+        val tape = line(brush.tool, y, brush.color)
+        val mark = kr.ocrnote.core.note.marks(tape.points, brush.width, brush.mode, listOf(row)).single()
+        check(mark.points.band && mark.width == row.maxOf { it.bottom } - row.minOf { it.top })
+        ui.runOnIdle { add(tape.copy(points = mark.points, width = mark.width)) }
+        photo("closed")
+        ui.onNodeWithText("모두 열기").assertIsDisplayed().performClick()
+        photo("open")
+        ui.onNodeWithContentDescription("펜").performClick()
+        ui.runOnIdle {
+            add(line(InkTool.PEN, 141f, Color.RED))
+            model.retry(setOf(sheet().activeId))
+            model.replay(true)
+            check(sheet().strokes.size == 2)
+            add(line(InkTool.PEN, 148f, Color.BLUE))
+        }
+        ui.onNodeWithText("끝내기").assertIsDisplayed()
+        photo("retry")
+        ui.onNodeWithText("비교").performClick()
+        photo("compare")
+        ui.runOnIdle {
+            model.finishRetry(false)
+            check(sheet().strokes.size == 2 && sheet().layer.visible)
+            model.retry(setOf(sheet().activeId))
+            add(line(InkTool.PEN, 150f, Color.BLUE))
+            model.finishRetry(true)
+            check(sheet().layers.size == 2 && sheet().strokes.size == 3)
+            model.extend(true)
+            model.extend(false)
+            val p = sheet().page
+            val start = p.width - p.rightMargin + 12f
+            add(line(InkTool.PEN, 100f, Color.BLUE).copy(points = kr.ocrnote.core.note.InkPoints(listOf(
+                kr.ocrnote.core.note.InkPoint(start, 110f), kr.ocrnote.core.note.InkPoint(start + 18f, 130f),
+                kr.ocrnote.core.note.InkPoint(start + 55f, 75f)))))
+        }
+        photo("margin")
+        ui.onNodeWithText("1/8").performClick()
+        ui.onNodeWithContentDescription("1쪽 뒤에 빈 쪽 끼우기").performClick()
+        photos("practice-$device-blank", "1쪽 뒤에 빈 쪽 끼우기")
+        ui.onNodeWithText("모눈").performClick()
+        ui.runOnIdle {
+            val pages = model.document!!.sheets
+            check(pages[1].page.paper == Paper.GRID && pages[2].page.pdfPage == 1)
+        }
+    }
+
     @Test @Config(sdk=[35], qualifiers="ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
     fun linksLandscape() = links("land")
 
@@ -456,6 +557,12 @@ class ScreenPhotoTest {
             ui.runOnIdle { dark.value = mode == "dark" }
             ui.waitForIdle()
             ui.onNodeWithText(visible).assertIsDisplayed()
+            if (name.startsWith("practice-") && !name.endsWith("-blank")) {
+                for (label in listOf("펜", "형광펜", "지우개", "올가미")) {
+                    val node = ui.onNodeWithContentDescription(label).assertIsDisplayed().fetchSemanticsNode()
+                    check(node.boundsInRoot.width >= node.size.width - 1 && node.boundsInRoot.height >= node.size.height - 1)
+                }
+            }
             val file = File("build/outputs/roborazzi/$name-$mode.png")
             file.parentFile!!.mkdirs()
             file.delete()
@@ -1117,7 +1224,7 @@ class ScreenPhotoTest {
         stylus(center)
         ui.runOnIdle { check(strokes().size == 7) }
         click("실행 취소")
-        click("층")
+        ui.onNodeWithContentDescription("층").performScrollTo().performClick()
         click("층 추가")
         click("층 2 숨기기")
         click("층 추가")
@@ -1144,7 +1251,7 @@ class ScreenPhotoTest {
         stylus(center, button = true)
         ui.runOnIdle { check(strokes().size == 7 && strokes().count { it.layerId == base.activeId } == 5) }
         click("실행 취소")
-        click("층")
+        ui.onNodeWithContentDescription("층").performScrollTo().performClick()
         click("층 3 아래로")
         ui.runOnIdle { check(model.document!!.sheets.single().layer.position == 1) }
         ui.onNodeWithText("아래 층과 합치기").performClick()

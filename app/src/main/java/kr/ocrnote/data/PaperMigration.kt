@@ -124,3 +124,12 @@ object SearchMigration : Migration(7, 8) {
         db.execSQL("CREATE INDEX index_ExcerptTag_tagId ON ExcerptTag(tagId)")
     }
 }
+
+object PracticeMigration : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Page ADD COLUMN rightMargin REAL NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Page ADD COLUMN bottomMargin REAL NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Page ADD COLUMN retryFrom TEXT")
+        db.execSQL("ALTER TABLE Layer ADD COLUMN hiddenForRetry INTEGER NOT NULL DEFAULT 0")
+    }
+}

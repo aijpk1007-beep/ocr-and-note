@@ -37,7 +37,7 @@ internal data class LassoSelection(val pageId: String, val layerId: String, val 
 internal fun Sheet.pick(loop: List<InkPoint>): LassoSelection? {
     if (!layer.visible) return null
     val lasso = Lasso(loop)
-    val items = Picked(strokes.filter { it.layerId == activeId && lasso.selects(it.points) },
+    val items = Picked(strokes.filter { it.layerId == activeId && it.tool != kr.ocrnote.data.InkTool.TAPE && lasso.selects(it.points) },
         elements.filter { it.layerId == activeId && lasso.selects(it.box) })
     return if (items.empty) null else LassoSelection(page.id, activeId, items)
 }
