@@ -1,6 +1,11 @@
 package kr.ocrnote.ui.note
 
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import android.graphics.Bitmap
+import androidx.compose.material.icons.filled.Delete
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -179,16 +184,14 @@ internal fun PageBrowser(doc: Document, model: NotesModel, dismiss: () -> Unit) 
         Column(Modifier.fillMaxHeight(.82f).padding(horizontal = 12.dp)) {
             ChoiceRow(listOf("쪽 미리보기", "목차"), tab, true, { it }) { tab = it }
             if (tab == "쪽 미리보기") {
-                ChoiceRow((1..4).toList(), columns, true, { "${it}열" }, true) { columns = it }
-                LazyVerticalGrid(GridCells.Fixed(columns), state = rememberLazyGridState(model.current)) {
-                    items(doc.sheets.size) { i ->
-                        Column(Modifier.clickable { jump(i) }.padding(5.dp)) {
-                            BoxWithConstraints {
-                                PaperSheet(doc.sheets[i], model, maxWidth, preview = true)
-                            }
-                            Muted("${i+1}쪽")
-                        }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        ChoiceRow((1..4).toList(), columns, true, { "${it}열" }, true) { columns = it }
                     }
+                    SmallAction("쪽 추가", !model.busy) { model.addPage(); dismiss() }
+                }
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    PageGrid(doc, model, columns, (maxHeight - 80.dp).coerceAtLeast(72.dp), ::jump)
                 }
             } else {
                 SmallAction("지금 쪽에 이름 붙이기") { editing = model.current }
@@ -206,6 +209,63 @@ internal fun PageBrowser(doc: Document, model: NotesModel, dismiss: () -> Unit) 
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageGrid(doc: Document, model: NotesModel, columns: Int, previewHeight: Dp, jump: (Int) -> Unit) {
+    val grid = rememberLazyGridState(model.current)
+    var deleting by remember { mutableStateOf<Page?>(null) }
+    deleting?.let { page ->
+        ConfirmDelete("${page.position + 1}쪽과 이 쪽의 필기를 삭제할까요?", { deleting = null }) {
+            model.deletePage(page.id)
+            deleting = null
+        }
+    }
+    var source by remember { mutableStateOf<Int?>(null) }
+    var finger by remember { mutableStateOf(Offset.Zero) }
+    fun hit(point: Offset) = grid.layoutInfo.visibleItemsInfo.find {
+        IntRect(it.offset, it.size).contains(point.round())
+    }?.index
+    val target = if (source == null) null else hit(finger)
+    val edge = with(LocalDensity.current) { 40.dp.toPx() }
+    LaunchedEffect(source) {
+        while (source != null) {
+            withFrameNanos { }
+            val height = grid.layoutInfo.viewportSize.height
+            if (finger.y < edge) grid.scrollBy(-edge / 5)
+            else if (finger.y > height - edge) grid.scrollBy(edge / 5)
+        }
+    }
+    Column {
+        Muted(source?.let { "${it + 1}쪽 이동 중" } ?: "쪽을 길게 눌러 순서 바꾸기")
+        LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
+            modifier = Modifier.pointerInput(columns, doc.sheets.size) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { finger = it; source = hit(it) },
+                    onDragCancel = { source = null },
+                    onDragEnd = {
+                        source?.let { from -> hit(finger)?.let { to -> model.movePage(from, to) } }
+                        source = null
+                    }
+                ) { change, _ -> change.consume(); finger = change.position }
+            }) {
+            items(doc.sheets.size, key = { doc.sheets[it].page.id }) { i ->
+                val outline = if (i == target || i == source) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier
+                Column(Modifier.then(outline).clickable { jump(i) }.padding(5.dp)) {
+                    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        val page = doc.sheets[i].page
+                        val width = minOf(maxWidth, previewHeight * (page.width / page.height))
+                        PaperSheet(doc.sheets[i], model, width, preview = true)
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Muted("${i+1}쪽", Modifier.weight(1f))
+                        ToolIcon(androidx.compose.material.icons.Icons.Default.Delete, "${i+1}쪽 삭제",
+                            doc.sheets.size > 1 && !model.busy) { deleting = doc.sheets[i].page }
                     }
                 }
             }

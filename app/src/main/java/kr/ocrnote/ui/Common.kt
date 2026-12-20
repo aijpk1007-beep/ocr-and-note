@@ -243,3 +243,19 @@ val EraserIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+@Composable
+fun RowScope.SelectionAction(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = when {
+        !enabled -> colors.onSurface.copy(alpha = .38f)
+        label == "삭제" -> colors.error
+        else -> colors.onSurface
+    }
+    Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClick = action)
+        .padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(20.dp), tint)
+        Text(label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+    }
+}

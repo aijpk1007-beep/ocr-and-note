@@ -291,25 +291,9 @@ private fun Pane(model: NotesModel, note: Boolean, session: LinkSession, input: 
         }) {
             val margin = if (!note && session.exists && (model.paired || session.members.any { it.total > 0 }))
                 66.dp else 0.dp
-            Box(Modifier.padding(end=margin)) { key(doc.note.id) { Pages(doc, model) } }
+            Box(Modifier.padding(end=margin)) { key(doc.note.id) { Pages(doc, model) { PanelShield(model.ink, input) } } }
         }
         val ink = model.ink
-        // A sibling intercepts the entire hit path, including pen handlers on the Initial pass.
-        if (ink.panel || ink.shapePanel || ink.selectionOption != null) {
-            Box(Modifier.matchParentSize().pointerInput(ink, input) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val penDown = event.changes.any { it.isPen() && it.changedToDownIgnoreConsumed() }
-                        val fingerTap = event.changes.singleOrNull()?.let {
-                            it.type == PointerType.Touch && it.changedToUp() && !input.rejectFinger
-                        } == true
-                        event.changes.forEach { it.consume() }
-                        if (penDown || fingerTap) ink.closePanel()
-                    }
-                }
-            })
-        }
         if (ink.panel && session.activeNote == note) {
             BrushPanel(ink, Modifier.align(Alignment.TopCenter).shadow(4.dp)
                 .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(false) } })
@@ -330,7 +314,7 @@ private fun ManageBundle(root: NotesModel, dismiss: () -> Unit) {
     }
     if (create) NameDialog("새 공책 추가","",{ create = false }) { add(Note(title=it.ifBlank { "새 공책" }),true) }
     var palette by remember { mutableStateOf<String?>(null) }
-    StudyCard(dismiss) {
+    StudyCard(dismiss, dim = false) {
         Panel(Modifier.verticalScroll(rememberScrollState())) {
             SectionTitle("묶음 관리")
             for (tab in members) {
@@ -368,5 +352,25 @@ private fun ManageBundle(root: NotesModel, dismiss: () -> Unit) {
             }
             SmallAction("닫기",action=dismiss)
         }
+    }
+}
+
+@Composable
+private fun BoxScope.PanelShield(ink: InkSettings, input: PanelInput) {
+    // A sibling intercepts the entire hit path, including pen handlers on the Initial pass.
+    if (ink.panel || ink.shapePanel || ink.selectionOption != null) {
+        Box(Modifier.matchParentSize().pointerInput(ink, input) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val penDown = event.changes.any { it.isPen() && it.changedToDownIgnoreConsumed() }
+                    val fingerTap = event.changes.singleOrNull()?.let {
+                        it.type == PointerType.Touch && it.changedToUp() && !input.rejectFinger
+                    } == true
+                    event.changes.forEach { it.consume() }
+                    if (penDown || fingerTap) ink.closePanel()
+                }
+            }
+        })
     }
 }
