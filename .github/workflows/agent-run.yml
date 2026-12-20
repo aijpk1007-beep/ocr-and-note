@@ -235,7 +235,10 @@ jobs:
           if [ "${{ steps.cred.outputs.ok }}" != "true" ] || [ "${{ steps.codexlogin.outputs.ok }}" = "false" ]; then
             status=unavailable; reason="로그인·키 없음"
           elif [ "${{ steps.agent.outputs.code }}" != "0" ] || [ ! -s "$out" ]; then
-            if grep -qiE "$limit" <<<"$logs"; then status=unavailable; reason="한도 초과"; else status=failed; reason="오류"; fi
+            busy='high demand|overloaded|\b503\b|service unavailable|unavailable: '
+            if grep -qiE "$busy" <<<"$logs"; then status=unavailable; reason="서버 혼잡(일시적)"
+            elif grep -qiE "$limit" <<<"$logs"; then status=unavailable; reason="한도 초과"
+            else status=failed; reason="오류"; fi
           else
             status=ok; reason=""
           fi
