@@ -1,0 +1,174 @@
+package kr.ocrnote.core.note
+
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+data class InkPoint(val x: Float, val y: Float, val pressure: Float = .5f, val dt: Int = 0)
+data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50) {
+    // Compute once when the immutable stroke is loaded or committed. Most eraser
+    // moves are far from most strokes, even on a densely written page.
+    private val bounds: PaperBox
+
+    init {
+        var left = Float.POSITIVE_INFINITY
+        var top = Float.POSITIVE_INFINITY
+        var right = Float.NEGATIVE_INFINITY
+        var bottom = Float.NEGATIVE_INFINITY
+        for (point in samples) {
+            left = minOf(left, point.x)
+            top = minOf(top, point.y)
+            right = maxOf(right, point.x)
+            bottom = maxOf(bottom, point.y)
+        }
+        bounds = if (samples.isEmpty()) PaperBox(0f, 0f, 0f, 0f)
+            else PaperBox(left, top, right - left, bottom - top)
+    }
+
+    internal fun near(from: InkPoint, to: InkPoint, margin: Float) =
+        maxOf(from.x, to.x) + margin >= bounds.x && minOf(from.x, to.x) - margin <= bounds.x + bounds.w &&
+            maxOf(from.y, to.y) + margin >= bounds.y && minOf(from.y, to.y) - margin <= bounds.y + bounds.h
+}
+
+// Coordinates have already been stabilized. Keep pressure and its response together
+// so changing the current brush never changes old strokes.
+fun encodeInk(ink: InkPoints): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    DataOutputStream(DeflaterOutputStream(bytes)).use { out ->
+        out.writeByte(1)
+        out.writeByte(ink.sensitivity)
+        out.writeInt(ink.samples.size)
+        for (p in ink.samples) {
+            out.writeFloat(p.x)
+            out.writeFloat(p.y)
+            out.writeFloat(p.pressure)
+            out.writeInt(p.dt)
+        }
+    }
+    return bytes.toByteArray()
+}
+
+fun decodeInk(bytes: ByteArray): InkPoints =
+    DataInputStream(InflaterInputStream(bytes.inputStream())).use { input ->
+        require(input.readUnsignedByte() == 1)
+        val sensitivity = input.readUnsignedByte()
+        require(sensitivity <= 100)
+        val count = input.readInt()
+        require(count >= 0)
+        val points = buildList {
+            repeat(count) {
+                add(InkPoint(input.readFloat(), input.readFloat(), input.readFloat(), input.readInt()))
+            }
+        }
+        require(input.read() == -1)
+        InkPoints(points, sensitivity)
+    }
+
+fun pressureWidth(width: Float, pressure: Float, sensitivity: Int): Float =
+    width * (1f + (pressure.coerceIn(0f, 1f) - .5f) * .015f * sensitivity.coerceIn(0, 100))
+
+// Exponential moving average. Relax the filter on fast movements to reduce lag.
+fun stabilize(previous: InkPoint?, next: InkPoint, amount: Int): InkPoint {
+    if (previous == null || amount <= 0) return next
+    val dx = previous.x - next.x
+    val dy = previous.y - next.y
+    val weight = .8f * amount.coerceAtMost(100) / (100f + dx * dx + dy * dy)
+    return next.copy(x = next.x + dx * weight, y = next.y + dy * weight)
+}
+
+fun segmentWidth(width: Float, sensitivity: Int, a: InkPoint, b: InkPoint) =
+    pressureWidth(width, (a.pressure + b.pressure) * .5f, sensitivity)
+
+// Clip a segment against the swept eraser disk (two caps plus a rectangle).
+// The intersection is convex, so only the first and last parameters are needed.
+private fun intersection(a: InkPoint, b: InkPoint, from: InkPoint, to: InkPoint, r: Float): ClosedFloatingPointRange<Float>? {
+    if (maxOf(a.x, b.x) < minOf(from.x, to.x) - r || minOf(a.x, b.x) > maxOf(from.x, to.x) + r ||
+        maxOf(a.y, b.y) < minOf(from.y, to.y) - r || minOf(a.y, b.y) > maxOf(from.y, to.y) + r) return null
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val length2 = dx * dx + dy * dy
+    var first = 1f
+    var last = 0f
+    fun include(lo: Float, hi: Float) {
+        if (lo <= hi && lo <= 1 && hi >= 0) {
+            first = minOf(first, maxOf(0f, lo))
+            last = maxOf(last, minOf(1f, hi))
+        }
+    }
+    fun cap(p: InkPoint) {
+        val x = p.x - a.x
+        val y = p.y - a.y
+        if (length2 == 0f) {
+            if (x * x + y * y <= r * r) include(0f, 1f)
+            return
+        }
+        val cross = x * dy - y * dx
+        val discriminant = r * r * length2 - cross * cross
+        if (discriminant < 0) return
+        val mid = x * dx + y * dy
+        val half = sqrt(discriminant)
+        include((mid - half) / length2, (mid + half) / length2)
+    }
+    cap(from)
+    val u = to.x - from.x
+    val v = to.y - from.y
+    val length = sqrt(u * u + v * v)
+    if (length > 0) {
+        cap(to)
+        var lo = 0f
+        var hi = 1f
+        fun clip(value: Float, delta: Float, limit: Float) {
+            if (delta == 0f) {
+                if (abs(value) > limit) lo = 2f
+            } else {
+                val center = -value / delta
+                val half = limit / abs(delta)
+                lo = maxOf(lo, center - half)
+                hi = minOf(hi, center + half)
+            }
+        }
+        val x = a.x - from.x
+        val y = a.y - from.y
+        val half = length * length / 2
+        clip(x * u + y * v - half, dx * u + dy * v, half)
+        clip(x * v - y * u, dx * v - dy * u, r * length)
+        include(lo, hi)
+    }
+    return if (first <= last) first..last else null
+}
+
+// null means unchanged, an empty list means deleted.
+fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius: Float, whole: Boolean): List<InkPoints>? {
+    val pts = ink.samples
+    if (pts.isEmpty() || !ink.near(from, to, radius + width)) return null
+    val parts = mutableListOf<InkPoints>()
+    var part = mutableListOf<InkPoint>()
+    var start = 0
+    for (i in 0 until maxOf(1, pts.lastIndex)) {
+        val a = pts[i]
+        val b = pts.getOrElse(i + 1) { a }
+        val hit = intersection(a, b, from, to, radius + segmentWidth(width, ink.sensitivity, a, b) / 2) ?: continue
+        if (whole || pts.size == 1) return emptyList()
+        fun at(t: Float) = InkPoint(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+            a.pressure + (b.pressure - a.pressure) * t, (b.dt * t).roundToInt())
+        if (start <= i) part.addAll(pts.subList(start, i + 1))
+        if (hit.start > 0f) part.add(at(hit.start))
+        if (part.size >= 2) parts.add(ink.copy(samples = part))
+        part = mutableListOf()
+        if (hit.endInclusive < 1f) {
+            val edge = at(hit.endInclusive)
+            part.add(edge.copy(dt = 0))
+            part.add(b.copy(dt = b.dt - edge.dt))
+        }
+        start = i + 2
+    }
+    if (start == 0) return null
+    if (start < pts.size) part.addAll(pts.subList(start, pts.size))
+    if (part.size >= 2) parts.add(ink.copy(samples = part))
+    return parts
+}

@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.view.MotionEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
@@ -30,6 +32,7 @@ class ScreenPhotoTest {
     @get:Rule val ui = createComposeRule()
     private val dark = mutableStateOf(false)
     private lateinit var model: NotesModel
+    private lateinit var host: android.view.View
 
     @OptIn(ExperimentalRoborazziApi::class)
     private fun photos(name: String, visible: String) {
@@ -49,6 +52,7 @@ class ScreenPhotoTest {
         ui.setContent {
             OcrNoteTheme(dark.value) {
                 model = viewModel()
+                host = androidx.compose.ui.platform.LocalView.current
                 Surface { NotesScreen(model) }
             }
         }
@@ -170,7 +174,12 @@ class ScreenPhotoTest {
         fun picture() = checkNotNull(model.document).sheets.first().elements.last()
         val before = ui.runOnIdle { picture() }
         photo.performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(0f, 80f)) }
-        ui.runOnIdle { check(picture().y > before.y) }
+        val moved = ui.runOnIdle { picture().also { check(it.y > before.y) } }
+        ui.onNodeWithContentDescription("실행 취소").performClick()
+        ui.runOnIdle { check(picture() == before) }
+        ui.onNodeWithContentDescription("다시 실행").performClick()
+        ui.runOnIdle { check(picture() == moved) }
+        photo.performTouchInput { click() }
         photo.performTouchInput {
             val start = bottomRight - androidx.compose.ui.geometry.Offset(8f, 8f)
             swipe(start, start - androidx.compose.ui.geometry.Offset(100f, 50f))
@@ -185,5 +194,133 @@ class ScreenPhotoTest {
         ui.onNodeWithContentDescription("글상자").performClick()
         ui.onNode(isFocused() and hasSetTextAction()).performTextInput("새 쪽")
         ui.runOnIdle { check(model.document!!.sheets.last().elements.single().text == "새 쪽") }
+    }
+
+    private fun stylus(a: Offset, b: Offset? = null, c: Offset? = null, button: Boolean = false, cancel: Boolean = false) {
+        val points = listOfNotNull(a, b, c)
+        ui.runOnIdle {
+            val start = android.os.SystemClock.uptimeMillis()
+            val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+            for (i in 0..points.size) {
+                val point = points[minOf(i, points.lastIndex)]
+                val coords = MotionEvent.PointerCoords().apply {
+                    x = point.x
+                    y = point.y
+                    pressure = if (i == 0) .3f else .85f
+                }
+                val action = when (i) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    points.size -> if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                val event = MotionEvent.obtain(start, start + i * 8L, action, 1, arrayOf(properties),
+                    arrayOf(coords), 0, if (button) MotionEvent.BUTTON_STYLUS_PRIMARY else 0,
+                    1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0)
+                host.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+    }
+
+    @Test fun inkScreens() {
+        start()
+        val note = Note(title = "벡터와 방향", paper = Paper.GRID)
+        val base = note.sheet(0)
+        val art = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+        Canvas(art).apply {
+            drawColor(Color.rgb(224, 238, 248))
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(92, 153, 195) }
+            drawCircle(102f, 95f, 59f, paint)
+            paint.color = Color.rgb(217, 148, 69)
+            drawCircle(292f, 95f, 35f, paint)
+        }
+        val path = "note-images/sample"
+        val file = model.store.image(path)
+        file.parentFile!!.mkdirs()
+        file.outputStream().use { art.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val image = Element(layerId = base.activeId, z = 0, type = BlockType.IMAGE,
+            x = 48f, y = 120f, w = 480f, h = 240f, imagePath = path)
+        val label = Element(layerId = base.activeId, z = 1, type = BlockType.TEXT,
+            x = 48f, y = 62f, w = 490f, h = 28f, text = "두 점을 연결하고 방향을 표시해 보세요.")
+        ui.runOnIdle { model.open(newBook = Document(note, listOf(base.copy(elements = listOf(image, label))))) }
+        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        val photo = ui.onNode(hasContentDescription("사진") and !hasClickAction())
+        fun strokes() = model.document!!.sheets.single().strokes
+        fun click(label: String) = ui.onNodeWithContentDescription(label).performClick()
+        val center = photo.fetchSemanticsNode().boundsInRoot.center
+        val text = ui.onNodeWithText(label.text).fetchSemanticsNode().boundsInRoot
+        click("형광펜")
+        stylus(text.centerLeft, text.center)
+        stylus(center - Offset(180f, 10f), center + Offset(156f, 0f))
+        click("펜")
+        stylus(center, center + Offset(0f, 80f), cancel = true)
+        ui.runOnIdle { org.junit.Assert.assertEquals(2, strokes().size) }
+        stylus(center - Offset(140f, 6f), center - Offset(40f, 8f), center + Offset(116f, 2f))
+        stylus(center + Offset(94f, -18f), center + Offset(116f, 2f), center + Offset(90f, 18f))
+        stylus(text.centerRight - Offset(110f, 0f), text.centerRight - Offset(94f, -15f),
+            text.centerRight - Offset(72f, 25f))
+        ui.runOnIdle {
+            check(strokes().size == 5 && strokes()[2].points.samples.map { it.pressure }.distinct().size > 1)
+            check(strokes().first().tool == InkTool.HIGHLIGHTER)
+        }
+        photos("ink", note.title)
+        stylus(center, button = true)
+        ui.runOnIdle { check(strokes().size == 3) }
+        click("실행 취소")
+        ui.runOnIdle { check(strokes().size == 5) }
+        click("다시 실행")
+        ui.runOnIdle { check(strokes().size == 3) }
+        click("실행 취소")
+        click("펜")
+        click("파랑")
+        click("굵기 4단계")
+        click("즐겨찾기 추가")
+        photos("pen-panel", "손떨림 보정 20%")
+        click("지우개")
+        ui.onNodeWithText("부분 지우기").performClick()
+        photos("eraser", "부분 지우기")
+        click("도구 설정 닫기")
+        stylus(center)
+        ui.runOnIdle { check(strokes().size == 7) }
+        click("실행 취소")
+        click("층")
+        click("층 추가")
+        click("층 2 숨기기")
+        click("층 추가")
+        photos("layers", "현재 층")
+        click("층 닫기")
+        // The eraser must leave the visible ink on the base layer alone.
+        stylus(center)
+        ui.runOnIdle { check(strokes().size == 5) }
+        click("펜")
+        stylus(center - Offset(35f, 0f), center + Offset(35f, 0f))
+        ui.runOnIdle {
+            check(strokes().size == 6)
+            check(strokes().count { it.layerId != base.activeId } == 1)
+        }
+        stylus(center, button = true)
+        ui.runOnIdle { check(strokes().size == 7 && strokes().count { it.layerId == base.activeId } == 5) }
+        click("실행 취소")
+        click("층")
+        click("층 3 아래로")
+        ui.runOnIdle { check(model.document!!.sheets.single().layer.position == 1) }
+        ui.onNodeWithText("아래 층과 합치기").performClick()
+        ui.runOnIdle {
+            check(model.document!!.sheets.single().layers.size == 2)
+            check(strokes().size == 6 && strokes().all { it.layerId == base.activeId })
+        }
+        click("층 닫기")
+        photo.performTouchInput { pinch(centerLeft, centerRight, topLeft, bottomRight) }
+        val zoomed = photo.fetchSemanticsNode().boundsInRoot.center
+        stylus(zoomed - Offset(120f, -80f), zoomed - Offset(90f, -108f), zoomed - Offset(46f, -51f))
+        ui.runOnIdle {
+            check(model.zoom > 1f && strokes().size == 7)
+            val settings = InkSettings(model.getApplication())
+            check(settings.brush == settings.favorites.single() && !settings.whole)
+            model.ink.useFinger(true)
+        }
+        photos("ink-zoom", note.title)
+        photo.performTouchInput { swipe(topLeft + Offset(60f, 60f), topLeft + Offset(200f, 80f)) }
+        ui.runOnIdle { check(strokes().size == 8) }
     }
 }

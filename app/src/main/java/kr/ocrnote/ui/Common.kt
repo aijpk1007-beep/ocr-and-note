@@ -18,10 +18,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -154,6 +157,7 @@ fun EntryRow(title: String, subtitle: String, open: () -> Unit, longPress: () ->
 }
 
 object PaperColors {
+    val palette = listOf(0xff202632, 0xff245bc4, 0xffcf3434, 0xff18825a, 0xff8245bf, 0xffed70ad, 0xffff912a, 0xffffdc31).map { it.toInt() }
     val sheet = androidx.compose.ui.graphics.Color.White
     val ink = kr.ocrnote.ui.theme.Paper.onSurface
     val rule = kr.ocrnote.ui.theme.Paper.outlineVariant
@@ -192,4 +196,50 @@ fun FolderButton(icon: ImageVector, name: String, open: () -> Unit) {
         Icon(icon, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Muted(name, lines = 1)
     }
+}
+
+@Composable
+fun ToolChoice(icon: ImageVector, label: String, enabled: Boolean, selected: Boolean = false, action: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.clip(MaterialTheme.shapes.small)
+        .background(if (selected) colors.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalMinimumInteractiveComponentSize provides 40.dp,
+            LocalContentColor provides if (selected) colors.onPrimaryContainer else LocalContentColor.current,
+        ) {
+            ToolIcon(icon, label, enabled, action)
+        }
+    }
+}
+
+@Composable
+fun SampleChoice(label: String, active: Boolean, action: () -> Unit, sample: @Composable () -> Unit) {
+    val shape = MaterialTheme.shapes.small
+    Box(Modifier.size(40.dp).clip(shape)
+        .border(2.dp, if (active) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, shape)
+        .selectable(active, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = action)
+        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { sample() }
+}
+
+val EraserIcon: ImageVector by lazy {
+    ImageVector.Builder("Eraser", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(androidx.compose.ui.graphics.Color.Black),
+            pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd) {
+            moveTo(2f, 14f)
+            lineTo(14f, 2f)
+            lineTo(22f, 10f)
+            lineTo(13f, 19f)
+            lineTo(22f, 19f)
+            lineTo(22f, 21f)
+            lineTo(8f, 21f)
+            lineTo(2f, 15f)
+            close()
+            moveTo(4.4f, 14.5f)
+            lineTo(8f, 10.9f)
+            lineTo(13.1f, 16f)
+            lineTo(10.1f, 19f)
+            lineTo(8.9f, 19f)
+            close()
+        }
+    }.build()
 }
