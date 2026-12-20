@@ -43,16 +43,15 @@ internal fun BlankDialog(model: NotesModel, after: Int, close: () -> Unit, inser
 }
 
 @Composable
-internal fun PracticeTools(model: NotesModel, sheet: Sheet) {
+internal fun PracticeTools(model: NotesModel, sheet: Sheet, taping: Boolean, dialog: String, show: (String) -> Unit) {
     val page = sheet.page
     val retry = page.retryFrom != null
     val compare = model.comparing[page.id] == true
-    var dialog by remember(page.id) { mutableStateOf("") }
-    val close = { dialog = "" }
+    val close = { show("") }
     model.tapeMenu?.let { (id, tape) ->
         val dismiss = { model.tapeMenu = null }
         PracticeDialog("가리개", dismiss) {
-            Colors(model.ink, PaperColors.palette, tape.color) {
+            Colors(model.ink, PaperColors.tape, tape.color) {
                 model.changeTape(id, tape, it)
                 dismiss()
             }
@@ -78,27 +77,20 @@ internal fun PracticeTools(model: NotesModel, sheet: Sheet) {
             }
             SmallAction("시작") { model.retry(hidden); close() }
         } else {
-            SmallAction(if (compare) "비교 끝내기" else "원래 답과 비교") {
-                model.comparing[page.id] = !compare
-                close()
-            }
             SmallAction("풀이를 새 층으로 남기기") { model.finishRetry(true); close() }
             SmallAction("풀이 지우기") { model.finishRetry(false); close() }
         }
     }
-    SmallAction(when {
-        compare -> "비교 중"
-        retry -> "풀이 끝내기"
-        else -> "다시 풀기"
-    }, !model.busy) { dialog = "retry" }
-    val tapes = remember(sheet) { sheet.tapes() }
-    if (tapes.isNotEmpty()) {
-        SmallAction("모두 열기") { tapes.forEach { model.openedTapes[it.id] = true } }
-        SmallAction("모두 닫기") { tapes.forEach { model.openedTapes.remove(it.id) } }
+    if (retry) Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Muted("다시 풀기 중")
+        SmallAction(if (compare) "비교 중" else "비교") { model.comparing[page.id] = !compare }
+        SmallAction("끝내기", !model.busy) { show("retry") }
     }
-    SmallAction("빈 쪽 끼우기", !model.busy) { dialog = "blank" }
-    if (page.pdfId != null) {
-        SmallAction("오른쪽 여백 늘리기", page.rightMargin * 2 < page.width) { model.extend(true) }
-        SmallAction("아래 여백 늘리기", page.bottomMargin * 2 < page.height) { model.extend(false) }
+    if (taping) {
+        val tapes = remember(sheet) { sheet.tapes() }
+        Row {
+            SmallAction("모두 열기", tapes.isNotEmpty()) { tapes.forEach { model.openedTapes[it.id] = true } }
+            SmallAction("모두 닫기", tapes.isNotEmpty()) { tapes.forEach { model.openedTapes.remove(it.id) } }
+        }
     }
 }

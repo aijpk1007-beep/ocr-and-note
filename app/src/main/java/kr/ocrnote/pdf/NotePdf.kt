@@ -144,8 +144,9 @@ private fun PDPageContentStream.ink(line: Stroke, alpha: PDExtendedGraphicsState
     val sensitivity = line.points.sensitivity
     val paths = line.points.paths(line.width)
     val samples = line.points.samples
-    if (line.points.band && line.points.style == LineStyle.SOLID) {
-        line.points.bandOutline(line.width).forEachIndexed { i, p ->
+    if (line.tool == InkTool.TAPE || (line.points.band && line.points.style == LineStyle.SOLID)) {
+        val outline = if (line.tool == InkTool.TAPE) line.points.tapeOutline(line.width) else line.points.bandOutline(line.width)
+        outline.forEachIndexed { i, p ->
             if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
         }
         closePath()

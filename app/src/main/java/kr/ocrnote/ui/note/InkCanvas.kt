@@ -34,6 +34,20 @@ private class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
         if (tool == InkTool.HIGHLIGHTER) alpha = 105
+        if (tool == InkTool.TAPE) {
+            val light = androidx.core.graphics.ColorUtils.blendARGB(color, android.graphics.Color.WHITE, .25f)
+            shader = android.graphics.LinearGradient(0f, 0f, 4f, 3f,
+                intArrayOf(color, color, light, light), floatArrayOf(0f, .8f, .8f, 1f),
+                android.graphics.Shader.TileMode.REPEAT)
+        }
+    }
+
+    fun outline(corners: List<InkPoint>) {
+        path.rewind()
+        corners.forEachIndexed { i, point ->
+            if (i == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
+        }
+        path.close()
     }
 
     fun append(a: InkPoint, b: InkPoint) {
@@ -55,12 +69,9 @@ private class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color
 }
 
 private fun Stroke.trace() = Trace(width, points.sensitivity, tool, color).apply {
-    if (points.band && points.style == LineStyle.SOLID) {
-        points.bandOutline(width).forEachIndexed { i, p ->
-            if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
-        }
-        path.close()
-    } else for (list in points.paths(width)) {
+    if (tool == InkTool.TAPE) outline(points.tapeOutline(width))
+    else if (points.band && points.style == LineStyle.SOLID) outline(points.bandOutline(width))
+    else for (list in points.paths(width)) {
         for (i in list.indices) append(list[maxOf(0, i - 1)], list[i])
     }
 }
@@ -141,7 +152,9 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             }
             val point = stabilize(previous, raw, brush.smoothing)
             samples.add(point)
-            drawing.append(previous ?: point, point)
+            if (brush.tool == InkTool.TAPE) {
+                drawing.outline(InkPoints(listOf(samples.first(), point)).tapeOutline(brush.width))
+            } else drawing.append(previous ?: point, point)
             tip = point
         }
     }
@@ -381,7 +394,16 @@ internal class PageInk {
         }
         val tapes = sheet.tapes()
         val (open, closed) = tapes.partition { model.openedTapes[it.id] == true }
-        if (open.isNotEmpty()) Box(Modifier.matchParentSize().alpha(.12f)) { Vectors(open, traces, scale) }
+        if (open.isNotEmpty()) Canvas(Modifier.matchParentSize()) {
+            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = PaperColors.ink.copy(alpha = .23f).toArgb()
+                strokeWidth = scale.points(1.dp.toPx())
+            }
+            scale(scale.pixelsPerPoint, pivot = Offset.Zero) {
+                for (line in open) drawContext.canvas.nativeCanvas.drawPath(traces.getValue(line.id).path, border)
+            }
+        }
         Vectors(closed, traces, scale, current?.takeIf { !it.erase && !it.selecting && it.brush.tool == InkTool.TAPE })
         if (picked != null || current?.selecting == true) Canvas(Modifier.matchParentSize()) {
             val color = PaperColors.selection

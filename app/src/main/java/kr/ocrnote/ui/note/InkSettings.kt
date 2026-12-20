@@ -84,7 +84,7 @@ internal class InkSettings(context: Context) {
         erasing = false
         if (tool != brush.tool) applyBrush(prefs.readBrush(tool.name, when (tool) {
             InkTool.PEN -> Brush()
-            InkTool.TAPE -> marker.copy(tool = tool, sensitivity = 0)
+            InkTool.TAPE -> marker.copy(tool = tool, color = kr.ocrnote.ui.PaperColors.tape.first(), sensitivity = 0)
             else -> marker
         }))
     }
