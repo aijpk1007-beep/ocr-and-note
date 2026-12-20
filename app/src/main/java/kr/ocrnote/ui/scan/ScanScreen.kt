@@ -37,6 +37,9 @@ import kr.ocrnote.scan.ocrPdf
 import kr.ocrnote.scan.pdfOutputName
 import kr.ocrnote.scan.decodePage
 import kr.ocrnote.scan.saveScan
+import kr.ocrnote.scan.saveScanText
+import kr.ocrnote.core.scan.ScanFormat
+import kr.ocrnote.ui.ChoiceRow
 import kr.ocrnote.ui.Muted
 import kr.ocrnote.ui.PrimaryButton
 import kr.ocrnote.ui.SectionTitle
@@ -168,23 +171,31 @@ class ScanModel(
         progress = "글자 인식 모델 받는 중"
     }
 
-    fun save(uri: Uri) {
+    fun save(uri: Uri, format: ScanFormat) {
         val files = pages.toList()
         if (files.isEmpty()) return
-        progress = "PDF 준비 중"
+        val label = format.label
+        val particle = if (format == ScanFormat.HWPX || format == ScanFormat.MARKDOWN) "을" else "를"
+        val title = name.trim()
+        progress = "$label 준비 중"
         message = ""
         viewModelScope.launch {
             try {
-                saveScan(app, files, uri, ::showModelDownload) { progress = "페이지 $it/${files.size} 인식 중" }
+                val onPage = { page: Int -> progress = "페이지 $page/${files.size} 인식 중" }
+                if (format == ScanFormat.PDF) {
+                    saveScan(app, files, uri, ::showModelDownload, onPage)
+                } else {
+                    saveScanText(app, files, uri, format, title, ::showModelDownload, onPage)
+                }
                 clear()
-                message = "PDF를 저장했어요."
+                message = "$label$particle 저장했어요."
             } catch (error: Exception) {
                 withContext(NonCancellable + Dispatchers.IO) {
                     runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
                 }
                 if (error is CancellationException) throw error
                 message = if (error is ModelUnavailable) MODEL_ERROR
-                else "PDF를 저장하지 못했어요. 저장 공간과 위치를 확인해 주세요."
+                else "$label$particle 저장하지 못했어요. 저장 공간과 위치를 확인해 주세요."
             } finally {
                 progress = null
             }
@@ -223,8 +234,10 @@ fun ScanScreen(pickPdf: Boolean = false, onPicked: () -> Unit = {}, onClose: () 
             openPdf.launch(arrayOf("application/pdf"))
         }
     }
-    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
-        if (it != null) model.save(it)
+    var format by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ScanFormat.PDF) }
+    val contract = remember(format) { ActivityResultContracts.CreateDocument(format.mime) }
+    val create = rememberLauncherForActivityResult(contract) {
+        if (it != null) model.save(it, format)
     }
     val scan = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         if (it.resultCode == Activity.RESULT_OK) {
@@ -258,6 +271,8 @@ fun ScanScreen(pickPdf: Boolean = false, onPicked: () -> Unit = {}, onClose: () 
         Muted("본인이 가진 책·문서를 개인 공부용으로 스캔하세요.")
         OutlinedTextField(model.name, model::rename, Modifier.fillMaxWidth(),
             enabled = idle, singleLine = true, label = { Text("문서 이름") })
+        Muted("저장 형식")
+        ChoiceRow(ScanFormat.entries, format, idle, { it.label }) { format = it }
         if (pages.size > 1) Muted("사진을 길게 누르면 순서를 바꿀 수 있어요.")
         LazyVerticalGrid(GridCells.Adaptive(108.dp), Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -291,9 +306,9 @@ fun ScanScreen(pickPdf: Boolean = false, onPicked: () -> Unit = {}, onClose: () 
             onClick = { openPdf.launch(arrayOf("application/pdf")) },
             enabled = idle, modifier = Modifier.fillMaxWidth(),
         ) { Text("PDF 불러와 글자 입히기") }
-        PrimaryButton("PDF 저장", enabled = idle && pages.isNotEmpty() && model.name.isNotBlank()) {
+        PrimaryButton("${format.label} 저장", enabled = idle && pages.isNotEmpty() && model.name.isNotBlank()) {
             val title = model.name.trim()
-            create.launch(if (title.endsWith(".pdf", true)) title else "$title.pdf")
+            create.launch(format.fileName(title))
         }
     }
     moving?.let { from ->

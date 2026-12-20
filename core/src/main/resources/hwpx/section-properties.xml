@@ -1,0 +1,8 @@
+<hp:secPr xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" id="0" textDirection="HORIZONTAL"
+    spaceColumns="1134" tabStop="8000" tabStopVal="4000" tabStopUnit="HWPUNIT" masterPageCnt="0">
+  <hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/>
+  <hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/>
+  <hp:pagePr landscape="WIDELY" width="59528" height="84188" gutterType="LEFT_ONLY">
+    <hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"/>
+  </hp:pagePr>
+</hp:secPr>
