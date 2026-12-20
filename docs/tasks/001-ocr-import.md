@@ -17,3 +17,18 @@ gongmu-hub(`aijpk1007-beep/gongmu-hub`) main `feba5a6` 기준 작업 021·022의
 ## 검증
 - `./gradlew check`: core TextLayoutTest, app ScanPdfBuilderTest·PdfOcrTest
 - 실기기: 촬영 → PDF 저장 → 다른 PDF 앱에서 글자 검색, PDF 불러와 글자 입히기
+
+### Codex 클라우드 개발 환경
+
+검증 기준 커밋은 `d02d546`이다. 클라우드 환경에는 Temurin JDK 17, Gradle 8.14.3, Android SDK 플랫폼 35, 빌드 도구 35.0.0, Platform-Tools를 설치했다. 환경 설정 초안에 설치 스크립트와 시작 지침을 저장했다. 소유자가 환경 설정을 검토하고 게시하면 이후 채팅에서 이 구성을 사용할 수 있다.
+
+준비된 클라우드 환경에서 저장소 체크아웃을 사용해 다음 명령을 실행한다. 실행 스크립트가 JDK, SDK, Gradle 캐시와 클라우드 프록시를 설정한다.
+
+```sh
+cd /workspace/ocr-and-note
+bash /workspace/.ocr-note-tools/gradle.sh --continue check assembleDebug
+```
+
+- **자동 테스트 통과** — 코어 단위 테스트 3개, 앱 Robolectric 테스트 5개, Android 린트가 통과했다. `app/build/outputs/apk/debug/app-debug.apk`를 생성하고 서명을 검증했다. 테스트 결과는 각 모듈의 `build/test-results/`에서 확인할 수 있다.
+- **실행하지 못함** — 이 클라우드 검증에서는 GitHub Actions CI와 릴리스 APK 빌드를 확인하지 않았다. 릴리스 단위 테스트는 저장소 Gradle 설정에 따라 건너뛴다.
+- **실기기 확인 필요** — Google Play 서비스가 있는 Android 기기에서 한글 문서를 촬영해 PDF로 저장한 뒤 다른 PDF 앱에서 한글을 검색한다. 기존 이미지 PDF를 불러와 글자층을 추가한 후에도 검색되는지 확인한다.
