@@ -109,6 +109,7 @@ jobs:
       w2: ${{ steps.route.outputs.w2 }}
       w3: ${{ steps.route.outputs.w3 }}
       card: ${{ steps.route.outputs.card }}
+      escalate: ${{ steps.route.outputs.escalate }}
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -129,6 +130,7 @@ jobs:
           T1: ${{ needs.triage1.outputs.status }}
           T2: ${{ needs.triage2.outputs.status }}
           TRIAGE_B64: ${{ needs.triage1.outputs.triage_b64 || needs.triage2.outputs.triage_b64 }}
+          REQUEST: ${{ needs.plan.outputs.request }}
         run: |
           stop() {
             printf '%s\n' "$1" > "$RUNNER_TEMP/c.md"
@@ -174,7 +176,12 @@ jobs:
               "$summary" "$kind" "$order" "$(cat "$RUNNER_TEMP/card.md")" > "$RUNNER_TEMP/c.md"
             gh api "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/c.md" > /dev/null
           fi
-          { echo "go=true"; echo "w1=$w1"; echo "w2=$w2"; echo "w3=$w3"; echo "card=$card"; } >> "$GITHUB_OUTPUT"
+          # 같은 이슈·PR에서 에이전트 작업이 두 번 이상 실패했거나 요청에 [상위]가 있으면 상위 모드로 돌린다
+          fails=$(gh api "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
+            --jq '[.[] | select(.user.type == "Bot" and (.body | contains("작업이 실패했습니다")))] | length')
+          escalate=false
+          if [ "${fails:-0}" -ge 2 ] || grep -q '\[상위\]' <<<"$REQUEST"; then escalate=true; fi
+          { echo "go=true"; echo "w1=$w1"; echo "w2=$w2"; echo "w3=$w3"; echo "card=$card"; echo "escalate=$escalate"; } >> "$GITHUB_OUTPUT"
 
   work1:
     needs: [plan, route]
@@ -188,6 +195,7 @@ jobs:
       is_pr: ${{ github.event.issue.pull_request != null }}
       request: ${{ needs.plan.outputs.mode == 'direct' && needs.plan.outputs.request || '' }}
       card_b64: ${{ needs.route.outputs.card }}
+      escalate: ${{ needs.route.outputs.escalate == 'true' }}
 
   work2:
     needs: [plan, route, work1]
@@ -201,6 +209,7 @@ jobs:
       is_pr: ${{ github.event.issue.pull_request != null }}
       request: ${{ needs.plan.outputs.mode == 'direct' && needs.plan.outputs.request || '' }}
       card_b64: ${{ needs.route.outputs.card }}
+      escalate: ${{ needs.route.outputs.escalate == 'true' }}
       stand_in: true
 
   work3:
@@ -215,6 +224,7 @@ jobs:
       is_pr: ${{ github.event.issue.pull_request != null }}
       request: ${{ needs.plan.outputs.mode == 'direct' && needs.plan.outputs.request || '' }}
       card_b64: ${{ needs.route.outputs.card }}
+      escalate: ${{ needs.route.outputs.escalate == 'true' }}
       stand_in: true
 
   nobody:
