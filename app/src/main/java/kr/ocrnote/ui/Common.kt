@@ -2,6 +2,9 @@ package kr.ocrnote.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.material3.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -61,4 +64,43 @@ fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) ->
             }
         }
     }
+}
+
+@Composable
+fun EditField(value: String, hint: String, enabled: Boolean, singleLine: Boolean = false, change: (String) -> Unit) {
+    OutlinedTextField(
+        value, change, Modifier.fillMaxWidth(), enabled = enabled, singleLine = singleLine,
+        placeholder = { Muted(hint) },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Palette.text, unfocusedTextColor = Palette.text,
+            focusedBorderColor = Palette.blue, unfocusedBorderColor = Palette.muted,
+            cursorColor = Palette.blue,
+        ),
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun EntryRow(title: String, subtitle: String, open: () -> Unit, longPress: () -> Unit) {
+    Column(Modifier.fillMaxWidth().combinedClickable(onLongClick = longPress, onClick = open).padding(8.dp)) {
+        SectionTitle(title)
+        Muted(subtitle)
+    }
+}
+
+@Composable
+fun SmallAction(label: String, enabled: Boolean = true, action: () -> Unit) {
+    TextButton(onClick = action, enabled = enabled) {
+        Text(label, color = if (enabled) Palette.blue else Palette.muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+fun ConfirmDelete(message: String, cancel: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { SectionTitle(message) },
+        confirmButton = { SmallAction("삭제", action = confirm) },
+        dismissButton = { SmallAction("취소", action = cancel) },
+    )
 }
