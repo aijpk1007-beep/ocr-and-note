@@ -134,8 +134,15 @@ jobs:
         env:
           GH_TOKEN: ""
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # 새 Gemini CLI는 처음 보는 폴더에서 작업을 거부한다. 일회용 가상 머신의 체크아웃이므로 믿는다고 알린다
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
         run: |
+          set -o pipefail
           gemini --yolo -p "$(cat "$RUNNER_TEMP/prompt.md")" | tee "$RUNNER_TEMP/agent-report.md"
+          # 오류를 내고도 종료 코드 0으로 끝나는 경우가 있어 빈 보고는 실패로 본다
+          if [ ! -s "$RUNNER_TEMP/agent-report.md" ]; then
+            echo "::error::Gemini 보고가 비어 있습니다. 위 로그의 오류를 확인하세요."; exit 1
+          fi
 
       - name: Commit, push and open PR
         env:
