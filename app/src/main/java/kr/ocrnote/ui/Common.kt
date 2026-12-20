@@ -3,47 +3,83 @@ package kr.ocrnote.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.material3.*
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-/** 앱 공통 색. 디자인이 정해지면 여기만 바꾼다. (gongmu-hub Palette에서 필요한 것만 가져옴) */
-object Palette {
-    val text = Color(0xFF1B2430)
-    val muted = Color(0xFF5B6675)
-    val blue = Color(0xFF397BD9)
-    val offBg = Color(0xFFEFF0F2)
+@Composable
+fun SectionTitle(text: String, lines: Int = Int.MAX_VALUE) =
+    Text(text, style = MaterialTheme.typography.titleMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
+
+@Composable
+fun Muted(text: String, modifier: Modifier = Modifier, lines: Int = Int.MAX_VALUE) =
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = lines, overflow = TextOverflow.Ellipsis)
+
+@Composable
+fun IconAction(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
+    IconButton(action, enabled = enabled) { Icon(icon, label) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppBar(title: String, back: (() -> Unit)? = null, close: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(
+        title = { if (title.isNotEmpty()) Text(title) },
+        navigationIcon = {
+            if (close != null) IconAction(Icons.Default.Close, "닫기", action = close)
+            else if (back != null) IconAction(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", action = back)
+        },
+        actions = actions,
+        windowInsets = WindowInsets(0),
+    )
 }
 
 @Composable
-fun SectionTitle(text: String) = Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.text)
+fun RowScope.Tool(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
+    Column(
+        Modifier.weight(1f).heightIn(min = 64.dp).clip(MaterialTheme.shapes.small)
+            .clickable(enabled = enabled, onClick = action).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(icon, null, Modifier.size(28.dp), tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+        Muted(label)
+    }
+}
 
 @Composable
-fun Muted(text: String, size: Int = 13, modifier: Modifier = Modifier) =
-    Text(text, fontSize = size.sp, color = Palette.muted, modifier = modifier)
+fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer), content = content)
+}
 
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
-            .background(if (enabled) Palette.blue else Palette.offBg).clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (enabled) Color.White else Palette.muted) }
+    Button(onClick, modifier.fillMaxWidth().heightIn(min = 52.dp), enabled, shape = MaterialTheme.shapes.medium) {
+        Text(text, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+fun SecondaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled, shape = MaterialTheme.shapes.medium) {
+        Text(text)
+    }
 }
 
 @Composable
@@ -55,13 +91,13 @@ fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) ->
         options.forEach { option ->
             val active = option == selected
             Box(
-                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (active) Palette.blue else Palette.offBg)
+                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+                    .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer)
                     .selectable(active, enabled, role = androidx.compose.ui.semantics.Role.RadioButton) { select(option) }
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label(option), fontSize = 13.sp, color = if (active) Palette.offBg else Palette.text)
+                Text(label(option), style = MaterialTheme.typography.bodySmall, color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
             }
         }
     }
@@ -69,30 +105,25 @@ fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) ->
 
 @Composable
 fun EditField(value: String, hint: String, enabled: Boolean, singleLine: Boolean = false, focused: () -> Unit = {}, change: (String) -> Unit) {
-    OutlinedTextField(
-        value, change, Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) focused() }, enabled = enabled, singleLine = singleLine,
-        placeholder = { Muted(hint) },
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Palette.text, unfocusedTextColor = Palette.text,
-            focusedBorderColor = Palette.blue, unfocusedBorderColor = Palette.muted,
-            cursorColor = Palette.blue,
-        ),
+    val style = if (singleLine) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.bodyLarge
+    BasicTextField(
+        value, change, Modifier.fillMaxWidth().heightIn(min = 48.dp).onFocusChanged { if (it.isFocused) focused() },
+        enabled = enabled, singleLine = singleLine,
+        textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        decorationBox = { field ->
+            Box(Modifier.padding(vertical = 8.dp)) {
+                if (value.isEmpty()) Text(hint, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                field()
+            }
+        },
     )
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun EntryRow(title: String, subtitle: String, open: () -> Unit, longPress: () -> Unit) {
-    Column(Modifier.fillMaxWidth().combinedClickable(onLongClick = longPress, onClick = open).padding(8.dp)) {
-        SectionTitle(title)
-        Muted(subtitle)
-    }
 }
 
 @Composable
 fun SmallAction(label: String, enabled: Boolean = true, action: () -> Unit) {
     TextButton(onClick = action, enabled = enabled) {
-        Text(label, color = if (enabled) Palette.blue else Palette.muted, fontSize = 13.sp)
+        Text(label)
     }
 }
 
@@ -104,4 +135,25 @@ fun ConfirmDelete(message: String, cancel: () -> Unit, confirm: () -> Unit) {
         confirmButton = { SmallAction("삭제", action = confirm) },
         dismissButton = { SmallAction("취소", action = cancel) },
     )
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun EntryRow(title: String, subtitle: String, open: () -> Unit, longPress: () -> Unit, preview: @Composable () -> Unit) {
+    Panel(Modifier.fillMaxWidth().combinedClickable(onLongClick = longPress, onClick = open)) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SectionTitle(title, 1)
+                Muted(subtitle, lines = 3)
+            }
+            preview()
+        }
+    }
+}
+
+object PaperColors {
+    val sheet = androidx.compose.ui.graphics.Color.White
+    val ink = kr.ocrnote.ui.theme.Paper.onSurface
+    val rule = kr.ocrnote.ui.theme.Paper.outlineVariant
+    val selection = kr.ocrnote.ui.theme.Paper.primary
 }

@@ -51,7 +51,7 @@ internal fun ImportDialog(model: NotesModel) {
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Column(
-            Modifier.fillMaxSize().background(Palette.offBg).safeDrawingPadding().padding(16.dp),
+            Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer).safeDrawingPadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row {
@@ -148,6 +148,7 @@ private fun PageGrid(pages: ImportStep.Pages, select: (Int) -> Unit) {
 
 @Composable
 private fun CropCanvas(crop: ImportStep.Crop) {
+    val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary
     Muted("모서리를 끌어 크기를 조절하고 안쪽을 끌어 이동하세요.")
     val bitmap = crop.source
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -175,9 +176,9 @@ private fun CropCanvas(crop: ImportStep.Crop) {
             val box = crop.box
             val a = view.screen(box.left, box.top)
             val b = view.screen(box.right, box.bottom)
-            drawRect(Palette.blue, Offset(a.x, a.y), Size(b.x - a.x, b.y - a.y), style = Stroke(2.dp.toPx()))
+            drawRect(accent, Offset(a.x, a.y), Size(b.x - a.x, b.y - a.y), style = Stroke(2.dp.toPx()))
             for (x in listOf(a.x, b.x)) for (y in listOf(a.y, b.y)) {
-                drawCircle(Palette.blue, 7.dp.toPx(), Offset(x, y))
+                drawCircle(accent, 7.dp.toPx(), Offset(x, y))
             }
         }
     }

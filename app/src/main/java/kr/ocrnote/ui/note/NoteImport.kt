@@ -84,26 +84,21 @@ internal suspend fun selectRegion(
 internal fun NoteStore.insertSelection(
     context: Context,
     doc: Document,
-    anchor: String?,
+    index: Int,
     mode: ImportMode,
     selection: Selection,
 ): Pair<Document, Int> {
-    val index = doc.blocks.indexOfFirst { it.id == anchor }.let { if (it < 0) doc.blocks.size else it + 1 }
     val path = if (mode == ImportMode.TEXT) null else context.withImportFile { file ->
         file.outputStream().use { check(selection.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         file.inputStream().use(::copyImage)
     }
     try {
-        val blocks = buildList {
-            if (path != null) add(NoteBlock(noteId = doc.note.id, type = BlockType.IMAGE, imagePath = path))
-            selection.texts.forEach { add(NoteBlock(noteId = doc.note.id, text = it)) }
+        val items = buildList {
+            if (path != null) add(kr.ocrnote.core.note.Content(path = path, ratio = selection.bitmap.width.toFloat() / selection.bitmap.height))
+            selection.texts.forEach { add(kr.ocrnote.core.note.Content(it)) }
         }
-        val next = Document(
-            doc.note.copy(updatedAt = System.currentTimeMillis()),
-            doc.blocks.toMutableList().apply { addAll(index, blocks) },
-        )
-        save(next)
-        return next to index
+        val updated = doc.copy(note = doc.note.copy(updatedAt = System.currentTimeMillis()))
+        return updated.insert(index, items).also { save(it.first) }
     } catch (e: Exception) {
         path?.let { image(it).delete() }
         throw e

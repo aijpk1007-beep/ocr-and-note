@@ -36,9 +36,7 @@ class NoteImportTest {
         val store = NoteStore(db, context.filesDir)
         val note = Note()
         try {
-            val first = NoteBlock(noteId = note.id, text = "앞")
-            val last = NoteBlock(noteId = note.id, text = "뒤")
-            val doc = Document(note, listOf(first, last))
+            val doc = Document(note, listOf(note.sheet(0), note.sheet(1)))
             val bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
             bitmap.setPixel(2, 3, Color.RED)
             val selection = selectRegion(bitmap, box, mode) { crop ->
@@ -48,17 +46,18 @@ class NoteImportTest {
                 assertEquals(Color.RED, crop.getPixel(0, 0))
                 OcrPage(listOf(OcrBlock(listOf("가", "나")), OcrBlock(listOf("다"))))
             }
-            val anchor = if (mode == ImportMode.IMAGE) null else first.id
-            val (_, index) = store.insertSelection(context, doc, anchor, mode, selection)
-            assertEquals(if (anchor == null) 2 else 1, index)
-            val blocks = checkNotNull(store.load(note.id)).blocks
+            val (_, index) = store.insertSelection(context, doc, 1, mode, selection)
+            assertEquals(1, index)
+            val sheets = checkNotNull(store.load(note.id)).sheets
+            assertTrue(sheets.first().elements.isEmpty())
+            val blocks = sheets[1].elements
             val texts = blocks.filter { it.type == BlockType.TEXT }.map { it.text }
-            assertEquals(if (mode == ImportMode.IMAGE) listOf("앞", "뒤") else listOf("앞", "가\n나", "다", "뒤"), texts)
-            if (mode == ImportMode.TEXT) assertEquals(4, blocks.size)
+            assertEquals(if (mode == ImportMode.IMAGE) emptyList<String>() else listOf("가\n나", "다"), texts)
+            if (mode == ImportMode.TEXT) assertEquals(2, blocks.size)
             else {
-                assertEquals(BlockType.IMAGE, blocks[index].type)
+                assertEquals(BlockType.IMAGE, blocks.first().type)
                 assertEquals(1, blocks.count { it.type == BlockType.IMAGE })
-                val file = store.image(checkNotNull(blocks[index].imagePath))
+                val file = store.image(checkNotNull(blocks.first().imagePath))
                 val saved = BitmapFactory.decodeFile(file.path)
                 assertEquals(6, saved.width)
                 assertEquals(4, saved.height)

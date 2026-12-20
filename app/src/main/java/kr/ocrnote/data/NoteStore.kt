@@ -1,17 +1,22 @@
 package kr.ocrnote.data
 
-import kr.ocrnote.core.note.withoutEmptyText
+import kr.ocrnote.core.note.*
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
-
-data class Document(val note: Note, val blocks: List<NoteBlock>)
 
 class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
     private val dao = db.notes()
     val summaries = dao.summaries()
 
-    fun load(id: String): Document? = dao.note(id)?.let { Document(it, dao.blocks(id)) }
+    fun load(id: String): Document? = db.runInTransaction<Document?> {
+        dao.note(id)?.let { note ->
+            Document(note, dao.pages(id).map { page ->
+                val layer = dao.layers(page.id).single()
+                Sheet(page, layer, dao.elements(layer.id))
+            })
+        }
+    }
 
     fun copyImage(input: InputStream): String {
         val path = "note-images/${UUID.randomUUID()}"
@@ -34,28 +39,82 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
 
     fun save(document: Document, discardEmpty: Boolean = false) {
         val note = document.note
-        val blocks = document.blocks.withoutEmptyText {
-            if (it.type == BlockType.TEXT) it.text else null
-        }.mapIndexed { index, block -> block.copy(noteId = note.id, position = index) }
-        if (discardEmpty && note.title.isBlank() && blocks.isEmpty()) {
-            return delete(note.id)
+        val sheets = document.sheets.map { sheet ->
+            val kept = sheet.elements.filter { it.type == BlockType.IMAGE || it.text.isNotEmpty() }
+            sheet.copy(elements = kept.mapIndexed { z, element -> element.copy(z = z) })
         }
-        replace(note.id, blocks) {
+        val empty = sheets.all { sheet -> sheet.elements.all { it.type == BlockType.TEXT && it.text.isBlank() } }
+        if (discardEmpty && note.title.isBlank() && empty) return delete(note.id)
+        replace(note.id) {
             dao.put(note)
-            dao.clearBlocks(note.id)
-            dao.insert(blocks)
+            dao.clear(note.id)
+            sheets.forEach { sheet ->
+                dao.insert(sheet.page)
+                dao.insert(sheet.layer)
+                dao.insert(sheet.elements)
+            }
         }
     }
 
-    fun delete(id: String) = replace(id, emptyList()) { dao.delete(id) }
+    fun delete(id: String) = replace(id) { dao.delete(id) }
 
-    private fun replace(id: String, blocks: List<NoteBlock>, write: () -> Unit) {
-        val retained = blocks.mapNotNull { it.imagePath }.toSet()
+    private fun replace(id: String, write: () -> Unit) {
         val removed = db.runInTransaction<List<String>> {
-            val old = dao.blocks(id).mapNotNull { it.imagePath }
+            val old = dao.paths(id).distinct()
             write()
-            old.filterNot { it in retained }
+            old.filterNot(dao::used)
         }
         removed.forEach { image(it).delete() }
     }
+}
+
+data class Sheet(
+    val page: Page,
+    val layer: Layer = Layer(pageId = page.id),
+    val elements: List<Element> = emptyList(),
+)
+
+fun Note.sheet(position: Int) = Sheet(Page(noteId = id, position = position, paper = paper))
+
+data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(0))) {
+    fun insert(index: Int, items: List<Content>): Pair<Document, Int> {
+        val result = sheets.toMutableList()
+        val current = sheets[index]
+        val initial = layoutPaper(items)
+        val top = if (current.elements.isEmpty()) MARGIN else {
+            val last = initial.lastOrNull { it.page == 0 }
+            val needed = if (last == null) LINE else last.y + last.h - MARGIN
+            availableTop(current.elements.map { PaperBox(it.x, it.y, it.w, it.h) }, needed)
+        }
+        val parts = if (top == MARGIN) initial else layoutPaper(items, top)
+        for ((offset, group) in parts.groupBy { it.page }) {
+            val target = index + offset
+            if (offset > 0) result.add(target, note.sheet(target))
+            val sheet = result[target]
+            val added = group.mapIndexed { i, part ->
+                val path = part.content.path
+                Element(layerId = sheet.layer.id, z = sheet.elements.size + i,
+                    type = if (path == null) BlockType.TEXT else BlockType.IMAGE,
+                    x = MARGIN, y = part.y, w = part.w, h = part.h,
+                    text = part.content.text, imagePath = path)
+            }
+            result[target] = sheet.copy(elements = sheet.elements + added)
+        }
+        return copy(sheets = result.mapIndexed { i, sheet ->
+            sheet.copy(page = sheet.page.copy(position = i))
+        }) to (index + (parts.firstOrNull()?.page ?: 0))
+    }
+}
+
+fun imageRatio(file: File): Float {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    runCatching { file.inputStream().use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) } }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return 4f / 3
+    val orientation = runCatching {
+        file.inputStream().use {
+            android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)
+        }
+    }.getOrDefault(1)
+    return if (orientation in 5..8) bounds.outHeight.toFloat() / bounds.outWidth
+        else bounds.outWidth.toFloat() / bounds.outHeight
 }
