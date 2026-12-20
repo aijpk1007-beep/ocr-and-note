@@ -80,14 +80,17 @@ internal fun BoxScope.StudyMap(session: LinkSession, doc: Document, other: Docum
                 tabs[other?.note?.id]?.let { tab -> Color(tab.member.color) } ?: PaperColors.selection,false,true)
         }
         if (ticks.isNotEmpty() || other != null) {
-            drawLine(outline.copy(alpha=.5f),Offset(rail,bounds.top)-origin,Offset(rail,bounds.bottom)-origin,1.dp.toPx())
+            val startRail = Offset(rail,bounds.top)-origin
+            val endRail = Offset(rail,bounds.bottom)-origin
+            drawLine(outline.copy(alpha=.18f), startRail, endRail, 32.dp.toPx())
+            drawLine(outline, startRail, endRail, 3.dp.toPx())
             drawCircle(outline,4.dp.toPx(),Offset(rail+15.dp.toPx(),y(root.current))-origin)
             for ((index,items) in ticks) {
                 val marks = items.distinctBy { it.noteId }
-                val width = 18.dp.toPx()/marks.size
+                val width = 30.dp.toPx()/marks.size
                 marks.forEachIndexed { i,row ->
-                    val start = Offset(rail-9.dp.toPx()+i*width,y(index))-origin
-                    drawLine(color(row),start,start+Offset(width,0f),3.dp.toPx())
+                    val start = Offset(rail-15.dp.toPx()+i*width,y(index))-origin
+                    drawLine(color(row),start,start+Offset(width,0f),5.dp.toPx())
                 }
             }
         }
@@ -121,7 +124,7 @@ internal fun BoxScope.StudyMap(session: LinkSession, doc: Document, other: Docum
                 color=if (root.current in cluster) MaterialTheme.colorScheme.primary else Color.Unspecified)
         }
     }
-    if (session.reverse.isNotEmpty()) StudyCard({ session.reverse = emptyList() }) {
+    if (session.reverse.isNotEmpty()) StudyCard({ session.reverse = emptyList() }, dim = false) {
         Panel(Modifier.verticalScroll(rememberScrollState())) {
             for ((id,group) in session.reverse.groupBy { it.link.pageId }) {
                 SectionTitle("교재 p.${(indices[id] ?: continue)+1}을 쓴 공책 ${group.size}곳")

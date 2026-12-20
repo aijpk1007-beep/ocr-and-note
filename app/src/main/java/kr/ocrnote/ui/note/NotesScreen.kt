@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.*
@@ -32,7 +33,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.runtime.*
@@ -120,14 +120,74 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
     BackHandler(ink.panel || ink.shapePanel || ink.selectionOption != null) { ink.closePanel() }
     var rename by rememberSaveable { mutableStateOf(false) }
     if (rename) NameDialog("이름 바꾸기", doc.note.title, { rename = false }, model::title)
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val pageNumber: @Composable () -> Unit = {
+        SmallAction("${model.current + 1}/${doc.sheets.size}") { showPages = true }
+    }
+    val tools: @Composable RowScope.() -> Unit = {
+        val tools = rememberScrollState()
+        val surface = MaterialTheme.colorScheme.surface
+        Row(Modifier.weight(1f).drawWithContent {
+            drawContent()
+            val edge = 24.dp.toPx()
+            val clear = surface.copy(alpha = 0f)
+            if (tools.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(surface, clear), 0f, edge))
+            if (tools.canScrollForward) drawRect(Brush.horizontalGradient(listOf(clear, surface), size.width - edge, size.width))
+        }.horizontalScroll(tools).wrapContentWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val selected = remember(doc, model.selected) {
+                doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
+            }
+            if (root.paired) {
+                SmallAction(if (root.links.selecting) "선택 끝" else "영역 선택") {
+                    root.links.selecting = !root.links.selecting
+                    root.links.area = null
+                }
+                SmallAction(if (root.links.visible) "실 보기 ✓" else "실 보기") {
+                    root.links.threads = !root.links.visible
+                }
+                if (root.links.selecting) SmallAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
+                if (root.links.phone) SmallAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
+            }
+            InkTools(model, enabled)
+            ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
+                model.ink.exitSpecial()
+                model.picked = null
+                model.addText()
+            }
+            ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
+                model.ink.exitSpecial()
+                model.picked = null
+                if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+            }
+            VerticalDivider(Modifier.padding(horizontal = 5.dp).height(24.dp))
+            ToolChoice(Icons.Default.FileOpen, "가져오기", enabled) {
+                model.ink.exitSpecial()
+                model.picked = null
+                if (model.writable()) model.importing = ImportStep.Sources
+            }
+            ToolChoice(Icons.Default.Layers, "층", enabled) {
+                focus.clearFocus()
+                model.ink.exitSpecial()
+                model.picked = null
+                layers = true
+            }
+            ToolChoice(Icons.Default.AddCircleOutline, "쪽 추가", enabled) {
+                model.ink.exitSpecial()
+                model.picked = null
+                model.addPage()
+            }
+            ToolChoice(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled) { book() }
+        }
+    }
+    val header: @Composable RowScope.(Boolean) -> Unit = { wide ->
         ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, root::close)
-        Box(Modifier.weight(1f).clickable(enabled) { model.selected = null; rename = true }
+        Box((if (wide) Modifier.width(132.dp) else Modifier.weight(1f)).clickable(enabled) { model.selected = null; rename = true }
             .padding(vertical = 12.dp)) {
             SectionTitle(doc.note.displayTitle, 1)
         }
+        if (wide) tools()
         ToolIcon(Icons.AutoMirrored.Filled.Undo, "실행 취소", enabled && model.history.canUndo) { model.replay(true) }
         ToolIcon(Icons.AutoMirrored.Filled.Redo, "다시 실행", enabled && model.history.canRedo) { model.replay(false) }
+        if (wide) pageNumber()
         Muted(if (model.isSaved) "저장됨" else "저장 중")
         Box {
             ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
@@ -157,67 +217,21 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             }
         }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val tools = rememberScrollState()
-        val surface = MaterialTheme.colorScheme.surface
-        Row(Modifier.weight(1f).drawWithContent {
-            drawContent()
-            val edge = 24.dp.toPx()
-            val clear = surface.copy(alpha = 0f)
-            if (tools.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(surface, clear), 0f, edge))
-            if (tools.canScrollForward) drawRect(Brush.horizontalGradient(listOf(clear, surface), size.width - edge, size.width))
-        }.horizontalScroll(tools)) {
-            val selected = remember(doc, model.selected) {
-                doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = maxWidth >= 840.dp
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) { header(wide) }
+            if (!wide) Row(verticalAlignment = Alignment.CenterVertically) {
+                tools()
+                pageNumber()
             }
-            if (root.paired) {
-                SmallAction(if (root.links.selecting) "선택 끝" else "영역 선택") {
-                    root.links.selecting = !root.links.selecting
-                    root.links.area = null
-                }
-                SmallAction(if (root.links.visible) "실 보기 ✓" else "실 보기") {
-                    root.links.threads = !root.links.visible
-                }
-                if (root.links.selecting) SmallAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
-                if (root.links.phone) SmallAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
-            }
-            InkTools(model, enabled)
-            ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
-                model.ink.exitSpecial()
-                model.picked = null
-                model.addText()
-            }
-            ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
-                model.ink.exitSpecial()
-                model.picked = null
-                if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-            }
-            ToolChoice(Icons.Default.FileOpen, "가져오기", enabled) {
-                model.ink.exitSpecial()
-                model.picked = null
-                if (model.writable()) model.importing = ImportStep.Sources
-            }
-            ToolChoice(Icons.Default.Layers, "층", enabled) {
-                focus.clearFocus()
-                model.ink.exitSpecial()
-                model.picked = null
-                layers = true
-            }
-            ToolChoice(Icons.AutoMirrored.Filled.NoteAdd, "쪽 추가", enabled) {
-                model.ink.exitSpecial()
-                model.picked = null
-                model.addPage()
-            }
-            ToolChoice(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled) { book() }
         }
-        Muted("${model.current + 1}/${doc.sheets.size}", Modifier.clickable { showPages = true }.padding(horizontal = 8.dp))
     }
     if (model.ink.shapePanel) ShapeTools(model.ink)
-    if (model.ink.lasso) SelectionTools(model)
 }
 
 @Composable
-internal fun Pages(doc: Document, model: NotesModel) {
+internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScope.() -> Unit) {
     val id = doc.note.id
     val prefs = model.views
     // A split layout can recreate both panes before the old panes are disposed.
@@ -249,7 +263,7 @@ internal fun Pages(doc: Document, model: NotesModel) {
             info.visibleItemsInfo.maxByOrNull {
                 minOf(it.offset + it.size, info.viewportEndOffset) - maxOf(it.offset, info.viewportStartOffset)
             }?.index
-        }.collect { if (it != null) model.current = it }
+        }.collect { if (it != null && it in sheets.indices) model.current = it }
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
         .pointerInput(Unit) {
@@ -300,28 +314,37 @@ internal fun Pages(doc: Document, model: NotesModel) {
                 items(doc.sheets, key = { it.page.id }) { sheet -> PaperSheet(sheet, model, width) }
             }
         }
-        if (model.selected != null && !model.ink.lasso && !model.ink.shapes) {
+        shield()
+        val lasso = model.ink.lasso
+        val selection = model.picked.takeIf { lasso }
+        if (lasso && selection == null) {
+            SelectionTools(model, Modifier.align(Alignment.TopCenter).padding(top = 6.dp).shadow(4.dp))
+        } else if (selection != null || (!lasso && model.selected != null && !model.ink.shapes)) {
             val info = list.layoutInfo
             for (item in info.visibleItemsInfo) {
-                val sheet = doc.sheets.find { it.page.id == item.key } ?: continue
-                val e = sheet.elements.find { it.id == model.selected } ?: continue
+                val sheet = doc.sheets.getOrNull(item.index)?.takeIf { it.page.id == item.key } ?: continue
+                val element = sheet.elements.find { !lasso && it.id == model.selected }
+                val bounds = element?.box ?: selection?.takeIf { it.pageId == item.key }?.items?.bounds ?: continue
                 val factor = width / sheet.page.width
-                val top = with(LocalDensity.current) { (item.offset - info.viewportStartOffset).toDp() } + factor * e.y
-                val bottom = top + factor * e.h
-                val left = margin + factor * e.x - with(LocalDensity.current) { horizontal.value.toDp() }
-                if (bottom < 0.dp || top > maxHeight || left > maxWidth || left + factor * e.w < 0.dp) continue
-                key(e.id) {
-                    var size by remember { mutableStateOf(IntSize.Zero) }
-                    val height = maxHeight
-                    val available = maxWidth
-                    ElementTools(model, sheet, e, Modifier.widthIn(max = 360.dp).onSizeChanged { size = it }
-                        .offset {
-                            val gap = 24.dp.roundToPx()
-                            val above = top.roundToPx() - size.height - gap
+                val top = with(density) { (item.offset - info.viewportStartOffset).toDp() } + factor * bounds.y
+                val bottom = top + factor * bounds.h
+                val left = margin + factor * bounds.x - with(density) { horizontal.value.toDp() }
+                val right = left + factor * bounds.w
+                if (bottom < 0.dp || top > maxHeight || left > maxWidth || right < 0.dp) continue
+                key(element?.id ?: sheet.page.id) {
+                    val bubble = Modifier.layout { measurable, limits ->
+                        val menu = measurable.measure(limits.copy(minWidth = 0, minHeight = 0))
+                        layout(limits.maxWidth, limits.maxHeight) {
+                            val gap = 18.dp.roundToPx()
+                            val above = top.roundToPx() - menu.height - gap
                             val y = if (above >= 0) above else bottom.roundToPx() + gap
-                            IntOffset(left.roundToPx().coerceIn(0, (available.roundToPx() - size.width).coerceAtLeast(0)),
-                                y.coerceIn(0, (height.roundToPx() - size.height).coerceAtLeast(0)))
-                        }.shadow(4.dp))
+                            val x = (left.roundToPx() + right.roundToPx() - menu.width) / 2
+                            menu.place(x.coerceIn(0, limits.maxWidth - menu.width),
+                                y.coerceIn(0, limits.maxHeight - menu.height))
+                        }
+                    }.widthIn(max = 344.dp).shadow(4.dp)
+                    if (element != null) ElementTools(model, sheet, element, bubble)
+                    else SelectionTools(model, bubble)
                 }
             }
         }

@@ -640,6 +640,31 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         }))
     }
 
+    internal fun movePage(from: Int, to: Int) {
+        val doc = document ?: return
+        if (busy || from == to || from !in doc.sheets.indices || to !in doc.sheets.indices) return
+        val pages = doc.sheets.toMutableList()
+        pages.add(to, pages.removeAt(from))
+        updatePages(doc, pages)
+    }
+
+    internal fun deletePage(id: String) {
+        val doc = document ?: return
+        if (busy || doc.sheets.size <= 1 || doc.sheets.none { it.page.id == id }) return
+        history.forget { it.pageId == id }
+        updatePages(doc, doc.sheets.filterNot { it.page.id == id })
+    }
+
+    private fun updatePages(doc: Document, pages: List<Sheet>) {
+        val active = doc.sheets[current].page.id
+        clearSelection()
+        current = pages.indexOfFirst { it.page.id == active }.takeIf { it >= 0 } ?: current.coerceAtMost(pages.lastIndex)
+        scrollTo = current
+        change(doc.copy(sheets = pages.mapIndexed { index, sheet ->
+            if (sheet.page.position == index) sheet else sheet.copy(page = sheet.page.copy(position = index))
+        }))
+    }
+
     fun addPage() {
         val doc = document ?: return
         selected = null

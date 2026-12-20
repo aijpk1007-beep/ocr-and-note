@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.LocalContext
@@ -274,11 +275,11 @@ internal fun LinkDialogs(session: LinkSession) {
 }
 
 @Composable
-internal fun StudyCard(close: () -> Unit, chip: Rect? = null, content: @Composable () -> Unit) {
+internal fun StudyCard(close: () -> Unit, chip: Rect? = null, dim: Boolean = true, content: @Composable () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = close)
     var top by remember { mutableFloatStateOf(0f) }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { top = it.positionInRoot().y }
-        .background(MaterialTheme.colorScheme.scrim.copy(alpha = .36f))
+        .then(if (dim) Modifier.background(MaterialTheme.colorScheme.scrim.copy(alpha = .36f)) else Modifier)
         .pointerInput(Unit) { detectTapGestures { close() } }) {
         val above = chip != null && chip.center.y - top >= constraints.maxHeight / 2f
         val alignment = when {
@@ -294,6 +295,7 @@ internal fun StudyCard(close: () -> Unit, chip: Rect? = null, content: @Composab
         val limit = with(androidx.compose.ui.platform.LocalDensity.current) { space.coerceAtLeast(0f).toDp() }
         Box(Modifier.align(alignment).heightIn(max = limit).padding(16.dp)
             .widthIn(max = 420.dp).fillMaxWidth()
+            .then(if (dim) Modifier else Modifier.shadow(6.dp, MaterialTheme.shapes.medium))
             .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
             .pointerInput(Unit) { detectTapGestures {} }.padding(16.dp)) { content() }
     }

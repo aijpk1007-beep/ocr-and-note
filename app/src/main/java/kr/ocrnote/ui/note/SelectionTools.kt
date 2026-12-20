@@ -4,7 +4,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,7 +44,7 @@ internal fun ShapeTools(settings: InkSettings) {
 internal enum class SelectionOption { COLOR, WIDTH, LAYER }
 
 @Composable
-internal fun SelectionTools(model: NotesModel) {
+internal fun SelectionTools(model: NotesModel, modifier: Modifier) {
     val selection = model.picked
     val sheet = model.selectionSheet()
     val items = selection?.items
@@ -57,26 +57,41 @@ internal fun SelectionTools(model: NotesModel) {
         model.replaceSelection(Picked())
     }
     fun toggle(value: SelectionOption) { option = if (option == value) null else value }
-    Panel(Modifier.fillMaxWidth()) {
+    var more by remember { mutableStateOf(false) }
+    Panel(modifier) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                    if (items != null && sheet != null) {
-                        SmallAction("색", ink.isNotEmpty()) { toggle(SelectionOption.COLOR) }
-                        SmallAction("굵기", ink.isNotEmpty()) { toggle(SelectionOption.WIDTH) }
-                        SmallAction("복사") { model.copyPicked(false) }
-                        SmallAction("잘라내기") { model.copyPicked(true) }
-                        SmallAction("붙여넣기", model.clipboard != null, model::paste)
-                        SmallAction("삭제") { deleting = true }
-                        SmallAction("다른 층으로 옮기기", sheet.layers.size > 1) { toggle(SelectionOption.LAYER) }
-                    } else {
-                        Muted("현재 층에서 둘러서 선택", Modifier.padding(horizontal = 12.dp))
-                        SmallAction("붙여넣기", model.clipboard != null, model::paste)
+                if (items != null && sheet != null) {
+                    SelectionAction(Icons.Default.Palette, "색", ink.isNotEmpty()) { toggle(SelectionOption.COLOR) }
+                    SelectionAction(Icons.Default.LineWeight, "굵기", ink.isNotEmpty()) { toggle(SelectionOption.WIDTH) }
+                    SelectionAction(Icons.Default.ContentCopy, "복사") { model.copyPicked(false) }
+                    SelectionAction(Icons.Default.ContentCut, "잘라내기") { model.copyPicked(true) }
+                    SelectionAction(Icons.Default.Delete, "삭제") { deleting = true }
+                    SelectionAction(Icons.Default.MoreHoriz, "더보기") { more = true }
+                    Box {
+                        DropdownMenu(more, { more = false }) {
+                            DropdownMenuItem({ Text("붙여넣기") }, {
+                                more = false
+                                model.paste()
+                            }, enabled = model.clipboard != null)
+                            DropdownMenuItem({ Text("다른 층으로 옮기기") }, {
+                                more = false
+                                toggle(SelectionOption.LAYER)
+                            }, enabled = sheet.layers.size > 1)
+                            DropdownMenuItem({ Text("올가미 닫기") }, {
+                                more = false
+                                model.clearSelection()
+                                model.ink.exitSpecial()
+                            })
+                        }
                     }
-                }
-                IconAction(Icons.Default.Close, "올가미 닫기") {
-                    model.clearSelection()
-                    model.ink.exitSpecial()
+                } else {
+                    Muted("현재 층에서 둘러서 선택", Modifier.weight(1f).padding(start = 8.dp))
+                    SmallAction("붙여넣기", model.clipboard != null, model::paste)
+                    ToolIcon(Icons.Default.Close, "올가미 닫기") {
+                        model.clearSelection()
+                        model.ink.exitSpecial()
+                    }
                 }
             }
             if (items != null && sheet != null) when (option) {
@@ -110,20 +125,29 @@ internal fun SelectionTools(model: NotesModel) {
 internal fun ElementTools(model: NotesModel, sheet: Sheet, e: Element, modifier: Modifier) {
     var layers by remember { mutableStateOf(false) }
     val text = e.type == BlockType.TEXT
+    var more by remember { mutableStateOf(false) }
     Panel(modifier) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             if (text) {
-                SmallAction("글 수정") { model.editing = NotesModel.TextEdit(e.id) }
+                SelectionAction(Icons.Default.Edit, "글 수정") { model.editing = NotesModel.TextEdit(e.id) }
+                SelectionAction(Icons.Default.ContentCut, "잘라내기") { model.replaceElement(sheet.page.id, e, null, cut = true) }
             } else {
-                SmallAction("자르기") { model.pictureAction(e, false) }
-                SmallAction("글자로 읽기") { model.pictureAction(e, true) }
+                SelectionAction(Icons.Default.Crop, "자르기") { model.pictureAction(e, false) }
+                SelectionAction(Icons.Default.TextFields, "글자 인식") { model.pictureAction(e, true) }
             }
-            SmallAction("복사") { model.duplicate(e.id) }
-            if (text) SmallAction("잘라내기") { model.replaceElement(sheet.page.id, e, null, cut = true) }
-            SmallAction("삭제") { model.replaceElement(sheet.page.id, e, null) }
-            SmallAction("앞으로") { model.edit(e.id) { it.copy(z = Int.MAX_VALUE) } }
-            SmallAction("뒤로") { model.edit(e.id) { it.copy(z = -1) } }
-            SmallAction("다른 층으로 옮기기", sheet.layers.size > 1) { layers = !layers }
+            SelectionAction(Icons.Default.ContentCopy, "복사") { model.duplicate(e.id) }
+            SelectionAction(Icons.Default.Delete, "삭제") { model.replaceElement(sheet.page.id, e, null) }
+            SelectionAction(Icons.Default.MoreHoriz, "더보기") { more = true }
+            Box {
+                DropdownMenu(more, { more = false }) {
+                    DropdownMenuItem({ Text("앞으로") }, { more = false; model.edit(e.id) { it.copy(z = Int.MAX_VALUE) } })
+                    DropdownMenuItem({ Text("뒤로") }, { more = false; model.edit(e.id) { it.copy(z = -1) } })
+                    DropdownMenuItem({ Text("다른 층으로 옮기기") }, {
+                        more = false
+                        layers = !layers
+                    }, enabled = sheet.layers.size > 1)
+                }
+            }
         }
         if (layers) Row(Modifier.horizontalScroll(rememberScrollState())) {
             for (layer in sheet.layers.filter { it.id != e.layerId }) {

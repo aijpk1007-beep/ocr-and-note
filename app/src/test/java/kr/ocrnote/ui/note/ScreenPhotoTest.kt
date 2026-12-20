@@ -271,7 +271,7 @@ class ScreenPhotoTest {
         }
         ui.runOnIdle { rotate.value = false; model.close() }
         ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
-        val summaryText = "교재 1권 · 공책 1권 · 연결 1곳"
+        val summaryText = "공책 1 · 연결 1"
         ui.waitUntil(15000) { ui.onAllNodesWithText(summaryText).fetchSemanticsNodes().isNotEmpty() }
         photos("links-$device-cover","내 공책")
         if (device == "phone") {
@@ -676,6 +676,106 @@ class ScreenPhotoTest {
         return note to base.copy(elements = listOf(image, label))
     }
 
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
+    fun linksPhoneWide() {
+        openTextbook()
+        val page = model.document!!.sheets.first().page
+        val note = Note(title = "요약")
+        val sheet = note.sheet(0)
+        val link = SourceLink(page.noteId, page.id, 1, .1f, .08f, .5f, .16f, "물의 순환")
+        val label = Element(layerId = sheet.activeId, z = 0, type = BlockType.TEXT,
+            x = 40f, y = 40f, w = 250f, h = 32f, text = link.label, link = link)
+        runBlocking(Dispatchers.IO) { model.store.save(Document(note, listOf(sheet.copy(elements = listOf(label))))) }
+        ui.runOnIdle { model.manage(Member(page.noteId, note.id, notebookColors.getValue("초록"), 0)) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.links.members.isNotEmpty() }
+        ui.runOnIdle { model.links.pair(model, true) }
+        ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("공부 지도 1").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("공부 지도 1").performClick()
+        photos("links-phone-wide-rail", "교재 p.1을 쓴 공책 1곳")
+        val strokes = model.document!!.sheets.first().strokes
+        stylus(Offset(24f, 112f))
+        ui.onNodeWithText("교재 p.1을 쓴 공책 1곳").assertDoesNotExist()
+        check(model.document!!.sheets.first().strokes == strokes)
+        ui.runOnIdle { model.close() }
+        ui.waitUntil(15000) { ui.onAllNodesWithText("공책 1 · 연결 1").fetchSemanticsNodes().isNotEmpty() }
+        photos("links-phone-wide-cover", "내 공책")
+    }
+
+    @Test fun interfacePhone() = interfacePhotos("phone")
+
+    @Test @Config(qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
+    fun interfacePhoneWide() = interfacePhotos("phone-wide")
+
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun interfaceLandscape() = interfacePhotos("land")
+
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun interfacePortrait() = interfacePhotos("port")
+
+    private fun interfacePhotos(device: String) {
+        val (_, sheet) = exampleSheet()
+        val (image, label) = sheet.elements
+        val prefix = "interface-$device"
+        val back = ui.onNodeWithContentDescription("뒤로").fetchSemanticsNode().boundsInRoot
+        val pen = ui.onNodeWithContentDescription("펜").fetchSemanticsNode().boundsInRoot
+        check((pen.center.y < back.bottom) == !device.startsWith("phone"))
+        ui.runOnIdle {
+            model.edit(image.id) { it.copy(x = sheet.page.width - 120f, y = 8f, w = 120f, h = 60f) }
+            model.selected = image.id
+        }
+        photos("$prefix-edge", "글자 인식")
+        ui.onNodeWithText("더보기").assertIsDisplayed().performClick()
+        ui.onNodeWithText("앞으로").assertIsDisplayed().performClick()
+        ui.runOnIdle { model.selected = label.id }
+        photos("$prefix-text", "글 수정")
+        val before = ui.onNodeWithText(label.text).fetchSemanticsNode().boundsInRoot
+        ui.runOnIdle {
+            model.selected = null
+            model.ink.lasso = true
+            model.picked = LassoSelection(sheet.page.id, sheet.activeId, Picked(elements = listOf(label)))
+        }
+        photos("$prefix-lasso", "삭제")
+        check(ui.onNodeWithText(label.text).fetchSemanticsNode().boundsInRoot == before)
+        ui.runOnIdle {
+            model.clearSelection()
+            model.ink.exitSpecial()
+        }
+        ui.onNodeWithContentDescription("층").performScrollTo().performTouchInput { longClick() }
+        photos("$prefix-tooltip", "층")
+        ui.mainClock.advanceTimeBy(2000)
+        ui.onNodeWithText("1/1").performClick()
+        ui.onNodeWithText("쪽 추가").performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); model.current == 1 }
+        ui.onNodeWithText("2/2").performClick()
+        photos("$prefix-pages", "쪽 미리보기")
+        if (device == "port") {
+            val first = ui.onNodeWithText("1쪽")
+            val delta = ui.onNodeWithText("2쪽").fetchSemanticsNode().boundsInRoot.center -
+                first.fetchSemanticsNode().boundsInRoot.center
+            first.performTouchInput {
+                down(center)
+                advanceEventTime(800)
+                moveTo(center + delta)
+                up()
+            }
+            ui.runOnIdle { check(model.document!!.sheets[1].page.id == sheet.page.id) }
+            ui.onNodeWithContentDescription("1쪽 삭제").performClick()
+            ui.onNodeWithText("삭제").performClick()
+            ui.runOnIdle { check(model.document!!.sheets.single().page.id == sheet.page.id) }
+            return
+        }
+        ui.onNodeWithText("1쪽").performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); model.current == 0 }
+        ui.runOnIdle {
+            model.movePage(0, 1)
+            check(model.current == 1 && model.document!!.sheets[1].page.id == sheet.page.id)
+            check(model.document!!.sheets.map { it.page.position } == listOf(0, 1))
+            model.deletePage(model.document!!.sheets.first().page.id)
+            model.deletePage(sheet.page.id)
+            check(model.current == 0 && model.document!!.sheets.single().page.id == sheet.page.id)
+        }
+    }
+
     @Test fun elementActions() {
         val (_, sheet) = exampleSheet()
         val (image, label) = sheet.elements
@@ -694,7 +794,7 @@ class ScreenPhotoTest {
             model.replay(true)
         }
         stylus(bounds.center)
-        photos("image-selection", "글자로 읽기")
+        photos("image-selection", "글자 인식")
         stylus(bounds.bottomRight, bounds.bottomRight - Offset(100f, 50f))
         ui.runOnIdle {
             check(picture().w < image.w && page().strokes.isEmpty())
@@ -732,7 +832,7 @@ class ScreenPhotoTest {
             val added = page().elements.last()
             check(added.text == "인식한 글" && added.y > image.y + image.h)
         }
-        ui.onNodeWithText("삭제").performScrollTo().performClick()
+        ui.onNodeWithText("삭제").assertIsDisplayed().performClick()
         ui.runOnIdle {
             check(page().elements.size == 2)
             model.replay(true)
@@ -941,17 +1041,19 @@ class ScreenPhotoTest {
         choose("4단계")
         ui.runOnIdle { check(current().strokes.first().width == 5f) }
         choose("복사")
+        choose("더보기")
         choose("붙여넣기")
         ui.runOnIdle { check(current().elements.size == 2 && current().strokes.size == 5) }
         choose("잘라내기")
         ui.runOnIdle { check(current().elements.size == 1) }
         choose("붙여넣기")
-        ui.onNodeWithText("다른 층으로 옮기기").performScrollTo().performClick()
+        choose("더보기")
+        choose("다른 층으로 옮기기")
         choose("정리")
         ui.runOnIdle { check(current().strokes.count { it.layerId == other.id } == 1) }
         icon("실행 취소")
         ui.runOnIdle { check(current().elements.all { it.layerId == sheet.activeId }) }
-        icon("올가미 닫기")
+        if (model.picked == null) icon("올가미 닫기") else { choose("더보기"); choose("올가미 닫기") }
         icon("더보기")
         choose("PDF로 내보내기")
         choose("쪽 범위")

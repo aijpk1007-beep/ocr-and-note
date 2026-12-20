@@ -170,9 +170,15 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
             }
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tablet = maxWidth >= 840.dp
+        val cells = when {
+            list -> GridCells.Fixed(1)
+            tablet -> GridCells.Fixed((maxWidth / 200.dp).toInt().coerceIn(4, 6))
+            else -> GridCells.Adaptive(104.dp)
+        }
         key(folderId) {
-            LazyVerticalGrid(if (list) GridCells.Fixed(1) else GridCells.Adaptive(104.dp),
+            LazyVerticalGrid(cells,
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -193,7 +199,10 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                             items(folders, key = { it.id }) { item ->
                                 FolderButton(Icons.Default.Folder, item.name) { model.enter(item.id) }
                             }
-                            item { IconAction(Icons.Default.Add, "폴더 추가") { addFolder = true } }
+                            item {
+                                if (folders.isEmpty()) SmallAction("폴더 만들기") { addFolder = true }
+                                else IconAction(Icons.Default.Add, "폴더 추가") { addFolder = true }
+                            }
                         }
                     }
                 }
@@ -217,7 +226,10 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                         val options = { target = note.id }
                         if (list) EntryRow(note.displayTitle, DateFormat.getDateInstance().format(Date(note.updatedAt)),
                             open, options) { BookCover(note.cover, note.title, Modifier.width(56.dp)) }
-                        else BookTile(note, model, shelf, mode == ViewMode.PAGE, Modifier.fillMaxWidth(), open, options)
+                        else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            BookTile(note, model, shelf, mode == ViewMode.PAGE,
+                                if (tablet) Modifier.width(148.dp) else Modifier.fillMaxWidth(), open, options)
+                        }
                     }
                 } else item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 32.dp, vertical = 120.dp),
@@ -253,18 +265,21 @@ private fun BundleCover(note: Note, model: NotesModel, shelf: StudyShelf) {
     val current = model.views.getString("${note.id}.page",null)
     val progress = (pages.indexOfFirst { it.id == current } + 1f) / pages.size
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val spread = if (tabs.isEmpty()) 0.dp else maxWidth * .24f
+        val spread = if (tabs.isEmpty()) 0.dp else maxWidth * .32f
         val width = maxWidth - spread
         val shown = tabs.take(3)
         for (i in shown.indices.reversed()) {
             val book = shelf.books[shown[i].member.noteId] ?: continue
-            BookCover(book.cover,"",Modifier.offset(x=spread*((i+1f)/shown.size)).width(width))
+            BookCover(book.cover,null,Modifier.offset(x=spread*((i+1f)/shown.size)).width(width))
         }
         BookCover(note.cover,note.title,Modifier.width(width))
-        Column(Modifier.align(Alignment.CenterEnd),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+    }
+    if (tabs.isNotEmpty()) {
+        val shown = tabs.take(3)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)) {
             for (tab in shown) Text(tab.title.ifBlank { "제목 없음" },maxLines=1,
                 style=MaterialTheme.typography.labelSmall,color=PaperColors.sheet,
-                modifier=Modifier.widthIn(max=this@BoxWithConstraints.maxWidth*.54f)
+                modifier=Modifier
                     .background(Color(tab.member.color),MaterialTheme.shapes.small).padding(3.dp))
             if (tabs.size > shown.size) Muted("+${tabs.size-shown.size}")
         }
@@ -279,5 +294,5 @@ private fun BundleCover(note: Note, model: NotesModel, shelf: StudyShelf) {
             drawLine(mark,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
         }
     }
-    Muted("교재 1권 · 공책 ${tabs.size}권 · 연결 ${tabs.sumOf { it.total }}곳")
+    Muted("공책 ${tabs.size} · 연결 ${tabs.sumOf { it.total }}", lines = 1)
 }
