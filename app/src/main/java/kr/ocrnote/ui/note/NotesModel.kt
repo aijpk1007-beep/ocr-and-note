@@ -45,7 +45,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     private val db: NoteDatabase, private val parent: NotesModel?) : AndroidViewModel(app) {
     constructor(app: Application, state: SavedStateHandle) : this(
         app, state, Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db")
-            .addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration)
+            .addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration)
             .build()
     )
     internal constructor(app: Application, state: SavedStateHandle, db: NoteDatabase) : this(app, state, db, null)
@@ -477,6 +477,16 @@ class NotesModel private constructor(app: Application, private val state: SavedS
 
     init {
         state.get<String>("noteId")?.let { open(it) }
+        if (parent == null) viewModelScope.launch(Dispatchers.IO) {
+            try {
+                store.ensureTags()
+                store.ensureIndex()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 색인은 다음에 다시 채운다. 내용은 로그에 남기지 않는다.
+            }
+        }
     }
 
     private fun perform(message: String, action: suspend () -> Unit) {
@@ -496,7 +506,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         }
     }
 
-    fun open(id: String? = null, newBook: Document? = null) = perform("노트를 열 수 없습니다.") {
+    internal fun open(id: String? = null, newBook: Document? = null, page: String? = null, spot: Flash? = null) = perform("노트를 열 수 없습니다.") {
         val loaded = withContext(Dispatchers.IO) {
             if (id == null) {
                 val draft = newBook ?: Document(Note())
@@ -505,10 +515,98 @@ class NotesModel private constructor(app: Application, private val state: SavedS
             else store.load(id)
         } ?: return@perform
         state["noteId"] = loaded.note.id
-        restoreView(loaded)
+        restoreView(loaded, page)
         saved = loaded
         document = saved
+        if (page != null) scrollTo = current
+        flash = spot
     }
+
+    /** 찾은 자리·발췌의 원래 자리로 가서 그 영역을 잠깐 반짝인다. */
+    internal fun go(noteId: String, pageId: String?, spot: Flash?) {
+        val doc = document
+        when {
+            doc == null -> open(noteId, page = pageId, spot = spot)
+            doc.note.id != noteId -> {
+                switchTo(noteId, pageId)
+                flash = spot
+            }
+            else -> {
+                val index = doc.sheets.indexOfFirst { it.page.id == pageId }
+                if (index >= 0) {
+                    current = index
+                    scrollTo = index
+                }
+                flash = spot
+            }
+        }
+    }
+
+    internal var flash by mutableStateOf<Flash?>(null)
+
+    internal suspend fun search(query: String, note: String? = null): List<SearchHit> =
+        withContext(Dispatchers.IO) { store.find(query, note) }
+
+    // 공책 안 찾기 상태. 공책을 닫아도 검색어는 남겨 둔다.
+    internal val finder = NoteFinder()
+
+    // 발췌 만들기: 대상이 정해지면 태그 고르기 창이 뜬다.
+    internal var excerptTarget by mutableStateOf<Pair<String, Picked>?>(null)
+        private set
+
+    // 선택 말풍선이 떠 있으면 키보드가 올라올 때 화면이 계속 다시 배치되므로 선택을 닫고 창을 연다.
+    internal fun startExcerpt(pageId: String, items: Picked) {
+        if (items.empty) return
+        clearSelection()
+        excerptTarget = pageId to items
+    }
+
+    internal fun cancelExcerpt() { excerptTarget = null }
+    internal val tags = db.search().tags().inModel()
+    internal val excerptTags = db.search().excerptTags().inModel()
+    internal val excerpts = db.search().excerpts().inModel()
+
+    internal fun makeExcerpt(tagIds: List<String>) {
+        val (pageId, items) = excerptTarget ?: return
+        excerptTarget = null
+        val doc = document ?: return
+        val sheet = doc.sheets.find { it.page.id == pageId } ?: return
+        perform("발췌를 저장할 수 없습니다.") {
+            val app = getApplication<Application>()
+            withContext(Dispatchers.IO) {
+                val box = items.bounds
+                val own = items.elements.filter { it.text.isNotBlank() }.joinToString("\n") { it.text }
+                val pdf = if (sheet.page.pdfId == null) "" else runCatching {
+                    app.cachedRows(sheet.page).joinToString("\n") { row ->
+                        row.filter { it.right >= box.x && it.left <= box.x + box.w && it.bottom >= box.y && it.top <= box.y + box.h }
+                            .sortedBy { it.left }.joinToString("") { it.text }
+                    }.lines().filter { it.isNotBlank() }.joinToString("\n")
+                }.getOrDefault("")
+                // 원본 문서는 아직 저장 전일 수 있으므로 먼저 저장한다.
+                persist()
+                store.createExcerpt(doc.note, sheet.page, items.strokes, items.elements,
+                    listOf(own, pdf).filter { it.isNotBlank() }.joinToString("\n"), tagIds)
+            }
+        }
+    }
+
+    internal fun excerptAction(block: (NoteStore) -> Unit) = perform("발췌를 바꿀 수 없습니다.") {
+        withContext(Dispatchers.IO) { block(store) }
+    }
+
+    internal fun addTag(name: String, color: Int, position: Int) = excerptAction { it.addTag(name, color, position) }
+
+    // 발췌 모음을 한 PDF로 내보낸다. 카드마다 한 쪽이며 필기는 벡터로 남는다.
+    internal fun exportExcerpts(rows: List<ExcerptRow>, tagNames: Map<String, List<String>>) =
+        perform("발췌를 내보낼 수 없습니다.") {
+            val sheets = withContext(Dispatchers.IO) {
+                rows.mapNotNull { row ->
+                    val sheet = store.firstSheet(row.excerpt.snapshotId) ?: return@mapNotNull null
+                    excerptCard(sheet, row, tagNames[row.excerpt.id].orEmpty())
+                }
+            }
+            if (sheets.isNotEmpty()) export.open("excerpts", false, Document(Note(id = "excerpts", title = "발췌 모음"), sheets))
+        }
 
     fun delete(id: String) = perform("노트를 삭제할 수 없습니다.") {
         withContext(Dispatchers.IO) { store.delete(id) }

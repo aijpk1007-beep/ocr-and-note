@@ -29,9 +29,9 @@ import java.util.Date
 internal fun NameDialog(label: String, initial: String, cancel: () -> Unit, save: (String) -> Unit) {
     var value by rememberSaveable { mutableStateOf(initial) }
     AlertDialog(onDismissRequest = cancel, title = { SectionTitle(label) },
-        text = { EditField(value, if (label == "폴더 추가") "폴더 이름" else "제목 없음", true, true) { value = it } },
+        text = { EditField(value, when (label) { "폴더 추가" -> "폴더 이름"; "새 태그" -> "태그 이름"; else -> "제목 없음" }, true, true) { value = it } },
         confirmButton = {
-            SmallAction("확인", label != "폴더 추가" || value.isNotBlank()) {
+            SmallAction("확인", (label != "폴더 추가" && label != "새 태그") || value.isNotBlank()) {
                 save(value.trim())
                 cancel()
             }
@@ -122,6 +122,8 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var addFolder by rememberSaveable { mutableStateOf(false) }
     var menu by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var shelf2 by rememberSaveable { mutableStateOf(false) }
     var target by rememberSaveable { mutableStateOf<String?>(null) }
     val prefs = LocalContext.current.getSharedPreferences("library", 0)
     var mode by rememberSaveable {
@@ -139,6 +141,16 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
         NewBook(model) { creating = false }
         return
     }
+    // 찾은 자리로 가면 공책이 열리므로 이 화면은 곧 사라진다.
+    BackHandler(searching || shelf2) { searching = false; shelf2 = false }
+    if (searching) {
+        SearchScreen(model) { searching = false }
+        return
+    }
+    if (shelf2) {
+        ExcerptShelf(model) { shelf2 = false }
+        return
+    }
     val rows = remember(books, folderId, order) {
         val filtered = if (folderId == null) books else books.filter { it.folderId == folderId }
         when (order) {
@@ -148,7 +160,8 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
         }
     }
     AppBar(folder?.name ?: "내 공책", back = back) {
-        IconAction(Icons.Default.Search, "검색", false) {}
+        IconAction(Icons.Default.Search, "검색") { searching = true }
+        IconAction(Icons.Default.Bookmarks, "발췌 모음") { shelf2 = true }
         Box {
             IconAction(when (mode) {
                 ViewMode.COVER -> Icons.Default.GridView

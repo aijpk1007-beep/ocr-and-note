@@ -64,6 +64,9 @@ fun NotesScreen(model: NotesModel = viewModel()) {
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.flush() }
     ExportDialog(model.export, model.store)
     ImportDialog(model)
+    model.excerptTarget?.let {
+        TagPicker(model, "발췌 태그", emptySet(), model::cancelExcerpt) { model.makeExcerpt(it.toList()) }
+    }
     val doc = model.document
     BackHandler(enabled = doc != null || model.busy) { model.close() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -210,6 +213,10 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                     model.zoom = 1f
                     more = false
                 })
+                DropdownMenuItem({ Text("이 공책에서 찾기") }, {
+                    more = false
+                    model.finder.open = true
+                })
                 for (label in listOf(EXPORT, PRINT)) DropdownMenuItem({ Text(label) }, {
                     more = false
                     model.export.open(doc.note.id, label == PRINT, doc, model.current)
@@ -227,6 +234,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             }
         }
     }
+    if (model.finder.open) NoteFindBar(model, doc.note.id)
     if (model.ink.shapePanel) ShapeTools(model.ink)
 }
 
@@ -304,6 +312,18 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
                     list.scrollToItem(index,target.y.toInt())
                     horizontal.scrollTo(target.x.toInt())
                     model.jump = null
+                }
+            }
+        }
+        val flash = model.flash
+        LaunchedEffect(flash, model.scrollTo, width) {
+            if (flash != null && model.scrollTo == null && (flash.w > 0f || flash.h > 0f)) {
+                val index = doc.sheets.indexOfFirst { it.page.id == flash.pageId }
+                if (index >= 0) {
+                    val factor = with(density) { width.toPx() } / doc.sheets[index].page.width
+                    val target = linkScroll(Point(flash.x, flash.y + flash.h), factor, constraints.maxWidth, constraints.maxHeight)
+                    list.scrollToItem(index, target.y.toInt())
+                    horizontal.scrollTo(target.x.toInt())
                 }
             }
         }
@@ -397,6 +417,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
             if (session.root != model) DropSurface(page, session)
             LinkChips(sheet, model, session, scale)
         }
+        if (!preview) FlashMark(model, page.id, scale)
         if (ink.reading.isNotEmpty()) Muted("글자 인식 중", Modifier.align(Alignment.BottomEnd)
             .background(MaterialTheme.colorScheme.surface))
     }

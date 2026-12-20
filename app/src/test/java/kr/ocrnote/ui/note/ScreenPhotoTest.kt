@@ -811,6 +811,112 @@ class ScreenPhotoTest {
     }
 
     @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class])
+    fun searchPhone() = searchPhotos("phone")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
+    fun searchPhoneWide() = searchPhotos("phone-wide")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun searchLandscape() = searchPhotos("land")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun searchPortrait() = searchPhotos("port")
+
+    private fun searchPhotos(device: String) {
+        val (note, sheet) = exampleSheet()
+        val label = sheet.elements.last()
+        val prefix = "search-$device"
+        fun type(text: String) = ui.onAllNodes(hasSetTextAction() and !hasAnyAncestor(isDialog()))[0].performTextInput(text)
+        // 공책 안 찾기: 초성으로 찾고, 찾은 자리가 반짝인다.
+        ui.onNodeWithContentDescription("더보기").performClick()
+        ui.onNodeWithText("이 공책에서 찾기").performClick()
+        type("ㄷㅈㅇㅇㄱ")
+        ui.waitUntil("공책 안 찾기", 10000) { ui.waitForIdle(); ui.onAllNodes(hasTestTag("찾은 개수") and hasText("1/1")).fetchSemanticsNodes().isNotEmpty() }
+        photos("$prefix-note", "ㄷㅈㅇㅇㄱ")
+        ui.onNode(hasTestTag("찾은 개수")).assertTextEquals("1/1")
+        ui.mainClock.autoAdvance = false
+        ui.runOnIdle { model.flash = Flash(sheet.page.id, label.x, label.y, label.w, label.h) }
+        ui.mainClock.advanceTimeBy(200)
+        for (mode in listOf("light", "dark")) {
+            ui.runOnIdle { dark.value = mode == "dark" }
+            ui.mainClock.advanceTimeBy(50)
+            val file = File("build/outputs/roborazzi/$prefix-flash-$mode.png")
+            file.parentFile!!.mkdirs()
+            file.delete()
+            captureScreenRoboImage(file)
+            check(file.length() > 0)
+        }
+        ui.mainClock.autoAdvance = true
+        ui.runOnIdle { dark.value = false; model.finder.open = false; model.flash = null }
+        // 발췌 만들기: 올가미 메뉴와 태그 고르기
+        ui.runOnIdle {
+            model.ink.lasso = true
+            model.picked = LassoSelection(sheet.page.id, sheet.activeId, Picked(elements = listOf(label)))
+        }
+        photos("$prefix-excerpt-menu", "발췌")
+        ui.onNodeWithText("발췌").performClick()
+        ui.runOnIdle { check(model.picked == null) }
+        photos("$prefix-excerpt-tags", "태그를 여러 개 고를 수 있습니다.")
+        // 글자 입력 창을 휴대폰 크기에서 띄우면 Robolectric이 끝나지 않는다(기존 폴더 추가 창도 같다). 태블릿에서만 확인한다.
+        val extra = if (device.startsWith("phone")) "중요" else "시험"
+        if (extra == "시험") {
+            ui.onNodeWithText("새 태그 만들기").performClick()
+            ui.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput(extra)
+            photos("$prefix-new-tag", "새 태그")
+            ui.onNodeWithText("확인").performClick()
+            photos("$prefix-tag-color", "태그 색")
+            ui.onAllNodes(hasClickAction() and hasAnyAncestor(isDialog()) and !hasText("취소"))[1].performClick()
+            ui.waitUntil("새 태그 저장", 10000) { ui.waitForIdle(); ui.onAllNodesWithText(extra).fetchSemanticsNodes().isNotEmpty() }
+        }
+        ui.onNodeWithText("오답").performClick()
+        ui.onNodeWithText(extra).performClick()
+        ui.onNodeWithText("저장").performClick()
+        ui.waitUntil("발췌 저장", 10000) {
+            ui.waitForIdle()
+            runBlocking(Dispatchers.IO) { db.search().tagCount("default-0") } == 1 &&
+                ui.runOnIdle { model.excerptTarget == null && !model.busy }
+        }
+        ui.runOnIdle { model.clearSelection(); model.ink.exitSpecial() }
+        // 서재: 검색(초성 포함)과 발췌 모음
+        ui.onNodeWithContentDescription("뒤로").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("검색").performClick()
+        type("ㅇㄱㅎㄱ")
+        ui.waitUntil("서재 검색", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("1쪽 · 글").fetchSemanticsNodes().isNotEmpty() }
+        photos("$prefix-library", "1쪽 · 글")
+        // 결과를 눌러서 반짝임이 생기는지 확인한다(model.flash를 직접 넣지 않는다).
+        ui.runOnIdle { check(model.flash == null) }
+        ui.onNodeWithText("1쪽 · 글").performClick()
+        ui.waitUntil("검색 결과로 이동", 10000) { ui.waitForIdle(); model.document?.note?.id == note.id }
+        ui.runOnIdle {
+            val flash = checkNotNull(model.flash) { "검색 결과를 눌러도 반짝임이 없음" }
+            check(flash.pageId == sheet.page.id && flash.w > 0f && flash.h > 0f)
+            model.close()
+        }
+        ui.waitUntil("서재로 돌아오기", 10000) { ui.waitForIdle(); model.document == null && !model.busy }
+        ui.waitUntil("서재 화면", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() ||
+            ui.onAllNodesWithContentDescription("뒤로").fetchSemanticsNodes().isNotEmpty() }
+        if (ui.onAllNodesWithText("최근").fetchSemanticsNodes().isEmpty()) ui.onNodeWithContentDescription("뒤로").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("발췌 모음").performClick()
+        ui.waitUntil("발췌 모음", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("${note.title} · 1쪽").fetchSemanticsNodes().isNotEmpty() }
+        photos("$prefix-shelf", "모든 태그")
+        ui.onNodeWithText(extra).performClick()
+        photos("$prefix-shelf-tag", "${note.title} · 1쪽")
+        ui.onNodeWithText("${note.title} · 1쪽").performClick()
+        ui.waitUntil("원래 자리로 이동", 10000) { ui.waitForIdle(); model.document?.note?.id == note.id }
+        ui.runOnIdle { check(model.flash?.pageId == sheet.page.id) { "발췌 카드를 눌러도 반짝임이 없음" } }
+        ui.mainClock.autoAdvance = false
+        ui.mainClock.advanceTimeBy(200)
+        val file = File("build/outputs/roborazzi/$prefix-jump.png")
+        file.parentFile!!.mkdirs()
+        file.delete()
+        captureScreenRoboImage(file)
+        check(file.length() > 0)
+        ui.mainClock.autoAdvance = true
+    }
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class])
     fun interfacePhone() = interfacePhotos("phone")
 
     @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")

@@ -98,3 +98,29 @@ object LinkMigration : Migration(6, 7) {
         }
     }
 }
+
+// 검색 색인·발췌·태그 표를 만든다. 기존 공책의 색인은 NoteStore.ensureIndex가 처음 실행될 때 채운다.
+object SearchMigration : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE SearchEntry (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            noteId TEXT NOT NULL, pageId TEXT, kind TEXT NOT NULL, text TEXT NOT NULL, norm TEXT NOT NULL,
+            cho TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+            FOREIGN KEY(noteId) REFERENCES Note(id) ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_SearchEntry_noteId ON SearchEntry(noteId)")
+        db.execSQL("CREATE INDEX index_SearchEntry_pageId ON SearchEntry(pageId)")
+        db.execSQL("CREATE INDEX index_SearchEntry_kind ON SearchEntry(kind)")
+        db.execSQL("CREATE TABLE Tag (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, color INTEGER NOT NULL, position INTEGER NOT NULL)")
+        db.execSQL("""CREATE TABLE Excerpt (id TEXT NOT NULL PRIMARY KEY, snapshotId TEXT NOT NULL, noteId TEXT,
+            pageId TEXT, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, text TEXT NOT NULL,
+            noteTitle TEXT NOT NULL, pageNumber INTEGER NOT NULL, createdAt INTEGER NOT NULL,
+            FOREIGN KEY(snapshotId) REFERENCES Note(id) ON DELETE CASCADE,
+            FOREIGN KEY(noteId) REFERENCES Note(id) ON DELETE SET NULL)""")
+        db.execSQL("CREATE INDEX index_Excerpt_snapshotId ON Excerpt(snapshotId)")
+        db.execSQL("CREATE INDEX index_Excerpt_noteId ON Excerpt(noteId)")
+        db.execSQL("""CREATE TABLE ExcerptTag (excerptId TEXT NOT NULL, tagId TEXT NOT NULL,
+            PRIMARY KEY(excerptId, tagId),
+            FOREIGN KEY(excerptId) REFERENCES Excerpt(id) ON DELETE CASCADE,
+            FOREIGN KEY(tagId) REFERENCES Tag(id) ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_ExcerptTag_tagId ON ExcerptTag(tagId)")
+    }
+}
