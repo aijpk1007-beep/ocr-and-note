@@ -21,6 +21,34 @@ class NoteStoreTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
+    @Test fun photoCoverLifetime() {
+        val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val art = android.graphics.Bitmap.createBitmap(71, 100, android.graphics.Bitmap.Config.ARGB_8888)
+            val first = store.copyCover(art)
+            val second = store.copyCover(art)
+            fun exists(key: String) = store.image(key.removePrefix("photo:")).exists()
+            val note = Note(title = "기록", cover = first)
+            val doc = Document(note)
+            store.save(doc)
+            assertEquals(doc.sheets.first(), store.firstSheet(note.id))
+            store.update(note.copy(title = "일기"))
+            assertTrue(exists(first))
+            store.update(note.copy(cover = second))
+            assertFalse(exists(first))
+            assertTrue(exists(second))
+            val other = Note(cover = second)
+            store.save(Document(other))
+            store.delete(note.id)
+            assertTrue(exists(second))
+            store.delete(other.id)
+            assertFalse(exists(second))
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun folderMigrationPreservesPagesAndElements() {
         helper.createDatabase("books", 2).apply {
             execSQL("INSERT INTO Note VALUES ('n','기록',1,2,'plain','DOT')")

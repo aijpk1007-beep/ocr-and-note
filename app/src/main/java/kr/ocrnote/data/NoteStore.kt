@@ -1,6 +1,7 @@
 package kr.ocrnote.data
 
 import kr.ocrnote.core.note.*
+import android.graphics.Bitmap
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
@@ -15,6 +16,28 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
                 val layer = dao.layers(page.id).single()
                 Sheet(page, layer, dao.elements(layer.id))
             })
+        }
+    }
+
+    fun firstSheet(id: String): Sheet? = db.runInTransaction<Sheet?> {
+        dao.firstPage(id)?.let { page ->
+            val layer = dao.layers(page.id).single()
+            Sheet(page, layer, dao.elements(layer.id))
+        }
+    }
+
+    fun update(note: Note) = replace(note.id) { dao.update(note) }
+
+    fun copyCover(bitmap: Bitmap): String {
+        val path = "note-images/${UUID.randomUUID()}"
+        val file = image(path)
+        file.parentFile?.mkdirs()
+        try {
+            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            return "photo:$path"
+        } catch (e: Exception) {
+            file.delete()
+            throw e
         }
     }
 
@@ -60,9 +83,10 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
 
     private fun replace(id: String, write: () -> Unit) {
         val removed = db.runInTransaction<List<String>> {
-            val old = dao.paths(id).distinct()
+            val cover = dao.note(id)?.cover?.takeIf { it.startsWith("photo:") }?.removePrefix("photo:")
+            val old = (dao.paths(id) + listOfNotNull(cover)).distinct()
             write()
-            old.filterNot(dao::used)
+            old.filterNot { dao.used(it) || dao.coverUsed(it) }
         }
         removed.forEach { image(it).delete() }
     }

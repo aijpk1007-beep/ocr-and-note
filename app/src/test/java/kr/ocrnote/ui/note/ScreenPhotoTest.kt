@@ -112,15 +112,38 @@ class ScreenPhotoTest {
         }
         ui.waitUntil(10000) { ui.onAllNodesWithText(note.title).fetchSemanticsNodes().isNotEmpty() }
         photos("notes", "최근")
+        fun view(label: String) {
+            ui.onNodeWithContentDescription("보기 방식").performClick()
+            ui.onNodeWithText(label).performClick()
+        }
+        view("첫 쪽으로 보기")
+        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        photos("pages", "최근")
+        view("목록")
+        photos("list", "모든 공책")
+        view("표지로 보기")
+        runBlocking(Dispatchers.IO) {
+            val file = model.store.image("note-images/illustration")
+            val app = model.getApplication<android.app.Application>()
+            val cropped = app.coverBitmap("pending:${android.net.Uri.fromFile(file)}")
+            check(cropped.width == 710 && cropped.height == 1000)
+            val key = model.store.copyCover(cropped)
+            model.store.save(Document(Note(title = "여행 일지", cover = key)))
+        }
+        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진 표지").fetchSemanticsNodes().size == 2 }
+        photos("photo-covers", "최근")
         ui.onNodeWithContentDescription("추가").performClick()
         photos("add", "스캔해서 PDF 만들기")
         ui.onNodeWithText("새 공책").performClick()
+        ui.onNodeWithText("사진으로").assertIsDisplayed()
         photos("create", "만들기")
         ui.onNodeWithContentDescription("닫기").performClick()
         ui.onNodeWithText("여행").performClick()
         photos("folder", "폴더 안 공책")
         ui.onAllNodesWithText(note.title)[0].performTouchInput { longClick() }
         photos("actions", "표지 바꾸기")
+        ui.onNodeWithText("표지 바꾸기").performClick()
+        ui.onNodeWithText("사진으로").assertIsDisplayed()
         ui.onNodeWithText("취소").performClick()
         ui.onAllNodesWithText(note.title)[0].performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }

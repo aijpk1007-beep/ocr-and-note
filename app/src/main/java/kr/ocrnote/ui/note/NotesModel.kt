@@ -1,6 +1,10 @@
 package kr.ocrnote.ui.note
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -13,6 +17,23 @@ import kotlinx.coroutines.sync.withLock
 import kr.ocrnote.core.note.*
 import kr.ocrnote.data.*
 import kr.ocrnote.scan.*
+
+internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
+    val uri = Uri.parse(key.removePrefix("pending:"))
+    checkNotNull(contentResolver.openInputStream(uri)).use { input ->
+        file.outputStream().use { input.copyTo(it) }
+    }
+    val source = readPhoto(file)
+    val result = Bitmap.createBitmap(710, 1000, Bitmap.Config.ARGB_8888)
+    val scale = maxOf(710f / source.width, 1000f / source.height)
+    Canvas(result).apply {
+        translate((710 - source.width * scale) / 2, (1000 - source.height * scale) / 2)
+        scale(scale, scale)
+        drawBitmap(source, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+    source.recycle()
+    result
+}
 
 class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
     private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration).build()
@@ -30,8 +51,19 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         withContext(Dispatchers.IO) { db.notes().insert(value) }
     }
 
+    private fun <T> withCover(note: Note, save: (Note) -> T): T {
+        if (!note.cover.startsWith("pending:")) return save(note)
+        val key = store.copyCover(getApplication<Application>().coverBitmap(note.cover))
+        try {
+            return save(note.copy(cover = key))
+        } catch (e: Exception) {
+            store.image(key.removePrefix("photo:")).delete()
+            throw e
+        }
+    }
+
     fun update(note: Note) = perform("공책을 변경할 수 없습니다.") {
-        withContext(Dispatchers.IO) { db.notes().update(note.copy(updatedAt = System.currentTimeMillis())) }
+        withContext(Dispatchers.IO) { withCover(note) { store.update(it.copy(updatedAt = System.currentTimeMillis())) } }
     }
 
     val store = NoteStore(db, app.filesDir)
@@ -189,7 +221,10 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
 
     fun open(id: String? = null, newBook: Document? = null) = perform("노트를 열 수 없습니다.") {
         val loaded = withContext(Dispatchers.IO) {
-            if (id == null) (newBook ?: Document(Note())).also(store::save)
+            if (id == null) {
+                val draft = newBook ?: Document(Note())
+                withCover(draft.note) { draft.copy(note = it).also(store::save) }
+            }
             else store.load(id)
         } ?: return@perform
         state["noteId"] = loaded.note.id

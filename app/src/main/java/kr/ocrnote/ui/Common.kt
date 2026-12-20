@@ -85,7 +85,7 @@ fun SecondaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) -> String, select: (T) -> Unit) {
+fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) -> String, compact: Boolean = false, select: (T) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -93,13 +93,13 @@ fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) ->
         options.forEach { option ->
             val active = option == selected
             Box(
-                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+                Modifier.heightIn(min = 48.dp).padding(vertical = if (compact) 7.dp else 0.dp).widthIn(min = 48.dp).clip(MaterialTheme.shapes.small)
                     .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer)
                     .selectable(active, enabled, role = androidx.compose.ui.semantics.Role.RadioButton) { select(option) }
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label(option), style = MaterialTheme.typography.bodySmall, color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                Text(label(option), style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall, color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
             }
         }
     }
@@ -125,7 +125,7 @@ fun EditField(value: String, hint: String, enabled: Boolean, singleLine: Boolean
 @Composable
 fun SmallAction(label: String, enabled: Boolean = true, action: () -> Unit) {
     TextButton(onClick = action, enabled = enabled) {
-        Text(label)
+        Text(label, color = if (label == "삭제") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -180,5 +180,16 @@ fun ToolIcon(icon: ImageVector, label: String, enabled: Boolean = true, action: 
     TooltipBox(TooltipDefaults.rememberPlainTooltipPositionProvider(),
         tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
         IconAction(icon, label, enabled, action)
+    }
+}
+
+@Composable
+fun FolderButton(icon: ImageVector, name: String, open: () -> Unit) {
+    Row(Modifier.height(48.dp).padding(vertical = 6.dp).clip(MaterialTheme.shapes.small)
+        .background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = open)
+        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(icon, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Muted(name, lines = 1)
     }
 }

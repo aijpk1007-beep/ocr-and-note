@@ -13,6 +13,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,14 +75,28 @@ private fun BookActions(note: Note, folders: List<Folder>, model: NotesModel, ca
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookTile(note: Note, modifier: Modifier, open: () -> Unit, menu: () -> Unit) {
+private fun BookTile(note: Note, model: NotesModel, preview: Boolean, modifier: Modifier, open: () -> Unit, menu: () -> Unit) {
     val date = remember(note.updatedAt) { DateFormat.getDateInstance(DateFormat.SHORT).format(Date(note.updatedAt)) }
     Column(modifier.combinedClickable(onLongClick = menu, onClick = open)) {
-        BookCover(note.cover, note.title, Modifier.fillMaxWidth())
+        if (preview) {
+            val first by produceState<Sheet?>(null, note.id, note.updatedAt) {
+                value = withContext(Dispatchers.IO) { model.store.firstSheet(note.id) }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(.71f), contentAlignment = Alignment.Center) {
+                first?.let { sheet ->
+                    val width = minOf(maxWidth, maxHeight * (sheet.page.width / sheet.page.height))
+                    PaperSheet(sheet, model, width, preview = true)
+                }
+            }
+            SectionTitle(note.displayTitle, 1)
+        } else BookCover(note.cover, note.title, Modifier.fillMaxWidth())
         Spacer(Modifier.height(4.dp))
-        SectionTitle(note.displayTitle, 1)
         Muted(date, lines = 1)
     }
+}
+
+private enum class ViewMode(val label: String) {
+    COVER("표지로 보기"), PAGE("첫 쪽으로 보기"), LIST("목록")
 }
 
 private enum class Order(val label: String) { MODIFIED("수정일"), CREATED("만든 날"), TITLE("제목") }
@@ -92,7 +109,13 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
     var addFolder by rememberSaveable { mutableStateOf(false) }
     var menu by rememberSaveable { mutableStateOf(false) }
     var target by rememberSaveable { mutableStateOf<String?>(null) }
-    var list by rememberSaveable { mutableStateOf(false) }
+    val prefs = LocalContext.current.getSharedPreferences("library", 0)
+    var mode by rememberSaveable {
+        mutableStateOf(ViewMode.entries.find { it.name == prefs.getString("view", null) } ?: ViewMode.COVER)
+    }
+    val list = mode == ViewMode.LIST
+    var views by remember { mutableStateOf(false) }
+    var sorting by remember { mutableStateOf(false) }
     var order by rememberSaveable { mutableStateOf(Order.MODIFIED) }
     val folderId = model.folder
     val folder = folders.find { it.id == folderId }
@@ -112,8 +135,24 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
     }
     AppBar(folder?.name ?: "내 공책", back = back) {
         IconAction(Icons.Default.Search, "검색", false) {}
-        IconAction(if (list) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
-            if (list) "격자 보기" else "목록 보기") { list = !list }
+        Box {
+            IconAction(when (mode) {
+                ViewMode.COVER -> Icons.Default.GridView
+                ViewMode.PAGE -> Icons.Default.Description
+                ViewMode.LIST -> Icons.AutoMirrored.Filled.ViewList
+            }, "보기 방식") { views = true }
+            DropdownMenu(views, { views = false }) {
+                ViewMode.entries.forEach { option ->
+                    DropdownMenuItem({ Text(option.label) }, {
+                        mode = option
+                        prefs.edit().putString("view", option.name).apply()
+                        views = false
+                    }, trailingIcon = {
+                        if (option == mode) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
+                    })
+                }
+            }
+        }
     }
     Box(Modifier.fillMaxSize()) {
         key(folderId) {
@@ -123,30 +162,38 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (folderId == null) {
                     if (books.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("최근") }
+                        item(span = { GridItemSpan(maxLineSpan) }) { Muted("최근", Modifier.padding(top = 8.dp)) }
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(books.take(10), key = { it.id }) { note ->
-                                    BookTile(note, Modifier.width(96.dp), { model.open(note.id) }, { target = note.id })
+                                items(books.take(10)) { note ->
+                                    BookTile(note, model, mode == ViewMode.PAGE, Modifier.width(96.dp), { model.open(note.id) }, { target = note.id })
                                 }
                             }
                         }
                     }
-                    item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("폴더") }
+                    item(span = { GridItemSpan(maxLineSpan) }) { Muted("폴더", Modifier.padding(top = 10.dp)) }
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(folders, key = { it.id }) { item ->
-                                SecondaryButton(item.name, true) { model.enter(item.id) }
+                                FolderButton(Icons.Default.Folder, item.name) { model.enter(item.id) }
                             }
-                            item { SecondaryButton("폴더 추가", true) { addFolder = true } }
+                            item { IconAction(Icons.Default.Add, "폴더 추가") { addFolder = true } }
                         }
                     }
                 }
                 if (rows.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionTitle(if (folderId == null) "모든 공책" else "폴더 안 공책")
-                            ChoiceRow(Order.entries, order, true, { it.label }) { order = it }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Muted(if (folderId == null) "모든 공책" else "폴더 안 공책")
+                            Box {
+                                SmallAction("${order.label} ▾") { sorting = true }
+                                DropdownMenu(sorting, { sorting = false }) {
+                                    Order.entries.forEach { option ->
+                                        DropdownMenuItem({ Text(option.label) }, { order = option; sorting = false })
+                                    }
+                                }
+                            }
                         }
                     }
                     items(rows, key = { it.id }) { note ->
@@ -154,7 +201,7 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                         val options = { target = note.id }
                         if (list) EntryRow(note.displayTitle, DateFormat.getDateInstance().format(Date(note.updatedAt)),
                             open, options) { BookCover(note.cover, note.title, Modifier.width(56.dp)) }
-                        else BookTile(note, Modifier.fillMaxWidth(), open, options)
+                        else BookTile(note, model, mode == ViewMode.PAGE, Modifier.fillMaxWidth(), open, options)
                     }
                 } else item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 32.dp, vertical = 120.dp),
