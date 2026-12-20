@@ -1,0 +1,227 @@
+package kr.ocrnote.pdf
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.*
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.util.Matrix
+import kr.ocrnote.core.note.*
+import kr.ocrnote.data.*
+import kr.ocrnote.ui.PaperColors
+import java.io.File
+import java.io.OutputStream
+import kotlin.math.hypot
+
+internal data class PdfOptions(val hidden: Boolean = false, val paper: Boolean = true)
+
+internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOptions,
+    image: (String) -> File, output: OutputStream, checkpoint: (Int) -> Unit = {}) {
+    require(sheets.isNotEmpty())
+    PDFBoxResourceLoader.init(context.applicationContext)
+    PDDocument(MemoryUsageSetting.setupMixed(12L * 1024 * 1024).setTempDir(context.cacheDir)).use { pdf ->
+        val font by lazy {
+            context.assets.open("fonts/NanumGothic-Regular.ttf").use { PDType0Font.load(pdf, it) }
+        }
+        val alpha = PDExtendedGraphicsState().apply {
+            nonStrokingAlphaConstant = 105 / 255f
+            strokingAlphaConstant = 105 / 255f
+        }
+        for ((index, sheet) in sheets.withIndex()) {
+            checkpoint(index)
+            val page = sheet.page
+            val target = PDPage(PDRectangle(page.width, page.height))
+            pdf.addPage(target)
+            PDPageContentStream(pdf, target).use { stream ->
+                with(stream) {
+                    // Match the editor's top-left origin. Flip text and pictures back locally.
+                    transform(Matrix(1f, 0f, 0f, -1f, 0f, page.height))
+                    setLineCapStyle(1)
+                    setLineJoinStyle(1)
+                    if (options.paper) ruling(page)
+                    fun draw(stroke: Stroke) {
+                        checkpoint(index)
+                        ink(stroke, alpha) { checkpoint(index) }
+                    }
+                    for (layer in sheet.layers) {
+                        if (!layer.visible && !options.hidden) continue
+                        for (group in sheet.drawGroups(layer.id)) {
+                            group.markers.forEach(::draw)
+                            var cursor = 0
+                            for (item in group.texts) {
+                                while (cursor < group.pens.size && group.pens[cursor].z < item.z) draw(group.pens[cursor++])
+                                if (item.text.isNotEmpty()) textBox(item, font)
+                            }
+                            while (cursor < group.pens.size) draw(group.pens[cursor++])
+                            group.picture?.let {
+                                checkpoint(index)
+                                picture(pdf, it, image(checkNotNull(it.imagePath)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        checkpoint(sheets.size)
+        // PDFBox serializes embedded images after the last page is drawn.
+        // Keep cancellation responsive while copying those bytes to SAF or print.
+        val checked = object : OutputStream() {
+            override fun write(b: Int) = output.write(b)
+            override fun write(bytes: ByteArray, off: Int, len: Int) {
+                checkpoint(sheets.size)
+                output.write(bytes, off, len)
+            }
+            override fun flush() = output.flush()
+        }
+        pdf.save(checked.buffered(64 * 1024))
+    }
+}
+
+private fun PDPageContentStream.color(argb: Int) {
+    val r = Color.red(argb) / 255f
+    val g = Color.green(argb) / 255f
+    val b = Color.blue(argb) / 255f
+    setStrokingColor(r, g, b)
+    setNonStrokingColor(r, g, b)
+}
+
+private fun PDPageContentStream.ruling(page: Page) {
+    if (page.paper == Paper.BLANK) return
+    color(PaperColors.rule.toArgb())
+    setLineWidth(if (page.paper == Paper.DOT) 2.8f else .6f)
+    var y = LINE
+    while (y < page.height) {
+        if (page.paper != Paper.DOT) {
+            moveTo(0f, y)
+            lineTo(page.width, y)
+        }
+        var x = LINE
+        while (x < page.width) {
+            if (page.paper == Paper.DOT) {
+                moveTo(x, y)
+                lineTo(x, y)
+            } else if (page.paper == Paper.GRID && y == LINE) {
+                moveTo(x, 0f)
+                lineTo(x, page.height)
+            }
+            x += LINE
+        }
+        y += LINE
+    }
+    stroke()
+}
+
+private fun PDPageContentStream.ink(line: Stroke, alpha: PDExtendedGraphicsState, check: () -> Unit) {
+    val pts = line.points.samples
+    if (pts.isEmpty()) return
+    saveGraphicsState()
+    color(line.color)
+    val marker = line.tool == InkTool.HIGHLIGHTER
+    if (marker) setGraphicsStateParameters(alpha)
+    val sensitivity = line.points.sensitivity
+    if (sensitivity == 0 || pts.all { it.pressure == pts.first().pressure }) {
+        setLineWidth(pressureWidth(line.width, pts.first().pressure, sensitivity))
+        moveTo(pts.first().x, pts.first().y)
+        for ((i, p) in pts.withIndex()) {
+            if (i % 256 == 0) check()
+            lineTo(p.x, p.y)
+        }
+        stroke()
+    } else {
+        // Use one nonzero fill so overlapping round caps don't darken a marker.
+        for (i in pts.indices) {
+            if (i % 256 == 0) check()
+            val a = pts[maxOf(0, i - 1)]
+            val b = pts[i]
+            val r = segmentWidth(line.width, sensitivity, a, b) / 2
+            val len = hypot(b.x - a.x, b.y - a.y)
+            val x = if (len == 0f) r else (b.x - a.x) * r / len
+            val y = if (len == 0f) 0f else (b.y - a.y) * r / len
+            moveTo(a.x + y, a.y - x)
+            lineTo(b.x + y, b.y - x)
+            cap(b, x, y)
+            lineTo(a.x - y, a.y + x)
+            cap(a, -x, -y)
+            closePath()
+        }
+        fill()
+    }
+    restoreGraphicsState()
+}
+
+private fun PDPageContentStream.cap(p: InkPoint, x: Float, y: Float) {
+    val k = .55228475f
+    curveTo(p.x + y + k*x, p.y - x + k*y, p.x + x + k*y, p.y + y - k*x, p.x + x, p.y + y)
+    curveTo(p.x + x - k*y, p.y + y + k*x, p.x - y + k*x, p.y + x + k*y, p.x - y, p.y + x)
+}
+
+private fun PDPageContentStream.textBox(e: Element, font: PDType0Font) {
+    val size = 20f * e.textScale
+    color(PaperColors.ink.toArgb())
+    beginText()
+    setFont(font, size)
+    var baseline = e.y + 21f * e.textScale
+    for (paragraph in e.text.lineSequence()) {
+        val line = StringBuilder()
+        var width = 0f
+        fun flush() {
+            if (line.isNotEmpty()) {
+                setTextMatrix(Matrix(1f, 0f, 0f, -1f, e.x, baseline))
+                showText(line.toString())
+                line.clear()
+            }
+            width = 0f
+            baseline += LINE * e.textScale
+        }
+        var i = 0
+        while (i < paragraph.length) {
+            val cp = paragraph.codePointAt(i)
+            i += Character.charCount(cp)
+            var glyph = if (cp == 9) "    " else String(Character.toChars(cp))
+            val advance = try {
+                font.getStringWidth(glyph)
+            } catch (_: IllegalArgumentException) {
+                glyph = "□"
+                font.getStringWidth(glyph)
+            } * size / 1000
+            if (width + advance > e.w + .001f && line.isNotEmpty()) flush()
+            line.append(glyph)
+            width += advance
+        }
+        flush()
+    }
+    endText()
+}
+
+private fun PDPageContentStream.picture(pdf: PDDocument, e: Element, file: File) {
+    val jpeg = file.inputStream().use { it.read() == 255 && it.read() == 216 }
+    val obj = if (jpeg) file.inputStream().use { JPEGFactory.createFromStream(pdf, it) }
+    else {
+        val bitmap = checkNotNull(file.inputStream().use { BitmapFactory.decodeStream(it) })
+        try { LosslessFactory.createFromImage(pdf, bitmap) } finally { bitmap.recycle() }
+    }
+    check(obj.width > 0 && obj.height > 0)
+    val orientation = imageOrientation(file)
+    val w = e.w
+    val h = e.h
+    val x = e.x
+    val y = e.y
+    val matrix = when (orientation) {
+        2 -> Matrix(-w, 0f, 0f, -h, x + w, y + h)
+        3 -> Matrix(-w, 0f, 0f, h, x + w, y)
+        4 -> Matrix(w, 0f, 0f, h, x, y)
+        5 -> Matrix(0f, h, -w, 0f, x + w, y)
+        6 -> Matrix(0f, h, w, 0f, x, y)
+        7 -> Matrix(0f, -h, w, 0f, x, y + h)
+        8 -> Matrix(0f, -h, -w, 0f, x + w, y + h)
+        else -> Matrix(w, 0f, 0f, -h, x, y + h)
+    }
+    drawImage(obj, matrix)
+}

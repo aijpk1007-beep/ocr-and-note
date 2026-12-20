@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.core.content.edit
 import kr.ocrnote.data.InkTool
+import kr.ocrnote.core.note.ShapeKind
 
 internal data class Brush(
     val tool: InkTool = InkTool.PEN,
@@ -47,8 +48,28 @@ internal class InkSettings(context: Context) {
     var erasing by mutableStateOf(false)
     var panel by mutableStateOf(false)
 
+    var lasso by mutableStateOf(false)
+    var shapes by mutableStateOf(false)
+    var shape by mutableStateOf(ShapeKind.LINE)
+    var fixed by mutableStateOf(false)
+    var straighten by mutableStateOf(prefs.getBoolean("straighten", true))
+        private set
+
+    fun autoShape(value: Boolean) {
+        straighten = value
+        prefs.edit { putBoolean("straighten", value) }
+    }
+
+    fun exitSpecial() {
+        lasso = false
+        shapes = false
+        panel = false
+    }
+
     fun choose(tool: InkTool) {
-        panel = !erasing && tool == brush.tool && !panel
+        panel = !shapes && !lasso && !erasing && tool == brush.tool && !panel
+        shapes = false
+        lasso = false
         erasing = false
         if (tool != brush.tool) applyBrush(prefs.readBrush(tool.name, if (tool == InkTool.PEN) Brush() else marker))
     }

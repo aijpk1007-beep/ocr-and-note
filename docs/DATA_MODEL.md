@@ -1,13 +1,13 @@
 # 종이 공책 저장 구조
 
-앱 내부 notes.db의 [버전 1](../app/schemas/kr.ocrnote.data.NoteDatabase/1.json)을 [버전 2](../app/schemas/kr.ocrnote.data.NoteDatabase/2.json)를 거쳐 [버전 3](../app/schemas/kr.ocrnote.data.NoteDatabase/3.json)으로 이전한 뒤 [버전 4](../app/schemas/kr.ocrnote.data.NoteDatabase/4.json)에서 획을 추가한다.
+앱 내부 notes.db의 [버전 1](../app/schemas/kr.ocrnote.data.NoteDatabase/1.json)을 [버전 2](../app/schemas/kr.ocrnote.data.NoteDatabase/2.json)를 거쳐 [버전 3](../app/schemas/kr.ocrnote.data.NoteDatabase/3.json)으로 이전한 뒤 [버전 4](../app/schemas/kr.ocrnote.data.NoteDatabase/4.json)에서 획을 추가한다. [버전 5](../app/schemas/kr.ocrnote.data.NoteDatabase/5.json)에서 글자 배율을 추가한다.
 
 ```
 Folder (id, name, color, position, createdAt)
 Note (id, title, createdAt, updatedAt, cover, paper, folderId?)
  └─ Page (id, noteId, position, paper, width, height)
      └─ Layer (id, pageId, position, name, visible)
-         ├─ Element (id, layerId, z, type, x, y, w, h, text, imagePath)
+         ├─ Element (id, layerId, z, type, x, y, w, h, text, imagePath, textScale)
          └─ Stroke (id, layerId, z, tool, color, width, points, createdAt)
 ```
 
@@ -21,9 +21,16 @@ Note (id, title, createdAt, updatedAt, cover, paper, folderId?)
 ## 벡터 필기와 층
 
 - 3→4 이전은 Stroke 테이블과 (layerId, z) 색인만 추가한다. 층을 지우면 그 층의 요소와 획도 삭제된다. 아래 층과 합칠 때는 요소와 획의 layerId를 아래 층으로 바꾸고 아래 층의 마지막 z 뒤에 이어 붙인다.
-- tool은 PEN 또는 HIGHLIGHTER, color는 ARGB 정수, width는 기준 굵기(pt), createdAt은 Unix 밀리초다. 부분 지우기로 나뉜 획은 새 ID를 받고 원래 z와 도구 설정을 유지한다.
+- tool은 PEN, HIGHLIGHTER 또는 SHAPE, color는 ARGB 정수, width는 기준 굵기(pt), createdAt은 Unix 밀리초다. 부분 지우기로 나뉜 획은 새 ID를 받고 원래 z와 도구 설정을 유지한다.
 - points는 core의 encodeInk와 decodeInk로 변환하는 BLOB이다. zlib으로 압축하기 전에는 빅 엔디언으로 형식 버전 1과 필압 감도(각 1바이트), 점 수(Int32), 점마다 보정한 쪽 x·y(pt)와 압력(각 Float32), 직전 점과의 시간 차(ms, Int32)를 쓴다. 첫 점의 시간 차는 0이다. 다시 열 때 손떨림 보정을 반복하지 않는다.
 - 필기만 바뀌면 변경한 획만 한 트랜잭션에서 저장한다. 그리기용 경로와 공책별 최근 50단계 실행 취소·다시 실행 기록은 메모리에만 둔다. 현재 층은 쪽별 편집 상태이며 다시 열면 맨 앞 층부터 시작한다. 앱 내부 SharedPreferences의 ink에 펜 설정·최근 색·즐겨찾기·지우개 설정·손가락 쓰기를 저장한다.
+
+## 올가미와 도형
+
+- 4→5 이전에서 Element에 textScale(REAL, 기본 1.0)을 추가한다. 기존 글상자의 글자 크기와 줄 높이는 각각 20pt, 28pt로 유지한다. 올가미로 확대·축소할 때 글상자 크기와 textScale에 같은 배율을 적용한다. 그림은 위치·크기만 바뀐다.
+- 도형과 보정한 손그림은 SHAPE 획으로 기록한다. 점 목록은 직선, 화살촉을 포함한 선, 닫힌 다각형 또는 타원의 둘레다. 점의 필압 감도는 0이다. 획의 이동과 크기 변경은 각 점의 좌표를 바꾸며 확대·축소 시 굵기도 함께 바꾼다.
+- 복사한 항목은 앱 메모리에 둔다. 붙여넣을 때 새 ID를 발급하고 현재 층의 맨 위에 기존 겹침 순서대로 넣는다. 잘라내기나 삭제 후 마지막 그림 참조가 사라지면 실행 취소 기록이나 복사본에 필요한 원본을 앱 캐시에 임시 보관한다. 다시 저장할 때 원본 위치로 복원하며 편집 모델이 종료되면 남은 임시 사본을 정리한다.
+- 펜의 손그림 보정 설정은 ink의 straighten 키에 저장한다. 내보내기와 인쇄는 공책 자료를 바꾸지 않는다.
 
 ## 이전과 저장
 

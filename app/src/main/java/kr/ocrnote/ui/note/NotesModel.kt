@@ -36,7 +36,7 @@ internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
 }
 
 class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration).build()
+    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration).build()
     val books = db.notes().books()
     val folders = db.notes().folders()
     var folder by mutableStateOf(state.get<String>("folder"))
@@ -66,7 +66,10 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         withContext(Dispatchers.IO) { withCover(note) { store.update(it.copy(updatedAt = System.currentTimeMillis())) } }
     }
 
-    val store = NoteStore(db, app.filesDir)
+    val store = NoteStore(db, app.filesDir, app.cacheDir) { path ->
+        clipboard?.elements?.any { it.imagePath == path } == true || histories.values.any { it.keeps(path) }
+    }
+    internal val export = NoteExport(app, viewModelScope, store, state)
     var document by mutableStateOf<Document?>(null)
         private set
     var busy by mutableStateOf(false)
@@ -74,13 +77,15 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     var error by mutableStateOf<String?>(null)
         private set
     internal val ink = InkSettings(app)
-    private val histories = mutableMapOf<String, EditHistory>()
+    private val histories = java.util.concurrent.ConcurrentHashMap<String, EditHistory>()
     internal val history get() = histories.getOrPut(checkNotNull(document).note.id) { EditHistory() }
     private var timer: Job? = null
     private val writes = Mutex()
     private var saved by mutableStateOf<Document?>(null)
     val isSaved get() = saved === document
     var current by mutableIntStateOf(0)
+    internal class TextEdit(val id: String, val position: androidx.compose.ui.geometry.Offset? = null)
+    internal var editing by mutableStateOf<TextEdit?>(null)
     var selected by mutableStateOf<String?>(null)
     var zoom by mutableFloatStateOf(1f)
     var scrollTo by mutableStateOf<Int?>(null)
@@ -170,6 +175,60 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         }
     }
 
+    internal fun replaceElement(pageId: String, before: Element, after: Element?, cut: Boolean = false) {
+        val doc = document ?: return
+        val sheet = doc.sheets.find { it.page.id == pageId } ?: return
+        if (before !in sheet.elements || before == after) return
+        val source = Picked(elements = listOf(before))
+        if (cut) clipboard = source
+        val edit = Edit.Group(pageId, before.layerId, source, Picked(elements = listOfNotNull(after)),
+            after?.layerId ?: before.layerId)
+        history.record(edit)
+        replaceSheet(doc, edit.apply(sheet, false))
+        if (after == null || after.layerId != before.layerId) clearSelection()
+    }
+
+    internal fun pictureAction(image: Element, read: Boolean,
+        recognize: suspend (Bitmap) -> kr.ocrnote.core.scan.OcrPage = { bitmap ->
+            recognizePage(getApplication<Application>(), bitmap, {}, {})
+        },
+    ) = runImport(if (read) "글자 인식 중" else "그림 준비 중") {
+        val bitmap = withContext(Dispatchers.IO) { readPhoto(store.image(checkNotNull(image.imagePath))) }
+        if (!read) {
+            importing = ImportStep.Crop(bitmap, image)
+            return@runImport
+        }
+        val result = try {
+            withContext(Dispatchers.Default) {
+                selectRegion(bitmap, ImportStep.Crop(bitmap).box, ImportMode.TEXT, recognize)
+            }
+        } catch (_: NoImportText) {
+            importing = ImportStep.Failure("읽을 글자가 없습니다.")
+            return@runImport
+        }
+        val doc = checkNotNull(document)
+        val index = doc.sheets.indexOfFirst { image in it.elements }
+        val sheet = doc.sheets[index]
+        val text = result.texts.joinToString("\n")
+        val box = image.box.textBelow(text)
+        if (box.y + box.h <= sheet.page.height) {
+            val label = Element(layerId = image.layerId, z = sheet.nextZ(image.layerId), type = BlockType.TEXT,
+                x = box.x, y = box.y, w = box.w, h = box.h, text = text)
+            val edit = Edit.Group(sheet.page.id, image.layerId, Picked(), Picked(elements = listOf(label)), image.layerId)
+            history.record(edit)
+            replaceSheet(doc, edit.apply(sheet, false))
+            selected = label.id
+        } else {
+            val pages = doc.sheets.toMutableList()
+            pages.add(index + 1, doc.newSheet(index + 1))
+            val (next, page) = doc.copy(sheets = pages).insert(index + 1, listOf(Content(text)))
+            change(next)
+            scrollTo = page
+            clearSelection()
+        }
+        importing = null
+    }
+
     internal fun insert(crop: ImportStep.Crop, mode: ImportMode) {
         runImport(if (mode == ImportMode.IMAGE) "그림 준비 중" else "한글 인식 모델 준비 중") {
             val app = getApplication<Application>()
@@ -187,6 +246,20 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
                 return@runImport
             }
             importing = ImportStep.Progress("노트에 저장 중", cancelable = false)
+            val target = crop.target
+            if (target != null) {
+                val sheet = checkNotNull(document).sheets.first { target in it.elements }
+                val path = withContext(Dispatchers.IO) {
+                    app.withImportFile { file ->
+                        file.outputStream().use { check(selection.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        file.inputStream().use { store.copyCrop(checkNotNull(target.imagePath), it) }
+                    }
+                }
+                val box = target.box.crop(crop.box, crop.source.width, crop.source.height)
+                replaceElement(sheet.page.id, target, target.copy(imagePath = path, x = box.x, y = box.y, w = box.w, h = box.h))
+                importing = null
+                return@runImport
+            }
             writes.withLock {
                 val doc = checkNotNull(document)
                 val (next, index) = withContext(Dispatchers.IO) {
@@ -267,12 +340,50 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         change(doc.copy(sheets = doc.sheets.map { if (it.page.id == sheet.page.id) sheet else it }))
     }
 
+    internal var picked by mutableStateOf<LassoSelection?>(null)
+    internal var clipboard by mutableStateOf<Picked?>(null)
+        private set
+
+    internal fun clearSelection() {
+        editing = null
+        selected = null
+        picked = null
+    }
+
+    internal fun selectionSheet() = document?.sheets?.find { it.page.id == picked?.pageId }
+
+    internal fun replaceSelection(items: Picked, destination: String? = null, paste: Boolean = false) {
+        val doc = document ?: return
+        if (busy || importing != null) return
+        val sheet = if (paste) doc.sheets[current] else selectionSheet() ?: return
+        if (!writable(sheet)) return
+        val layer = destination ?: sheet.activeId
+        val before = if (paste) Picked() else picked?.items ?: return
+        if (before == items || sheet.layers.none { it.id == layer }) return
+        val edit = Edit.Group(sheet.page.id, sheet.activeId, before, items, layer)
+        history.record(edit)
+        replaceSheet(doc, edit.apply(sheet, false))
+        picked = if (items.empty || layer != sheet.activeId) null else LassoSelection(sheet.page.id, layer, items)
+    }
+
+    internal fun copyPicked(cut: Boolean) {
+        clipboard = picked?.items ?: return
+        if (cut) replaceSelection(Picked())
+    }
+
+    internal fun paste() {
+        val sheet = document?.sheets?.get(current) ?: return
+        val source = clipboard ?: return
+        val copy = source.transform(source.bounds.paste(sheet.page.width, sheet.page.height))
+        replaceSelection(copy.transfer(sheet, sheet.activeId, true), paste = true)
+    }
+
     internal fun layers(next: Sheet) {
         val doc = document ?: return
         val old = doc.sheets.first { it.page.id == next.page.id }
         val removed = old.layers.map { it.id } - next.layers.map { it.id }.toSet()
-        if (removed.isNotEmpty()) history.forget { it.layerId in removed }
-        selected = null
+        if (removed.isNotEmpty()) history.forget { it.layerId in removed || it is Edit.Group && it.destination in removed }
+        clearSelection()
         replaceSheet(doc, next)
     }
 
@@ -291,7 +402,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         val step = history.take(undo) ?: return
         val index = doc.sheets.indexOfFirst { it.page.id == step.pageId }
         if (index < 0) return
-        selected = null
+        clearSelection()
         if (current != index) scrollTo = index
         replaceSheet(doc, step.apply(doc.sheets[index], undo))
     }
@@ -309,7 +420,9 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         val old = sheet.elements.first { it.id == id }
         if (sheet.layers.none { it.id == old.layerId && it.visible }) return
         val next = transform(old)
-        if (next == null) history.forget { it is Edit.Move && it.before.id == id }
+        if (next == null) history.forget {
+            it is Edit.Move && it.before.id == id || it is Edit.Group && (id in it.before.ids || id in it.after.ids)
+        }
         val front = next?.z == Int.MAX_VALUE
         val back = next?.z == -1
         val elements = sheet.elements.mapNotNull {
@@ -359,7 +472,10 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         change(next)
     }
 
-    fun addText() = add(Content())
+    fun addText() {
+        add(Content())
+        editing = selected?.let { TextEdit(it) }
+    }
 
     fun photo(uri: Uri) = perform("사진을 넣을 수 없습니다.") {
         if (!writable()) return@perform
@@ -398,7 +514,8 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         timer?.cancel()
         persist(discardEmpty = true)
         state.remove<String>("noteId")
-        ink.panel = false
+        ink.exitSpecial()
+        picked = null
         document = null
         current = 0
         selected = null
@@ -409,6 +526,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
 
     override fun onCleared() {
         releasePdf()
+        store.clearUndoImages()
         db.close()
     }
 }

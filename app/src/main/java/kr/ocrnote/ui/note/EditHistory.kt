@@ -18,12 +18,33 @@ internal sealed class Edit(val pageId: String, val layerId: String) {
         }
     }
 
+    class Group(page: String, layer: String, before: Picked, after: Picked, val destination: String) :
+        Edit(page, layer) {
+        var before = before
+            private set
+        var after = after
+            private set
+
+        override fun apply(sheet: Sheet, undo: Boolean): Sheet {
+            val source = if (undo) after else before
+            val target = if (undo) before else after
+            // Redoing a paste must also restore text typed since the paste.
+            if (target.empty && source.elements.isNotEmpty()) {
+                val latest = source.copy(elements = sheet.elements.filter { it.id in source.ids })
+                if (undo) after = latest else before = latest
+            }
+            return sheet.replacePicked(source, target)
+        }
+
+        fun keeps(path: String) = before.elements.any { it.imagePath == path } || after.elements.any { it.imagePath == path }
+    }
+
     class Move(page: String, val before: Element, val after: Element) : Edit(page, before.layerId) {
         override fun apply(sheet: Sheet, undo: Boolean): Sheet {
             val target = if (undo) before else after
             return sheet.copy(elements = sheet.elements.map {
                 if (it.id != target.id) it else it.copy(x = target.x, y = target.y, w = target.w,
-                    h = if (it.text == target.text) target.h else kr.ocrnote.core.note.textHeight(it.text, target.w))
+                    h = if (it.text == target.text) target.h else kr.ocrnote.core.note.textHeight(it.text, target.w / target.textScale) * target.textScale)
             })
         }
     }
@@ -45,6 +66,8 @@ internal class EditHistory {
         past.removeAll(matches)
         future.removeAll(matches)
     }
+
+    fun keeps(path: String) = (past.toList().asSequence() + future.toList().asSequence()).any { it is Edit.Group && it.keeps(path) }
 
     fun take(undo: Boolean): Edit? {
         val source = if (undo) past else future
