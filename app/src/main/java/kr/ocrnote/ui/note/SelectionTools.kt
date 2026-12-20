@@ -66,6 +66,7 @@ internal fun SelectionTools(model: NotesModel, modifier: Modifier) {
                     SelectionAction(Icons.Default.LineWeight, "굵기", ink.isNotEmpty()) { toggle(SelectionOption.WIDTH) }
                     SelectionAction(Icons.Default.ContentCopy, "복사") { model.copyPicked(false) }
                     SelectionAction(Icons.Default.ContentCut, "잘라내기") { model.copyPicked(true) }
+                    SelectionAction(Icons.Default.Bookmark, "발췌") { model.startExcerpt(sheet.page.id, items) }
                     SelectionAction(Icons.Default.Delete, "삭제") { deleting = true }
                     SelectionAction(Icons.Default.MoreHoriz, "더보기") { more = true }
                     Box {
@@ -140,6 +141,10 @@ internal fun ElementTools(model: NotesModel, sheet: Sheet, e: Element, modifier:
             SelectionAction(Icons.Default.MoreHoriz, "더보기") { more = true }
             Box {
                 DropdownMenu(more, { more = false }) {
+                    DropdownMenuItem({ Text("발췌") }, {
+                        more = false
+                        model.startExcerpt(sheet.page.id, Picked(elements = listOf(e)))
+                    })
                     DropdownMenuItem({ Text("앞으로") }, { more = false; model.edit(e.id) { it.copy(z = Int.MAX_VALUE) } })
                     DropdownMenuItem({ Text("뒤로") }, { more = false; model.edit(e.id) { it.copy(z = -1) } })
                     DropdownMenuItem({ Text("다른 층으로 옮기기") }, {

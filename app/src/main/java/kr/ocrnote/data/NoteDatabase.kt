@@ -103,7 +103,7 @@ interface NoteDao {
     @Query("SELECT DISTINCT pdfId FROM Page WHERE noteId=:id AND pdfId IS NOT NULL") fun sources(id: String): List<String>
     @Query("SELECT EXISTS(SELECT 1 FROM Page WHERE pdfId=:id)") fun referencesPdf(id: String): Boolean
     @Query("SELECT * FROM Folder ORDER BY position, createdAt") fun folders(): Flow<List<Folder>>
-    @Query("SELECT * FROM Note ORDER BY updatedAt DESC") fun books(): Flow<List<Note>>
+    @Query("SELECT * FROM Note WHERE id NOT IN (SELECT snapshotId FROM Excerpt) ORDER BY updatedAt DESC") fun books(): Flow<List<Note>>
     @Insert fun insert(folder: Folder)
     @Update fun update(note: Note)
 
@@ -113,7 +113,8 @@ interface NoteDao {
          WHERE l.pageId=p.id AND l.visible=1 AND e.type='TEXT' ORDER BY e.y,e.x LIMIT 1) AS preview,
         (SELECT e.imagePath FROM Layer l JOIN Element e ON l.id=e.layerId
          WHERE l.pageId=p.id AND l.visible=1 AND e.type='IMAGE' ORDER BY e.y,e.x LIMIT 1) AS picture
-        FROM Note LEFT JOIN Page p ON p.noteId=Note.id AND p.position=0 ORDER BY updatedAt DESC
+        FROM Note LEFT JOIN Page p ON p.noteId=Note.id AND p.position=0
+        WHERE Note.id NOT IN (SELECT snapshotId FROM Excerpt) ORDER BY updatedAt DESC
     """)
     fun summaries(): Flow<List<Summary>>
 
@@ -149,9 +150,11 @@ interface NoteDao {
 }
 
 @TypeConverters(InkConverter::class)
-@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class, StudyBundle::class, Member::class], version = 7, exportSchema = true)
+@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class, StudyBundle::class, Member::class,
+    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class], version = 8, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
+    abstract fun search(): SearchDao
 }
 
 @Entity(foreignKeys = [ForeignKey(Note::class, ["id"], ["bookId"], onDelete = ForeignKey.CASCADE)])
