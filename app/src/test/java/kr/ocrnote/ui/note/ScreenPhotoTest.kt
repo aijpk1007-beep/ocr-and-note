@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kr.ocrnote.data.*
 import kr.ocrnote.pdf.openBookPdf
+import kr.ocrnote.pdf.cacheText
+import kr.ocrnote.pdf.cachedRows
+import kr.ocrnote.core.note.LineStyle
 import kr.ocrnote.ui.theme.OcrNoteTheme
 import org.junit.Rule
 import org.junit.Test
@@ -86,6 +89,43 @@ class ScreenPhotoTest {
         }
         ui.waitUntil(10000) { ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
         photos("pdf-book", "1/8")
+        val page = model.document!!.sheets.first().page
+        check(context.cacheText(page))
+        val lines = context.cachedRows(page).filter { it.first().top > 160f }
+        val bounds = ui.onNodeWithTag(page.id).fetchSemanticsNode().boundsInRoot
+        fun at(row: Int, x: Float): Offset {
+            val cell = lines[row].first()
+            return bounds.topLeft + Offset(x, (cell.top + cell.bottom)/2) * (bounds.width / page.width)
+        }
+        fun strokes() = model.document!!.sheets.first().strokes
+        ui.onNodeWithContentDescription("형광펜").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("글자 위치 확인 중").fetchSemanticsNodes().isEmpty() }
+        stylusPath(listOf(at(1, 45f), at(1, 320f), at(2, 300f), at(2, 45f)))
+        ui.runOnIdle {
+            check(strokes().count { it.points.band } == 2)
+            model.replay(true)
+            check(strokes().size == 1)
+            model.replay(false)
+        }
+        ui.onNodeWithContentDescription("형광펜").performClick()
+        ui.onNodeWithText("밑줄").performClick()
+        ui.onNodeWithText("물결").performClick()
+        photos("marker-panel", "글자 맞춤")
+        ui.onNodeWithContentDescription("즐겨찾기 추가").performClick()
+        ui.runOnIdle {
+            val saved = InkSettings(context).favorites.first()
+            check(saved.style == LineStyle.WAVE && saved == model.ink.brush)
+        }
+        ui.onNodeWithContentDescription("도구 설정 닫기").performClick()
+        stylus(at(0,45f), at(0,345f))
+        ui.onNodeWithContentDescription("형광펜").performClick()
+        ui.onNodeWithText("점선").performClick()
+        ui.onNodeWithContentDescription("도구 설정 닫기").performClick()
+        stylus(at(2,45f), at(2,320f))
+        ui.runOnIdle {
+            check(strokes().takeLast(2).map { it.points.style } == listOf(LineStyle.WAVE, LineStyle.DOT))
+        }
+        photos("pdf-markings", "1/8")
         ui.onNodeWithText("1/8").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
         photos("pdf-two", "2열")
@@ -393,6 +433,24 @@ class ScreenPhotoTest {
         }
     }
 
+    @Test fun cachedImageRowFitsPhotoAndUndo() {
+        val (_, sheet) = exampleSheet()
+        val picture = sheet.elements.first()
+        val cell = kr.ocrnote.core.note.PdfBox("글", .25f, .4f, .75f, .6f)
+        ui.runOnIdle { model.recognized.put(checkNotNull(picture.imagePath), listOf(listOf(cell))) }
+        ui.onNodeWithContentDescription("형광펜").performClick()
+        val photo = ui.onNode(hasContentDescription("사진") and !hasClickAction()).fetchSemanticsNode().boundsInRoot
+        stylus(photo.centerLeft, photo.centerRight - Offset(10f, 0f))
+        ui.runOnIdle {
+            val mark = model.document!!.sheets.single().strokes.single()
+            check(mark.points.band)
+            org.junit.Assert.assertEquals(picture.h * .2f, mark.width, .001f)
+            org.junit.Assert.assertEquals(picture.x + picture.w * .25f, mark.points.samples.first().x, .001f)
+            model.replay(true)
+            check(model.document!!.sheets.single().strokes.isEmpty())
+        }
+    }
+
     @Test fun inkScreens() {
         val (note, base) = exampleSheet()
         val label = base.elements.last()
@@ -403,6 +461,7 @@ class ScreenPhotoTest {
         val text = ui.onNodeWithText(label.text).fetchSemanticsNode().boundsInRoot
         click("형광펜")
         stylus(text.centerLeft, text.center)
+        ui.runOnIdle { check(strokes().single().points.band) }
         stylus(center - Offset(180f, 10f), center + Offset(156f, 0f))
         click("펜")
         stylus(center, center + Offset(0f, 80f), cancel = true)

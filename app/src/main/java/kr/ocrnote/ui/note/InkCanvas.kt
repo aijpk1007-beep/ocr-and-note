@@ -53,8 +53,14 @@ private class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color
 }
 
 private fun Stroke.trace() = Trace(width, points.sensitivity, tool, color).apply {
-    val list = points.samples
-    for (i in list.indices) append(list[maxOf(0, i - 1)], list[i])
+    if (points.band && points.style == LineStyle.SOLID) {
+        points.bandOutline(width).forEachIndexed { i, p ->
+            if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+        }
+        path.close()
+    } else for (list in points.paths(width)) {
+        for (i in list.indices) append(list[maxOf(0, i - 1)], list[i])
+    }
 }
 
 private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolean, val selection: Picked?, val handle: Int?) {
@@ -69,8 +75,9 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     private val drawing = Trace(settings.brush.width, settings.brush.sensitivity, settings.brush.tool, settings.brush.color)
     val trace get() = snapped?.let { points ->
         Trace(brush.width, 0, InkTool.SHAPE, brush.color).apply {
-            val list = points.samples
-            for (i in 1 until list.size) append(list[i-1], list[i])
+            for (list in points.copy(style = brush.style).paths(brush.width)) {
+                for (i in 1 until list.size) append(list[i-1], list[i])
+            }
         }
     } ?: drawing
 
@@ -137,7 +144,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
         }
     }
 
-    fun finish(model: NotesModel) {
+    fun finish(model: NotesModel, rows: List<List<PdfBox>>) {
         if (selecting) {
             if (handle == null) model.picked = sheet.pick(samples)
             else preview?.let { model.replaceSelection(it) }
@@ -146,7 +153,16 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             val stroke = Stroke(layerId = sheet.activeId, z = sheet.nextZ(),
                 tool = if (snapped != null) InkTool.SHAPE else brush.tool,
                 color = brush.color, width = brush.width, points = snapped ?: InkPoints(samples, brush.sensitivity))
-            model.commitInk(sheet.page.id, sheet.activeId, emptyList(), listOf(stroke))
+            val ink = stroke.points.copy(style = brush.style)
+            val underline = stroke.tool == InkTool.HIGHLIGHTER && brush.mode == MarkerMode.UNDERLINE
+            val parts = if (stroke.tool == InkTool.HIGHLIGHTER)
+                marks(ink, if (underline) brush.width / 8 else brush.width, brush.mode, rows)
+            else listOf(Mark(ink, stroke.width))
+            val added = parts.mapIndexed { index, mark ->
+                Stroke(layerId = stroke.layerId, z = stroke.z + index, color = stroke.color,
+                    tool = if (underline) InkTool.PEN else stroke.tool, width = mark.width, points = mark.points)
+            }
+            model.commitInk(sheet.page.id, sheet.activeId, emptyList(), added)
         } else {
             val after = changed ?: return
             val ids = after.mapTo(hashSetOf()) { it.id }
@@ -168,6 +184,8 @@ private class ElementGesture(
 }
 
 internal class PageInk {
+    val reading = mutableStateMapOf<String, Boolean>()
+    val textRows = mutableMapOf<String, List<List<PdfBox>>>()
     private var moving by mutableStateOf<Element?>(null)
     private var live by mutableStateOf<Session?>(null)
     private var sideButton = false
@@ -274,7 +292,8 @@ internal class PageInk {
                             if (change.pressed || change.position != change.previousPosition) {
                                 session.add(transform, change.position, pressure, change.uptimeMillis)
                             }
-                            if (!change.pressed) session.finish(model)
+                            if (!change.pressed) session.finish(model,
+                                if (session.brush.tool == InkTool.HIGHLIGHTER) textRows.values.flatten() else emptyList())
                         }
                         if (!change.pressed || interrupted) {
                             live = null

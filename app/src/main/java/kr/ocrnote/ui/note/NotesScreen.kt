@@ -251,9 +251,9 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
     val scale = PageScale(with(LocalDensity.current) { width.toPx() } / page.width)
     val ink = remember(page.id) { PageInk() }
     val input = if (preview) Modifier else with(ink) { Modifier.inkInput(page.id, scale, model) }
-    Box(Modifier.width(width).height(width * (page.height / page.width)).shadow(2.dp)
+    Box(Modifier.testTag(page.id).width(width).height(width * (page.height / page.width)).shadow(2.dp)
         .background(PaperColors.sheet).clipToBounds().then(input)) {
-        if (page.pdfId != null) PdfBackground(page, width, preview, model) else Canvas(Modifier.matchParentSize()) {
+        if (page.pdfId != null) PdfBackground(page, width, preview, model, ink) else Canvas(Modifier.matchParentSize()) {
             val step = scale.screen(LINE)
             val color = PaperColors.rule
             if (page.paper != Paper.BLANK) {
@@ -274,13 +274,15 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
         val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else
             sheet.elements.find { it.id == model.selected }?.let { Picked(elements = listOf(it)) }
         ink.Content(this, sheet, scale, picked ?: single) { e ->
-            PaperElement(e, page, scale, model, preview)
+            PaperElement(e, page, scale, model, preview, ink)
         }
+        if (ink.reading.isNotEmpty()) Muted("글자 인식 중", Modifier.align(Alignment.BottomEnd)
+            .background(MaterialTheme.colorScheme.surface))
     }
 }
 
 @Composable
-private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesModel, preview: Boolean) {
+private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesModel, preview: Boolean, ink: PageInk) {
     val readOnly = preview || model.ink.lasso || model.ink.shapes
     val active = !readOnly && model.selected == e.id
     val density = LocalDensity.current
@@ -288,11 +290,28 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
     Box(Modifier.offset { IntOffset(scale.screen(e.x).roundToInt(), scale.screen(e.y).roundToInt()) }
         .width(dp(e.w)).heightIn(min = dp(minOf(e.h, page.height - e.y)), max = dp(page.height - e.y))) {
         if (e.type == BlockType.TEXT) {
+            DisposableEffect(ink, e.id) { onDispose { ink.textRows.remove(e.id) } }
+            var measured by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+            fun record(layout: androidx.compose.ui.text.TextLayoutResult) {
+                if (!preview) measured = layout
+            }
+            LaunchedEffect(measured, e.x, e.y, scale) {
+                val layout = measured ?: return@LaunchedEffect
+                val text = layout.layoutInput.text.text
+                ink.textRows[e.id] = List(layout.lineCount) { line ->
+                    (layout.getLineStart(line) until layout.getLineEnd(line)).mapNotNull { i ->
+                        if (text[i].isWhitespace()) return@mapNotNull null
+                        val r = layout.getBoundingBox(i)
+                        PdfBox(text[i].toString(), r.left, r.top, r.right, r.bottom)
+                            .place(e.x, e.y, scale.points(1f), scale.points(1f))
+                    }
+                }
+            }
             val style = TextStyle(color = PaperColors.ink,
                 fontSize = with(density) { dp(20f * e.textScale).toSp() }, lineHeight = with(density) { dp(LINE * e.textScale).toSp() })
             val request = model.editing
             if (!active || request?.id != e.id) {
-                Text(e.text, style = style, modifier = Modifier.fillMaxWidth())
+                Text(e.text, style = style, modifier = Modifier.fillMaxWidth(), onTextLayout = ::record)
                 return@Box
             }
             val requester = remember { FocusRequester() }
@@ -310,11 +329,20 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
                 }
             }, Modifier.fillMaxWidth().focusRequester(requester), enabled = !model.busy, textStyle = style,
                 onTextLayout = { layout ->
+                    record(layout)
                     pending?.let { position ->
                         field = field.copy(selection = TextRange(layout.getOffsetForPosition(position)))
                         pending = null
                     }
                 })
-        } else e.imagePath?.let { Box(Modifier.height(dp(e.h))) { Photo(model.store.image(it), if (preview) 320 else 1600) } }
+        } else e.imagePath?.let { path ->
+            val file = model.store.image(path)
+            if (!preview && model.ink.needsRows) {
+                ImageRows(model, ink, e.id, path, e.x, e.y, e.w, e.h) {
+                    withContext(Dispatchers.IO) { readPhoto(file) }
+                }
+            }
+            Box(Modifier.height(dp(e.h))) { Photo(file, if (preview) 320 else 1600) }
+        }
     }
 }

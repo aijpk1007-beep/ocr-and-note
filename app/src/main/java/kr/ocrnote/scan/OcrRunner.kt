@@ -1,6 +1,9 @@
 package kr.ocrnote.scan
 
 import android.content.Context
+import kr.ocrnote.core.note.PdfBox
+import kr.ocrnote.core.note.cells
+import kr.ocrnote.core.note.place
 import android.graphics.Bitmap
 import android.net.Uri
 import com.google.mlkit.vision.text.Text
@@ -158,3 +161,18 @@ private suspend fun <T> withRecognizer(
         client.close()
     }
 }
+
+internal suspend fun Context.recognizeRows(bitmap: Bitmap): List<List<PdfBox>> =
+    withRecognizer(this, {}) { recognize ->
+        fun cell(text: String, rect: android.graphics.Rect?) = rect?.let {
+            PdfBox(text, it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat())
+                .place(0f, 0f, 1f / bitmap.width, 1f / bitmap.height)
+        }
+        recognize(bitmap).textBlocks.flatMap { it.lines }.map { line ->
+            line.elements.flatMap { word ->
+                word.symbols.mapNotNull { cell(it.text, it.boundingBox) }.ifEmpty {
+                    cell(word.text, word.boundingBox)?.cells().orEmpty()
+                }
+            }.ifEmpty { cell(line.text, line.boundingBox)?.cells().orEmpty() }
+        }
+    }

@@ -10,7 +10,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 data class InkPoint(val x: Float, val y: Float, val pressure: Float = .5f, val dt: Int = 0)
-data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50) {
+data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50, val style: LineStyle = LineStyle.SOLID, val band: Boolean = false) {
     // Compute once when the immutable stroke is loaded or committed. Most eraser
     // moves are far from most strokes, even on a densely written page.
     private val bounds: PaperBox
@@ -40,7 +40,9 @@ data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50) {
 fun encodeInk(ink: InkPoints): ByteArray {
     val bytes = ByteArrayOutputStream()
     DataOutputStream(DeflaterOutputStream(bytes)).use { out ->
-        out.writeByte(1)
+        out.writeByte(2)
+        out.writeUTF(ink.style.name)
+        out.writeBoolean(ink.band)
         out.writeByte(ink.sensitivity)
         out.writeInt(ink.samples.size)
         for (p in ink.samples) {
@@ -55,7 +57,10 @@ fun encodeInk(ink: InkPoints): ByteArray {
 
 fun decodeInk(bytes: ByteArray): InkPoints =
     DataInputStream(InflaterInputStream(bytes.inputStream())).use { input ->
-        require(input.readUnsignedByte() == 1)
+        val version = input.readUnsignedByte()
+        require(version in 1..2)
+        val style = if (version == 2) LineStyle.valueOf(input.readUTF()) else LineStyle.SOLID
+        val band = version == 2 && input.readBoolean()
         val sensitivity = input.readUnsignedByte()
         require(sensitivity <= 100)
         val count = input.readInt()
@@ -66,7 +71,7 @@ fun decodeInk(bytes: ByteArray): InkPoints =
             }
         }
         require(input.read() == -1)
-        InkPoints(points, sensitivity)
+        InkPoints(points, sensitivity, style, band)
     }
 
 fun pressureWidth(width: Float, pressure: Float, sensitivity: Int): Float =
