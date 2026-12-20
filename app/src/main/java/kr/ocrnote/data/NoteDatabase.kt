@@ -10,53 +10,69 @@ data class Note(
     val title: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
+    @ColumnInfo(defaultValue = "'plain'") val cover: String = "plain",
+    @ColumnInfo(defaultValue = "'BLANK'") val paper: Paper = Paper.BLANK,
 )
 
 enum class BlockType { TEXT, IMAGE }
+enum class Paper { BLANK, LINED, GRID, DOT }
 
-@Entity(
-    foreignKeys = [ForeignKey(
-        entity = Note::class, parentColumns = ["id"], childColumns = ["noteId"],
-        onDelete = ForeignKey.CASCADE,
-    )],
-    indices = [Index("noteId", "position")],
-)
-data class NoteBlock(
+@Entity(foreignKeys = [ForeignKey(Note::class, ["id"], ["noteId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("noteId", "position")])
+data class Page(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
-    val noteId: String,
-    val position: Int = 0,
-    val type: BlockType = BlockType.TEXT,
-    val text: String = "",
-    val imagePath: String? = null,
+    val noteId: String, val position: Int, val paper: Paper,
+    val width: Float = kr.ocrnote.core.note.PAGE_WIDTH,
+    val height: Float = kr.ocrnote.core.note.PAGE_HEIGHT,
 )
 
-data class Summary(@Embedded val note: Note, val preview: String?)
+@Entity(foreignKeys = [ForeignKey(Page::class, ["id"], ["pageId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("pageId", "position")])
+data class Layer(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val pageId: String, val position: Int = 0, val name: String = "기본", val visible: Boolean = true,
+)
+
+@Entity(foreignKeys = [ForeignKey(Layer::class, ["id"], ["layerId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("layerId", "z")])
+data class Element(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val layerId: String, val z: Int, val type: BlockType,
+    val x: Float, val y: Float, val w: Float, val h: Float,
+    val text: String = "", val imagePath: String? = null,
+)
+
+data class Summary(@Embedded val note: Note, val preview: String?, val picture: String?)
 
 @Dao
 interface NoteDao {
     @Query("""
-        SELECT *, (SELECT substr(text, 1, 60) FROM NoteBlock
-          WHERE noteId = Note.id AND type = 'TEXT' ORDER BY position LIMIT 1) AS preview
-        FROM Note ORDER BY updatedAt DESC
+        SELECT Note.*,
+        (SELECT substr(e.text,1,60) FROM Layer l JOIN Element e ON l.id=e.layerId
+         WHERE l.pageId=p.id AND e.type='TEXT' ORDER BY e.y,e.x LIMIT 1) AS preview,
+        (SELECT e.imagePath FROM Layer l JOIN Element e ON l.id=e.layerId
+         WHERE l.pageId=p.id AND e.type='IMAGE' ORDER BY e.y,e.x LIMIT 1) AS picture
+        FROM Note LEFT JOIN Page p ON p.noteId=Note.id AND p.position=0 ORDER BY updatedAt DESC
     """)
     fun summaries(): Flow<List<Summary>>
 
-    @Query("SELECT * FROM NoteBlock WHERE noteId = :id ORDER BY position")
-    fun blocks(id: String): List<NoteBlock>
-
-    @Query("SELECT * FROM Note WHERE id = :id")
-    fun note(id: String): Note?
-
+    @Query("SELECT * FROM Note WHERE id=:id") fun note(id: String): Note?
+    @Query("SELECT * FROM Page WHERE noteId=:id ORDER BY position") fun pages(id: String): List<Page>
+    @Query("SELECT * FROM Layer WHERE pageId=:id ORDER BY position") fun layers(id: String): List<Layer>
+    @Query("SELECT * FROM Element WHERE layerId=:id ORDER BY z") fun elements(id: String): List<Element>
+    @Query("""SELECT imagePath FROM Element e JOIN Layer l ON l.id=e.layerId
+        JOIN Page p ON p.id=l.pageId WHERE p.noteId=:id AND imagePath IS NOT NULL""")
+    fun paths(id: String): List<String>
+    @Query("SELECT EXISTS(SELECT 1 FROM Element WHERE imagePath=:path)") fun used(path: String): Boolean
     @Upsert fun put(note: Note)
-    @Insert fun insert(blocks: List<NoteBlock>)
-    @Query("DELETE FROM NoteBlock WHERE noteId = :id")
-    fun clearBlocks(id: String)
-
-    @Query("DELETE FROM Note WHERE id = :id")
-    fun delete(id: String)
+    @Insert fun insert(page: Page)
+    @Insert fun insert(layer: Layer)
+    @Insert fun insert(elements: List<Element>)
+    @Query("DELETE FROM Page WHERE noteId=:id") fun clear(id: String)
+    @Query("DELETE FROM Note WHERE id=:id") fun delete(id: String)
 }
 
-@Database(entities = [Note::class, NoteBlock::class], version = 1, exportSchema = true)
+@Database(entities = [Note::class, Page::class, Layer::class, Element::class], version = 2, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
 }

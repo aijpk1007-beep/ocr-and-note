@@ -15,7 +15,7 @@ import kr.ocrnote.data.*
 import kr.ocrnote.scan.*
 
 class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").build()
+    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir)).build()
     val store = NoteStore(db, app.filesDir)
     var document by mutableStateOf<Document?>(null)
         private set
@@ -25,14 +25,16 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         private set
     private var timer: Job? = null
     private val writes = Mutex()
-    private var saved: Document? = null
-    private var anchor: String? = null
+    private var saved by mutableStateOf<Document?>(null)
+    val isSaved get() = saved === document
+    var current by mutableIntStateOf(0)
+    var selected by mutableStateOf<String?>(null)
+    var zoom by mutableFloatStateOf(1f)
     var scrollTo by mutableStateOf<Int?>(null)
     internal var importing by mutableStateOf<ImportStep?>(null)
     private var importJob: Job? = null
     private var pdf: AndroidPages? = null
 
-    fun focus(id: String) { anchor = id }
 
     fun cancelImport() {
         importJob?.cancel()
@@ -135,7 +137,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
             writes.withLock {
                 val doc = checkNotNull(document)
                 val (next, index) = withContext(Dispatchers.IO) {
-                    store.insertSelection(app, doc, anchor, mode, selection)
+                    store.insertSelection(app, doc, current, mode, selection)
                 }
                 saved = next
                 document = next
@@ -169,11 +171,11 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
 
     fun open(id: String? = null) = perform("노트를 열 수 없습니다.") {
         val loaded = withContext(Dispatchers.IO) {
-            if (id == null) Document(Note(), emptyList()).also(store::save)
+            if (id == null) Document(Note()).also(store::save)
             else store.load(id)
         } ?: return@perform
         state["noteId"] = loaded.note.id
-        saved = loaded.copy(blocks = loaded.blocks.ifEmpty { listOf(NoteBlock(noteId = loaded.note.id)) })
+        saved = loaded
         document = saved
     }
 
@@ -195,26 +197,56 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         change(doc.copy(note = doc.note.copy(title = value)))
     }
 
-    private fun edit(transform: List<NoteBlock>.() -> List<NoteBlock>) {
+    fun edit(id: String, transform: (Element) -> Element?) {
         val doc = document ?: return
-        change(doc.copy(blocks = doc.blocks.transform()))
+        if (busy || importing != null) return
+        change(doc.copy(sheets = doc.sheets.map { sheet ->
+            if (sheet.elements.none { it.id == id }) sheet else {
+                val elements = sheet.elements.mapNotNull { if (it.id == id) transform(it) else it }
+                    .sortedBy { it.z }.mapIndexed { index, e -> e.copy(z = index) }
+                sheet.copy(elements = elements)
+            }
+        }))
     }
 
-    fun text(id: String, value: String) = edit {
-        focus(id)
-        map { if (it.id == id) it.copy(text = value) else it }
+    fun duplicate(id: String) {
+        val doc = document ?: return
+        val index = doc.sheets.indexOfFirst { sheet -> sheet.elements.any { it.id == id } }
+        if (index < 0) return
+        val sheet = doc.sheets[index]
+        val e = sheet.elements.first { it.id == id }
+        val copy = e.copy(id = java.util.UUID.randomUUID().toString(), z = sheet.elements.size,
+            x = minOf(e.x + 16, sheet.page.width - e.w),
+            y = minOf(e.y + 16, sheet.page.height - e.h).coerceAtLeast(0f))
+        selected = copy.id
+        change(doc.copy(sheets = doc.sheets.toMutableList().apply {
+            set(index, sheet.copy(elements = sheet.elements + copy))
+        }))
     }
-    fun move(id: String, offset: Int) = edit { moveBlock(indexOfFirst { it.id == id }, offset) }
-    fun remove(id: String) = edit { deleteBlock(indexOfFirst { it.id == id }) }
-    fun addText() = edit { insertBlock(NoteBlock(noteId = checkNotNull(document).note.id)) }
+
+    fun addPage() {
+        val doc = document ?: return
+        selected = null
+        scrollTo = doc.sheets.size
+        change(doc.copy(sheets = doc.sheets + doc.note.sheet(doc.sheets.size)))
+    }
+
+    private fun add(content: Content) {
+        val doc = document ?: return
+        val (next, index) = doc.insert(current, listOf(content))
+        selected = next.sheets[index].elements.last().id
+        if (index != current) scrollTo = index
+        change(next)
+    }
+
+    fun addText() = add(Content())
 
     fun photo(uri: Uri) = perform("사진을 넣을 수 없습니다.") {
-        val doc = document ?: return@perform
-        val path = withContext(Dispatchers.IO) {
-            checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri)).use(store::copyImage)
+        val content = withContext(Dispatchers.IO) {
+            val path = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri)).use(store::copyImage)
+            Content(path = path, ratio = imageRatio(store.image(path)))
         }
-        val block = NoteBlock(noteId = doc.note.id, type = BlockType.IMAGE, imagePath = path)
-        edit { insertBlock(block) }
+        add(content)
         persist()
     }
 
@@ -246,7 +278,9 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         persist(discardEmpty = true)
         state.remove<String>("noteId")
         document = null
-        anchor = null
+        current = 0
+        selected = null
+        zoom = 1f
         scrollTo = null
         saved = null
     }

@@ -11,6 +11,7 @@ val stableKeystore: String? = System.getenv("OCRNOTE_KEYSTORE_PATH")?.takeIf { f
 val buildNumber: Int = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 android {
+    sourceSets["debug"].assets.srcDir("schemas")
     namespace = "kr.ocrnote"
     compileSdk = 35
 
@@ -59,6 +60,8 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
+    systemProperty("roborazzi.test.record", "true")
+    outputs.dir(layout.buildDirectory.dir("outputs/roborazzi"))
     testLogging {
         events("failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -80,6 +83,11 @@ dependencies {
     implementation(project(":core"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
+    implementation(libs.compose.icons)
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.viewmodel.compose)
@@ -93,5 +101,6 @@ dependencies {
 
     testImplementation(libs.robolectric)
     testImplementation(libs.junit4)
+    testImplementation("androidx.room:room-testing:2.7.1")
     testImplementation(libs.androidx.test.core)
 }

@@ -1,0 +1,50 @@
+package kr.ocrnote.data
+
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import java.io.File
+import kr.ocrnote.core.note.Content
+
+class PaperMigration(private val files: File) : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Note ADD COLUMN cover TEXT NOT NULL DEFAULT 'plain'")
+        db.execSQL("ALTER TABLE Note ADD COLUMN paper TEXT NOT NULL DEFAULT 'BLANK'")
+        db.execSQL("""CREATE TABLE Page (id TEXT NOT NULL PRIMARY KEY, noteId TEXT NOT NULL,
+            position INTEGER NOT NULL, paper TEXT NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
+            FOREIGN KEY(noteId) REFERENCES Note(id) ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_Page_noteId_position ON Page(noteId,position)")
+        db.execSQL("""CREATE TABLE Layer (id TEXT NOT NULL PRIMARY KEY, pageId TEXT NOT NULL,
+            position INTEGER NOT NULL, name TEXT NOT NULL, visible INTEGER NOT NULL,
+            FOREIGN KEY(pageId) REFERENCES Page(id) ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_Layer_pageId_position ON Layer(pageId,position)")
+        db.execSQL("""CREATE TABLE Element (id TEXT NOT NULL PRIMARY KEY, layerId TEXT NOT NULL,
+            z INTEGER NOT NULL, type TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL,
+            w REAL NOT NULL, h REAL NOT NULL, text TEXT NOT NULL, imagePath TEXT,
+            FOREIGN KEY(layerId) REFERENCES Layer(id) ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_Element_layerId_z ON Element(layerId,z)")
+        db.query("SELECT id FROM Note").use { notes ->
+            while (notes.moveToNext()) migrateNote(db, notes.getString(0))
+        }
+        db.execSQL("DROP TABLE NoteBlock")
+    }
+
+    private fun migrateNote(db: SupportSQLiteDatabase, id: String) {
+        val items = buildList {
+            db.query("SELECT text,imagePath FROM NoteBlock WHERE noteId=? ORDER BY position", arrayOf(id)).use {
+                while (it.moveToNext()) {
+                    val path = it.getString(1)
+                    add(Content(it.getString(0), path, if (path == null) 1f else imageRatio(File(files, path))))
+                }
+            }
+        }
+        for (sheet in Document(Note(id = id)).insert(0, items).first.sheets) {
+            val p = sheet.page
+            db.execSQL("INSERT INTO Page VALUES(?,?,?,?,?,?)", arrayOf<Any>(p.id,id,p.position,p.paper.name,p.width,p.height))
+            db.execSQL("INSERT INTO Layer VALUES(?,?,0,'기본',1)", arrayOf(sheet.layer.id,p.id))
+            for (e in sheet.elements) {
+                db.execSQL("INSERT INTO Element VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    arrayOf<Any?>(e.id,e.layerId,e.z,e.type.name,e.x,e.y,e.w,e.h,e.text,e.imagePath))
+            }
+        }
+    }
+}
