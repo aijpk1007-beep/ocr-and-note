@@ -73,3 +73,12 @@ object TextScaleMigration : Migration(4, 5) {
         db.execSQL("ALTER TABLE Element ADD COLUMN textScale REAL NOT NULL DEFAULT 1.0")
     }
 }
+
+object PdfMigration : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Page ADD COLUMN pdfId TEXT")
+        db.execSQL("ALTER TABLE Page ADD COLUMN pdfPage INTEGER")
+        db.execSQL("ALTER TABLE Page ADD COLUMN outline TEXT")
+        db.execSQL("ALTER TABLE Page ADD COLUMN bookmark TEXT")
+    }
+}

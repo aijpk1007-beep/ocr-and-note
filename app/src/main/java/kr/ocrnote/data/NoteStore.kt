@@ -77,7 +77,17 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
     }
 
     fun load(id: String): Document? = db.runInTransaction<Document?> {
-        dao.note(id)?.let { Document(it, dao.pages(id).map(::readSheet)) }
+        dao.note(id)?.let { note ->
+            // A fixed number of queries even for textbooks with thousands of empty layers.
+            val layers = dao.bookLayers(id).groupBy { it.pageId }
+            val elements = dao.bookElements(id).groupBy { it.layerId }
+            val strokes = dao.bookStrokes(id).groupBy { it.layerId }
+            Document(note, dao.pages(id).map { page ->
+                val stack = layers.getValue(page.id)
+                Sheet(page, stack, stack.flatMap { elements[it.id].orEmpty() },
+                    stack.flatMap { strokes[it.id].orEmpty() })
+            })
+        }
     }
 
     fun firstSheet(id: String): Sheet? = db.runInTransaction<Sheet?> {
@@ -125,7 +135,10 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
             val kept = sheet.elements.filter { it.type == BlockType.IMAGE || it.text.isNotEmpty() }
             sheet.copy(elements = kept)
         }
-        val empty = sheets.all { sheet -> sheet.strokes.isEmpty() && sheet.elements.all { it.type == BlockType.TEXT && it.text.isBlank() } }
+        val empty = sheets.all { sheet ->
+            sheet.page.pdfId == null && sheet.page.bookmark == null && sheet.strokes.isEmpty() &&
+                sheet.elements.all { it.type == BlockType.TEXT && it.text.isBlank() }
+        }
         if (discardEmpty && note.title.isBlank() && empty) return delete(note.id)
         // During handwriting only the affected rows need compression and SQLite writes.
         if (previous != null && previous.note.id == note.id && previous.sheets.size == sheets.size &&
@@ -151,24 +164,32 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         replace(note.id) {
             dao.put(note)
             dao.clear(note.id)
-            sheets.forEach { sheet ->
-                dao.insert(sheet.page)
-                sheet.layers.forEach { dao.insert(it) }
-                dao.insertStrokes(sheet.strokes)
-                dao.insert(sheet.elements)
-            }
+            dao.insertPages(sheets.map { it.page })
+            dao.insertLayers(sheets.flatMap { it.layers })
+            dao.insertStrokes(sheets.flatMap { it.strokes })
+            dao.insert(sheets.flatMap { it.elements })
+        }
+    }
+
+    fun discardUnusedPdf(id: String) {
+        if (!dao.referencesPdf(id)) {
+            pdfFile(filesDir, id).delete()
+            File(filesDir, "pdfs/$id").deleteRecursively()
         }
     }
 
     fun delete(id: String) = replace(id) { dao.delete(id) }
 
     private fun replace(id: String, write: () -> Unit) {
+        val sources = mutableListOf<String>()
         val removed = db.runInTransaction<List<String>> {
+            sources += dao.sources(id)
             val cover = dao.note(id)?.cover?.takeIf { it.startsWith("photo:") }?.removePrefix("photo:")
             val old = (dao.paths(id) + listOfNotNull(cover)).distinct()
             write()
             old.filterNot { dao.used(it) || dao.coverUsed(it) }
         }
+        sources.forEach(::discardUnusedPdf)
         removed.forEach(::retire)
     }
 }
@@ -283,3 +304,16 @@ internal fun imageOrientation(file: File): Int = runCatching {
         android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)
     }
 }.getOrDefault(1)
+
+fun pdfFile(root: File, id: String): File {
+    require(id.matches(Regex("[a-f0-9]{64}")))
+    return File(root, "pdfs/$id.pdf")
+}
+
+fun Document.insertPdf(after: Int, pages: List<Page>): Document {
+    val added = pages.map { Sheet(it.copy(noteId = note.id)) }
+    val all = sheets.take(after + 1) + added + sheets.drop(after + 1)
+    return copy(sheets = all.mapIndexed { i, s ->
+        if (s.page.position == i) s else s.copy(page = s.page.copy(position = i))
+    })
+}

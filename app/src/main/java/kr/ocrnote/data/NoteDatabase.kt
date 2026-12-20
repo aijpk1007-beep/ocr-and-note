@@ -36,6 +36,8 @@ data class Page(
     val noteId: String, val position: Int, val paper: Paper,
     val width: Float = kr.ocrnote.core.note.PAGE_WIDTH,
     val height: Float = kr.ocrnote.core.note.PAGE_HEIGHT,
+    val pdfId: String? = null, val pdfPage: Int? = null,
+    val outline: String? = null, val bookmark: String? = null,
 )
 
 @Entity(foreignKeys = [ForeignKey(Page::class, ["id"], ["pageId"], onDelete = ForeignKey.CASCADE)],
@@ -74,6 +76,8 @@ data class Summary(@Embedded val note: Note, val preview: String?, val picture: 
 
 @Dao
 interface NoteDao {
+    @Query("SELECT DISTINCT pdfId FROM Page WHERE noteId=:id AND pdfId IS NOT NULL") fun sources(id: String): List<String>
+    @Query("SELECT EXISTS(SELECT 1 FROM Page WHERE pdfId=:id)") fun referencesPdf(id: String): Boolean
     @Query("SELECT * FROM Folder ORDER BY position, createdAt") fun folders(): Flow<List<Folder>>
     @Query("SELECT * FROM Note ORDER BY updatedAt DESC") fun books(): Flow<List<Note>>
     @Insert fun insert(folder: Folder)
@@ -100,6 +104,16 @@ interface NoteDao {
     fun paths(id: String): List<String>
     @Query("SELECT EXISTS(SELECT 1 FROM Element WHERE imagePath=:path)") fun used(path: String): Boolean
     @Upsert fun put(note: Note)
+    @Insert fun insertPages(pages: List<Page>)
+    @Insert fun insertLayers(layers: List<Layer>)
+    @Query("SELECT l.* FROM Layer l JOIN Page p ON p.id=l.pageId WHERE p.noteId=:id ORDER BY l.position")
+    fun bookLayers(id: String): List<Layer>
+    @Query("""SELECT e.* FROM Element e JOIN Layer l ON l.id=e.layerId
+        JOIN Page p ON p.id=l.pageId WHERE p.noteId=:id ORDER BY e.z""")
+    fun bookElements(id: String): List<Element>
+    @Query("""SELECT s.* FROM Stroke s JOIN Layer l ON l.id=s.layerId
+        JOIN Page p ON p.id=l.pageId WHERE p.noteId=:id ORDER BY s.z, s.rowid""")
+    fun bookStrokes(id: String): List<Stroke>
     @Insert fun insert(page: Page)
     @Insert fun insert(layer: Layer)
     @Insert fun insert(elements: List<Element>)
@@ -111,7 +125,7 @@ interface NoteDao {
 }
 
 @TypeConverters(InkConverter::class)
-@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class], version = 5, exportSchema = true)
+@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class], version = 6, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
 }
