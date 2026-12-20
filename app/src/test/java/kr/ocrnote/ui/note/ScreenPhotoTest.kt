@@ -67,15 +67,21 @@ class ScreenPhotoTest {
         ui.onNodeWithText("만들기").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("쪽 추가").performClick()
-        ui.runOnIdle {
+        val bookId = ui.runOnIdle {
             val doc = checkNotNull(model.document)
             check(doc.note.title.isEmpty() && doc.note.cover == "rose")
             check(doc.sheets.size == 2)
             check(doc.sheets.all { it.page.width == 709f && it.page.height == 499f && it.page.paper == Paper.GRID })
             model.title("기록")
+            doc.note.id
         }
         ui.onNodeWithContentDescription("뒤로").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        val saved = runBlocking(Dispatchers.IO) { checkNotNull(model.store.load(bookId)) }
+        check(saved.note.title == "기록" && saved.sheets.size == 2)
+        check(saved.sheets.all { it.elements.isEmpty() })
+        // 같은 제목이 최근과 모든 공책에 함께 표시된다.
+        ui.onAllNodesWithText("기록")[0].assertIsDisplayed()
         ui.onNodeWithContentDescription("추가").performClick()
         ui.onNode(hasText("새 공책") and hasAnyAncestor(isPopup())).performClick()
         choices.forEach { ui.onNodeWithText(it).assertIsSelected() }
