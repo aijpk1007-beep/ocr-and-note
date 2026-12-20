@@ -48,3 +48,12 @@ class PaperMigration(private val files: File) : Migration(1, 2) {
         }
     }
 }
+
+object FolderMigration : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE Folder (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL,
+            color INTEGER NOT NULL, position INTEGER NOT NULL, createdAt INTEGER NOT NULL)""")
+        db.execSQL("ALTER TABLE Note ADD COLUMN folderId TEXT REFERENCES Folder(id) ON DELETE SET NULL")
+        db.execSQL("CREATE INDEX index_Note_folderId ON Note(folderId)")
+    }
+}

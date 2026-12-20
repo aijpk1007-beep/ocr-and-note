@@ -55,8 +55,34 @@ class ScreenPhotoTest {
     }
 
     @Test
+    fun rememberBookChoicesAndAddPage() {
+        start()
+        ui.onNodeWithText("새 공책").performClick()
+        val choices = listOf("장미", "모눈", "B5", "가로")
+        choices.forEach { ui.onNodeWithText(it).performClick() }
+        ui.onNodeWithText("만들기").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("쪽 추가").performClick()
+        ui.runOnIdle {
+            val doc = checkNotNull(model.document)
+            check(doc.note.title.isEmpty() && doc.note.cover == "rose")
+            check(doc.sheets.size == 2)
+            check(doc.sheets.all { it.page.width == 709f && it.page.height == 499f && it.page.paper == Paper.GRID })
+            model.title("기록")
+        }
+        ui.onNodeWithContentDescription("뒤로").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("추가").performClick()
+        ui.onNodeWithText("새 공책").performClick()
+        choices.forEach { ui.onNodeWithText(it).assertIsSelected() }
+    }
+
+    @Test
     fun screens() {
         start()
+        photos("empty", "아직 공책이 없습니다.")
+        ui.runOnIdle { model.addFolder(Folder("trip", "여행", position = 0)) }
+        ui.waitUntil(10000) { ui.onAllNodesWithText("여행").fetchSemanticsNodes().isNotEmpty() }
         val art = Bitmap.createBitmap(720, 480, Bitmap.Config.ARGB_8888)
         Canvas(art).apply {
             drawColor(Color.rgb(192, 220, 238))
@@ -68,8 +94,12 @@ class ScreenPhotoTest {
             paint.color = Color.rgb(44, 83, 111)
             drawOval(130f, 290f, 980f, 680f, paint)
         }
-        val note = Note(title = "산책 기록", paper = Paper.LINED, createdAt = 1760000000000L)
+        val note = Note(title = "산책 기록", folderId = "trip", paper = Paper.LINED, createdAt = 1760000000000L)
         runBlocking(Dispatchers.IO) {
+            listOf("moss", "stripe", "rose", "grid", "dot").forEachIndexed { i, cover ->
+                model.store.save(Document(Note(title = listOf("독서", "수학", "일기", "과학", "아이디어")[i],
+                    cover = cover, createdAt = note.createdAt - (i + 1) * 86400000L)))
+            }
             val path = "note-images/illustration"
             val file = model.store.image(path)
             file.parentFile!!.mkdirs()
@@ -81,10 +111,18 @@ class ScreenPhotoTest {
             )).first)
         }
         ui.waitUntil(10000) { ui.onAllNodesWithText(note.title).fetchSemanticsNodes().isNotEmpty() }
-        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("사진").assertIsDisplayed()
-        photos("notes", note.title)
-        ui.onNodeWithText(note.title).performClick()
+        photos("notes", "최근")
+        ui.onNodeWithContentDescription("추가").performClick()
+        photos("add", "스캔해서 PDF 만들기")
+        ui.onNodeWithText("새 공책").performClick()
+        photos("create", "만들기")
+        ui.onNodeWithContentDescription("닫기").performClick()
+        ui.onNodeWithText("여행").performClick()
+        photos("folder", "폴더 안 공책")
+        ui.onAllNodesWithText(note.title)[0].performTouchInput { longClick() }
+        photos("actions", "표지 바꾸기")
+        ui.onNodeWithText("취소").performClick()
+        ui.onAllNodesWithText(note.title)[0].performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("글상자").assertIsDisplayed()
         ui.onNodeWithContentDescription("쪽 추가").assertIsDisplayed()

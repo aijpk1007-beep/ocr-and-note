@@ -15,7 +15,25 @@ import kr.ocrnote.data.*
 import kr.ocrnote.scan.*
 
 class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir)).build()
+    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration).build()
+    val books = db.notes().books()
+    val folders = db.notes().folders()
+    var folder by mutableStateOf(state.get<String>("folder"))
+        private set
+
+    fun enter(id: String?) {
+        folder = id
+        state["folder"] = id
+    }
+
+    fun addFolder(value: Folder) = perform("폴더를 만들 수 없습니다.") {
+        withContext(Dispatchers.IO) { db.notes().insert(value) }
+    }
+
+    fun update(note: Note) = perform("공책을 변경할 수 없습니다.") {
+        withContext(Dispatchers.IO) { db.notes().update(note.copy(updatedAt = System.currentTimeMillis())) }
+    }
+
     val store = NoteStore(db, app.filesDir)
     var document by mutableStateOf<Document?>(null)
         private set
@@ -169,9 +187,9 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         }
     }
 
-    fun open(id: String? = null) = perform("노트를 열 수 없습니다.") {
+    fun open(id: String? = null, newBook: Document? = null) = perform("노트를 열 수 없습니다.") {
         val loaded = withContext(Dispatchers.IO) {
-            if (id == null) Document(Note()).also(store::save)
+            if (id == null) (newBook ?: Document(Note())).also(store::save)
             else store.load(id)
         } ?: return@perform
         state["noteId"] = loaded.note.id
@@ -228,7 +246,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         val doc = document ?: return
         selected = null
         scrollTo = doc.sheets.size
-        change(doc.copy(sheets = doc.sheets + doc.note.sheet(doc.sheets.size)))
+        change(doc.copy(sheets = doc.sheets + doc.newSheet(doc.sheets.size)))
     }
 
     private fun add(content: Content) {

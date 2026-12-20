@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +45,6 @@ import kr.ocrnote.data.*
 import kr.ocrnote.ui.*
 import kr.ocrnote.ui.scan.ScanScreen
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
 
 @Composable
 fun NotesScreen(model: NotesModel = viewModel()) {
@@ -63,33 +60,6 @@ fun NotesScreen(model: NotesModel = viewModel()) {
         model.error?.let { Muted(it) }
         if (doc == null) NoteList(model) { scanning = true }
         else Editor(doc, model)
-    }
-}
-
-@Composable
-private fun NoteList(model: NotesModel, scan: () -> Unit) {
-    val rows by model.store.summaries.collectAsStateWithLifecycle(initialValue = emptyList())
-    var deleting by remember { mutableStateOf<String?>(null) }
-    val date = remember { DateFormat.getDateInstance() }
-    LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { PrimaryButton("스캔해서 PDF 만들기", enabled = !model.busy, onClick = scan) }
-        item { SectionTitle("노트") }
-        item { PrimaryButton("새 노트", enabled = !model.busy) { model.open() } }
-        if (rows.isEmpty()) item { Muted("아직 노트가 없습니다. 새 노트를 만들어 보세요.") }
-        items(rows, key = { it.note.id }) { row ->
-            EntryRow(
-                row.note.title.trim().ifEmpty { row.preview.orEmpty().trim().ifEmpty { "제목 없음" } },
-                listOfNotNull(row.preview, date.format(Date(row.note.updatedAt))).joinToString("\n"),
-                { model.open(row.note.id) },
-                { if (!model.busy) deleting = row.note.id },
-            ) { row.picture?.let { Box(Modifier.size(80.dp)) { Photo(model.store.image(it)) } } }
-        }
-    }
-    deleting?.let { id ->
-        ConfirmDelete("노트와 사진을 삭제할까요?", { deleting = null }) {
-            deleting = null
-            model.delete(id)
-        }
     }
 }
 
@@ -147,14 +117,17 @@ private fun Editor(doc: Document, model: NotesModel) {
             }?.index
         }.collect { if (it != null) model.current = it }
     }
+    var rename by rememberSaveable { mutableStateOf(false) }
+    if (rename) NameDialog("이름 바꾸기", doc.note.title, { rename = false }, model::title)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconAction(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, model::close)
-        Box(Modifier.weight(1f)) {
-            EditField(doc.note.title, "제목", enabled, true, { model.selected = null }, model::title)
+        ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, model::close)
+        Box(Modifier.weight(1f).clickable(enabled) { model.selected = null; rename = true }
+            .padding(vertical = 12.dp)) {
+            SectionTitle(doc.note.displayTitle, 1)
         }
         Muted(if (model.isSaved) "저장됨" else "저장 중")
         Box {
-            IconAction(Icons.Default.MoreVert, "더보기") { more = true }
+            ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
             DropdownMenu(more, { more = false }) {
                 DropdownMenuItem({ Text("쪽 너비에 맞추기") }, { model.scrollTo = model.current; model.zoom = 1f; more = false })
             }
@@ -168,17 +141,17 @@ private fun Editor(doc: Document, model: NotesModel) {
             val neutral = LocalContentColor.current
             val accent = MaterialTheme.colorScheme.primary
             CompositionLocalProvider(LocalContentColor provides if (selected == BlockType.TEXT) accent else neutral) {
-                IconAction(Icons.Default.TextFields, "글상자", enabled, model::addText)
+                ToolIcon(Icons.Default.TextFields, "글상자", enabled, model::addText)
             }
             CompositionLocalProvider(LocalContentColor provides if (selected == BlockType.IMAGE) accent else neutral) {
-                IconAction(Icons.Default.Photo, "사진", enabled) {
+                ToolIcon(Icons.Default.Photo, "사진", enabled) {
                     picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                 }
             }
-            IconAction(Icons.Default.FileOpen, "가져오기", enabled) { model.importing = ImportStep.Sources }
-            IconAction(Icons.Default.Edit, "펜", enabled, soon)
-            IconAction(Icons.Default.Layers, "층", enabled, soon)
-            IconAction(Icons.AutoMirrored.Filled.NoteAdd, "쪽 추가", enabled, model::addPage)
+            ToolIcon(Icons.Default.FileOpen, "가져오기", enabled) { model.importing = ImportStep.Sources }
+            ToolIcon(Icons.Default.Edit, "펜", enabled, soon)
+            ToolIcon(Icons.Default.Layers, "층", enabled, soon)
+            ToolIcon(Icons.AutoMirrored.Filled.NoteAdd, "쪽 추가", enabled, model::addPage)
         }
         Muted("${model.current + 1}/${doc.sheets.size}", Modifier.padding(horizontal = 8.dp))
     }

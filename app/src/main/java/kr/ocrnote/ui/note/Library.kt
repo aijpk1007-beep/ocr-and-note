@@ -1,0 +1,180 @@
+package kr.ocrnote.ui.note
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kr.ocrnote.data.*
+import kr.ocrnote.ui.*
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+internal fun NameDialog(label: String, initial: String, cancel: () -> Unit, save: (String) -> Unit) {
+    var value by rememberSaveable { mutableStateOf(initial) }
+    AlertDialog(onDismissRequest = cancel, title = { SectionTitle(label) },
+        text = { EditField(value, if (label == "폴더 추가") "폴더 이름" else "제목 없음", true, true) { value = it } },
+        confirmButton = {
+            SmallAction("확인", label != "폴더 추가" || value.isNotBlank()) {
+                save(value.trim())
+                cancel()
+            }
+        }, dismissButton = { SmallAction("취소", action = cancel) })
+}
+
+private enum class Action(val label: String) {
+    MENU("공책"), NAME("이름 바꾸기"), COVER("표지 바꾸기"), MOVE("폴더로 옮기기"), DELETE("삭제")
+}
+
+@Composable
+private fun BookActions(note: Note, folders: List<Folder>, model: NotesModel, cancel: () -> Unit) {
+    var action by rememberSaveable { mutableStateOf(Action.MENU) }
+    fun update(next: Note) {
+        model.update(next)
+        cancel()
+    }
+    when (action) {
+        Action.NAME -> NameDialog(action.label, note.title, cancel) { update(note.copy(title = it)) }
+        Action.DELETE -> ConfirmDelete("공책과 사진을 삭제할까요?", cancel) { model.delete(note.id); cancel() }
+        else -> AlertDialog(onDismissRequest = cancel,
+            title = { SectionTitle(if (action == Action.MENU) note.displayTitle else action.label, 1) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    when (action) {
+                        Action.MENU -> Action.entries.drop(1).forEach { option ->
+                            SmallAction(option.label) { action = option }
+                        }
+                        Action.COVER -> Covers(note.title, note.cover) { update(note.copy(cover = it)) }
+                        Action.MOVE -> {
+                            SmallAction("폴더 없음") { update(note.copy(folderId = null)) }
+                            folders.forEach { folder ->
+                                SmallAction(folder.name) { update(note.copy(folderId = folder.id)) }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+            }, confirmButton = { SmallAction("취소", action = cancel) })
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BookTile(note: Note, modifier: Modifier, open: () -> Unit, menu: () -> Unit) {
+    val date = remember(note.updatedAt) { DateFormat.getDateInstance(DateFormat.SHORT).format(Date(note.updatedAt)) }
+    Column(modifier.combinedClickable(onLongClick = menu, onClick = open)) {
+        BookCover(note.cover, note.title, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(4.dp))
+        SectionTitle(note.displayTitle, 1)
+        Muted(date, lines = 1)
+    }
+}
+
+private enum class Order(val label: String) { MODIFIED("수정일"), CREATED("만든 날"), TITLE("제목") }
+
+@Composable
+internal fun NoteList(model: NotesModel, scan: () -> Unit) {
+    val books by model.books.collectAsStateWithLifecycle(initialValue = emptyList())
+    val folders by model.folders.collectAsStateWithLifecycle(initialValue = emptyList())
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var addFolder by rememberSaveable { mutableStateOf(false) }
+    var menu by rememberSaveable { mutableStateOf(false) }
+    var target by rememberSaveable { mutableStateOf<String?>(null) }
+    var list by rememberSaveable { mutableStateOf(false) }
+    var order by rememberSaveable { mutableStateOf(Order.MODIFIED) }
+    val folderId = model.folder
+    val folder = folders.find { it.id == folderId }
+    val back: (() -> Unit)? = if (folderId == null) null else ({ model.enter(null) })
+    BackHandler(back != null) { model.enter(null) }
+    if (creating) {
+        NewBook(model) { creating = false }
+        return
+    }
+    val rows = remember(books, folderId, order) {
+        val filtered = if (folderId == null) books else books.filter { it.folderId == folderId }
+        when (order) {
+            Order.MODIFIED -> filtered
+            Order.CREATED -> filtered.sortedByDescending { it.createdAt }
+            Order.TITLE -> filtered.sortedBy { it.displayTitle }
+        }
+    }
+    AppBar(folder?.name ?: "내 공책", back = back) {
+        IconAction(Icons.Default.Search, "검색", false) {}
+        IconAction(if (list) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
+            if (list) "격자 보기" else "목록 보기") { list = !list }
+    }
+    Box(Modifier.fillMaxSize()) {
+        key(folderId) {
+            LazyVerticalGrid(if (list) GridCells.Fixed(1) else GridCells.Adaptive(104.dp),
+                contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (folderId == null) {
+                    if (books.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("최근") }
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(books.take(10), key = { it.id }) { note ->
+                                    BookTile(note, Modifier.width(96.dp), { model.open(note.id) }, { target = note.id })
+                                }
+                            }
+                        }
+                    }
+                    item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("폴더") }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(folders, key = { it.id }) { item ->
+                                SecondaryButton(item.name, true) { model.enter(item.id) }
+                            }
+                            item { SecondaryButton("폴더 추가", true) { addFolder = true } }
+                        }
+                    }
+                }
+                if (rows.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionTitle(if (folderId == null) "모든 공책" else "폴더 안 공책")
+                            ChoiceRow(Order.entries, order, true, { it.label }) { order = it }
+                        }
+                    }
+                    items(rows, key = { it.id }) { note ->
+                        val open = { model.open(note.id) }
+                        val options = { target = note.id }
+                        if (list) EntryRow(note.displayTitle, DateFormat.getDateInstance().format(Date(note.updatedAt)),
+                            open, options) { BookCover(note.cover, note.title, Modifier.width(56.dp)) }
+                        else BookTile(note, Modifier.fillMaxWidth(), open, options)
+                    }
+                } else item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.padding(horizontal = 32.dp, vertical = 120.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Muted("아직 공책이 없습니다.")
+                        PrimaryButton("새 공책") { creating = true }
+                    }
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            AddButton { menu = true }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("새 공책") }, { menu = false; creating = true })
+                DropdownMenuItem({ Text("스캔해서 PDF 만들기") }, { menu = false; scan() })
+            }
+        }
+    }
+    if (addFolder) NameDialog("폴더 추가", "", { addFolder = false }) {
+        model.addFolder(Folder(name = it, position = folders.size))
+    }
+    books.find { it.id == target }?.let { BookActions(it, folders, model) { target = null } }
+}

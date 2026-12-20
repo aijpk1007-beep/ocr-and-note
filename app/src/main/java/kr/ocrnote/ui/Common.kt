@@ -1,5 +1,6 @@
 package kr.ocrnote.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -156,4 +158,27 @@ object PaperColors {
     val ink = kr.ocrnote.ui.theme.Paper.onSurface
     val rule = kr.ocrnote.ui.theme.Paper.outlineVariant
     val selection = kr.ocrnote.ui.theme.Paper.primary
+}
+
+@Composable
+fun AddButton(action: () -> Unit) {
+    FloatingActionButton(onClick = action) { Icon(Icons.Default.Add, "추가") }
+}
+
+@Composable
+fun PreviewChoice(selected: Boolean, action: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val shape = MaterialTheme.shapes.small
+    Column(Modifier.width(82.dp).clip(shape)
+        .border(2.dp, if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, shape)
+        .selectable(selected, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = action)
+        .padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolIcon(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
+    TooltipBox(TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
+        IconAction(icon, label, enabled, action)
+    }
 }
