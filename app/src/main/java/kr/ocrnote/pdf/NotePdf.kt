@@ -34,41 +34,54 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
             nonStrokingAlphaConstant = 105 / 255f
             strokingAlphaConstant = 105 / 255f
         }
-        for ((index, sheet) in sheets.withIndex()) {
-            checkpoint(index)
-            val page = sheet.page
-            val target = PDPage(PDRectangle(page.width, page.height))
-            pdf.addPage(target)
-            PDPageContentStream(pdf, target).use { stream ->
-                with(stream) {
-                    // Match the editor's top-left origin. Flip text and pictures back locally.
-                    transform(Matrix(1f, 0f, 0f, -1f, 0f, page.height))
-                    setLineCapStyle(1)
-                    setLineJoinStyle(1)
-                    if (options.paper) ruling(page)
-                    fun draw(stroke: Stroke) {
-                        checkpoint(index)
-                        ink(stroke, alpha) { checkpoint(index) }
-                    }
-                    for (layer in sheet.layers) {
-                        if (!layer.visible && !options.hidden) continue
-                        for (group in sheet.drawGroups(layer.id)) {
-                            group.markers.forEach(::draw)
-                            var cursor = 0
-                            for (item in group.texts) {
-                                while (cursor < group.pens.size && group.pens[cursor].z < item.z) draw(group.pens[cursor++])
-                                if (item.text.isNotEmpty()) textBox(item, font)
+        val importer = com.tom_roush.pdfbox.multipdf.LayerUtility(pdf)
+        var source: PDDocument? = null
+        var last: String? = null
+        try {
+            for ((index, sheet) in sheets.withIndex()) {
+                checkpoint(index)
+                val page = sheet.page
+                val target = PDPage(PDRectangle(page.width, page.height))
+                pdf.addPage(target)
+                PDPageContentStream(pdf, target).use { stream ->
+                    with(stream) {
+                        page.pdfId?.let { id ->
+                            if (id != last) {
+                                source?.close()
+                                source = context.openBookPdf(pdfFile(context.filesDir, id))
+                                last = id
                             }
-                            while (cursor < group.pens.size) draw(group.pens[cursor++])
-                            group.picture?.let {
-                                checkpoint(index)
-                                picture(pdf, it, image(checkNotNull(it.imagePath)))
+                            background(checkNotNull(source), checkNotNull(page.pdfPage), importer)
+                        }
+                        // Match the editor's top-left origin. Flip text and pictures back locally.
+                        transform(Matrix(1f, 0f, 0f, -1f, 0f, page.height))
+                        setLineCapStyle(1)
+                        setLineJoinStyle(1)
+                        if (options.paper) ruling(page)
+                        fun draw(stroke: Stroke) {
+                            checkpoint(index)
+                            ink(stroke, alpha) { checkpoint(index) }
+                        }
+                        for (layer in sheet.layers) {
+                            if (!layer.visible && !options.hidden) continue
+                            for (group in sheet.drawGroups(layer.id)) {
+                                group.markers.forEach(::draw)
+                                var cursor = 0
+                                for (item in group.texts) {
+                                    while (cursor < group.pens.size && group.pens[cursor].z < item.z) draw(group.pens[cursor++])
+                                    if (item.text.isNotEmpty()) textBox(item, font)
+                                }
+                                while (cursor < group.pens.size) draw(group.pens[cursor++])
+                                group.picture?.let {
+                                    checkpoint(index)
+                                    picture(pdf, it, image(checkNotNull(it.imagePath)))
+                                }
                             }
                         }
                     }
                 }
             }
-        }
+        } finally { source?.close() }
         checkpoint(sheets.size)
         // PDFBox serializes embedded images after the last page is drawn.
         // Keep cancellation responsive while copying those bytes to SAF or print.
@@ -224,4 +237,23 @@ private fun PDPageContentStream.picture(pdf: PDDocument, e: Element, file: File)
         else -> Matrix(w, 0f, 0f, -h, x, y + h)
     }
     drawImage(obj, matrix)
+}
+
+// LayerUtility copies fonts and streams. Set the crop and rotation explicitly
+// so a landscape page uses the same point coordinates as the editor.
+private fun PDPageContentStream.background(source: PDDocument, index: Int,
+    importer: com.tom_roush.pdfbox.multipdf.LayerUtility) {
+    val page = source.getPage(index)
+    val form = importer.importPageAsForm(source, page)
+    form.cosObject.removeItem(com.tom_roush.pdfbox.cos.COSName.MATRIX)
+    val r = page.cropBox
+    saveGraphicsState()
+    transform(when (page.rotation) {
+        90 -> Matrix(0f,-1f,1f,0f,-r.lowerLeftY,r.upperRightX)
+        180 -> Matrix(-1f,0f,0f,-1f,r.upperRightX,r.upperRightY)
+        270 -> Matrix(0f,1f,-1f,0f,r.upperRightY,-r.lowerLeftX)
+        else -> Matrix(1f,0f,0f,1f,-r.lowerLeftX,-r.lowerLeftY)
+    })
+    drawForm(form)
+    restoreGraphicsState()
 }

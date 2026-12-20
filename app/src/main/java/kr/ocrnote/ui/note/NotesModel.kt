@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kr.ocrnote.core.note.*
 import kr.ocrnote.data.*
 import kr.ocrnote.scan.*
+import kr.ocrnote.pdf.*
 
 internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
     val uri = Uri.parse(key.removePrefix("pending:"))
@@ -36,7 +37,7 @@ internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
 }
 
 class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration).build()
+    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration).build()
     val books = db.notes().books()
     val folders = db.notes().folders()
     var folder by mutableStateOf(state.get<String>("folder"))
@@ -92,6 +93,77 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     internal var importing by mutableStateOf<ImportStep?>(null)
     private var importJob: Job? = null
     private var pdf: AndroidPages? = null
+    internal val renderer = BookRenderer()
+    internal fun bookmark(index: Int, title: String?) {
+        val doc = document ?: return
+        val sheet = doc.sheets[index]
+        replaceSheet(doc, sheet.copy(page = sheet.page.copy(bookmark = title)))
+    }
+
+    internal fun bookPdf(uri: Uri?) {
+        if (uri == null || busy) return
+        val app = getApplication<Application>()
+        val after = current
+        val original = document
+        runImport("PDF 복사 중") {
+            val temp = java.io.File.createTempFile("book", ".pdf", app.cacheDir)
+            try {
+                val id = withContext(Dispatchers.IO) { app.stagePdf(uri, temp) }
+                val selected = if (original == null) null else {
+                    val choice = CompletableDeferred<Set<Int>>()
+                    withContext(Dispatchers.IO) {
+                        renderer.open(temp).use { renderer ->
+                            withContext(Dispatchers.Main) {
+                                importing = ImportStep.PickPdf(renderer, renderer.count, choice)
+                            }
+                            choice.await()
+                        }
+                    }
+                }
+                importing = ImportStep.Progress("PDF 쪽 읽는 중")
+                val next = withContext(Dispatchers.IO) {
+                    app.openBookPdf(temp).use { source ->
+                        if (source.isEncrypted) throw SecurityException()
+                        val count = source.numberOfPages
+                        val pages = source.bookPages(id, selected) { i ->
+                            ensureActive()
+                            if (i > 0 && i % 50 == 0) importing = ImportStep.Progress("PDF 쪽 읽는 중 $i/$count")
+                        }
+                        val doc = original ?: Document(Note(title = "PDF 교재", folderId = folder), emptyList())
+                        doc.insertPdf(if (original == null) -1 else after, pages)
+                            .copy(note = doc.note.copy(updatedAt = System.currentTimeMillis()))
+                    }
+                }
+                importing = ImportStep.Progress("저장 중", false)
+                writes.withLock {
+                    withContext(Dispatchers.IO + NonCancellable) {
+                        val file = pdfFile(app.filesDir, id)
+                        file.parentFile!!.mkdirs()
+                        if (!file.exists()) check(temp.renameTo(file))
+                        try {
+                            store.save(next)
+                        } catch (e: Exception) {
+                            store.discardUnusedPdf(id)
+                            throw e
+                        }
+                    }
+                    state["noteId"] = next.note.id
+                    saved = next
+                    document = next
+                    clearSelection()
+                    scrollTo = if (original == null) 0 else after + 1
+                    importing = null
+                }
+            } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+                throw SecurityException()
+            } catch (e: java.io.IOException) {
+                currentCoroutineContext().ensureActive()
+                importing = ImportStep.Failure("PDF가 손상됐거나 읽을 수 없어요. 파일과 저장 공간을 확인해 주세요.")
+            } finally {
+                temp.delete()
+            }
+        }
+    }
 
 
     fun cancelImport() {
@@ -310,6 +382,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
 
     fun delete(id: String) = perform("노트를 삭제할 수 없습니다.") {
         withContext(Dispatchers.IO) { store.delete(id) }
+        withContext(renderer.worker) { renderer.release() }
         histories.remove(id)
     }
 
@@ -517,6 +590,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         ink.exitSpecial()
         picked = null
         document = null
+        viewModelScope.launch(renderer.worker) { renderer.release() }
         current = 0
         selected = null
         zoom = 1f
@@ -525,6 +599,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     }
 
     override fun onCleared() {
+        viewModelScope.launch(NonCancellable + renderer.worker) { renderer.release() }
         releasePdf()
         store.clearUndoImages()
         db.close()

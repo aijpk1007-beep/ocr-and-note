@@ -108,6 +108,7 @@ private enum class Order(val label: String) { MODIFIED("수정일"), CREATED("�
 
 @Composable
 internal fun NoteList(model: NotesModel, scan: () -> Unit) {
+    val book = bookPicker(model)
     val books by model.books.collectAsStateWithLifecycle(initialValue = emptyList())
     val folders by model.folders.collectAsStateWithLifecycle(initialValue = emptyList())
     var creating by rememberSaveable { mutableStateOf(false) }
@@ -221,6 +222,7 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
             AddButton { menu = true }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("새 공책") }, { menu = false; creating = true })
+                DropdownMenuItem({ Text("PDF 불러오기") }, { menu = false; book() }, enabled = !model.busy)
                 DropdownMenuItem({ Text("스캔해서 PDF 만들기") }, { menu = false; scan() })
             }
         }

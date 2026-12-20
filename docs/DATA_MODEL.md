@@ -5,7 +5,7 @@
 ```
 Folder (id, name, color, position, createdAt)
 Note (id, title, createdAt, updatedAt, cover, paper, folderId?)
- └─ Page (id, noteId, position, paper, width, height)
+ └─ Page (id, noteId, position, paper, width, height, pdfId?, pdfPage?, outline?, bookmark?)
      └─ Layer (id, pageId, position, name, visible)
          ├─ Element (id, layerId, z, type, x, y, w, h, text, imagePath, textScale)
          └─ Stroke (id, layerId, z, tool, color, width, points, createdAt)
@@ -37,3 +37,13 @@ Note (id, title, createdAt, updatedAt, cover, paper, folderId?)
 기존 공책의 제목과 시각을 유지한다. 빈 공책에도 한 쪽과 기본 층을 둔다. NoteBlock을 position 순으로 읽고 48pt 안쪽에 16pt 간격으로 쌓는다. 글은 전각 20pt와 줄 높이 28pt로 추정한다. 긴 글은 문단을 우선하고 한 문단이 너무 길면 줄 단위로 나눈다. 줄바꿈은 원문에 남긴다. 그림은 파일의 크기와 회전 정보를 읽어 비율을 유지하며 안쪽에 맞춘다. 크기를 알 수 없으면 4대 3으로 본다. 남은 공간이 부족하면 새 쪽에 놓는다. 모든 공책을 옮긴 뒤 이전 테이블을 삭제한다.
 
 사진 원본과 가져온 영역은 앱 내부 note-images 아래에 둔다. 이전과 요소 복사 때는 경로만 재사용한다. 저장은 한 트랜잭션에서 처리하고 마지막 참조가 사라진 파일만 성공 후 삭제한다. 빈 문자열인 글상자는 저장하지 않는다. 긴 글에서 분리된 공백과 줄바꿈은 유지한다. 화면을 떠날 때 제목과 모든 층의 요소·획이 모두 비면 공책을 삭제한다.
+
+## 교재 PDF • [Room 6](../app/schemas/kr.ocrnote.data.NoteDatabase/6.json)
+
+5→6 이전은 Page에 nullable 열 네 개를 추가한다. 기존 쪽은 모두 null이다. pdfId는 원본의 SHA-256(소문자 64자리), pdfPage는 0부터 센 원본 쪽 번호다. width·height는 CropBox에 회전을 적용한 pt 크기다. outline은 이 쪽으로 연결되는 원본 목차 제목을 줄바꿈으로 구분해 보관한다. bookmark는 사용자가 이 공책의 쪽에 붙인 이름이다.
+
+원본은 내부 저장소의 `pdfs/<pdfId>.pdf`에 한 번 보관한다. 마지막 참조가 사라지면 원본과 같은 ID의 글자 캐시 디렉터리를 삭제한다.
+
+- `pdfs/<pdfId>/<pdfPage>.boxes`가 없으면 추출 전, 0바이트면 글자 없음이다. 임시 파일을 다 쓴 뒤 이름을 바꾼다.
+- DataOutputStream 순서는 글자 수와 글자 상자들, 줄 수와 각 줄의 데이터다. 각 줄은 줄 상자, 단어 수, 단어 상자들로 구성한다. 개수는 Int다.
+- 상자는 UTF-8 바이트 길이(Int), UTF-8 글자, 왼쪽·위·오른쪽·아래(Float) 순이다. 원점은 회전된 쪽의 왼쪽 위이며 단위는 pt다.

@@ -60,6 +60,7 @@ fun NotesScreen(model: NotesModel = viewModel()) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.flush() }
     ExportDialog(model.export, model.store)
+    ImportDialog(model)
     val doc = model.document
     BackHandler(enabled = doc != null || model.busy) { model.close() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -103,6 +104,9 @@ internal fun Photo(file: File, limit: Int = 1600, cover: Boolean = false) {
 
 @Composable
 private fun Editor(doc: Document, model: NotesModel) {
+    val book = bookPicker(model)
+    var showPages by remember { mutableStateOf(false) }
+    if (showPages) PageBrowser(doc, model) { showPages = false }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> uri?.let(model::photo) }
     val enabled = !model.busy
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -112,7 +116,6 @@ private fun Editor(doc: Document, model: NotesModel) {
     val focus = LocalFocusManager.current
     if (layers) LayerPanel(doc.sheets[model.current], model) { layers = false }
     BackHandler(model.ink.panel) { model.ink.panel = false }
-    ImportDialog(model)
     LaunchedEffect(model.scrollTo) {
         model.scrollTo?.let { list.scrollToItem(it) }
         model.scrollTo = null
@@ -179,8 +182,9 @@ private fun Editor(doc: Document, model: NotesModel) {
                 model.picked = null
                 model.addPage()
             }
+            ToolChoice(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled) { book() }
         }
-        Muted("${model.current + 1}/${doc.sheets.size}", Modifier.padding(horizontal = 8.dp))
+        Muted("${model.current + 1}/${doc.sheets.size}", Modifier.clickable { showPages = true }.padding(horizontal = 8.dp))
     }
     if (model.ink.shapes) ShapeTools(model.ink)
     if (model.ink.lasso) SelectionTools(model)
@@ -249,7 +253,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
     val input = if (preview) Modifier else with(ink) { Modifier.inkInput(page.id, scale, model) }
     Box(Modifier.width(width).height(width * (page.height / page.width)).shadow(2.dp)
         .background(PaperColors.sheet).clipToBounds().then(input)) {
-        Canvas(Modifier.matchParentSize()) {
+        if (page.pdfId != null) PdfBackground(page, width, preview, model) else Canvas(Modifier.matchParentSize()) {
             val step = scale.screen(LINE)
             val color = PaperColors.rule
             if (page.paper != Paper.BLANK) {

@@ -32,6 +32,7 @@ import kr.ocrnote.ui.*
 @Composable
 internal fun ImportDialog(model: NotesModel) {
     val activity = checkNotNull(LocalActivity.current)
+    val book = bookPicker(model)
     val files = rememberLauncherForActivityResult(OpenDocument(), model::readImport)
     val photos = rememberLauncherForActivityResult(PickVisualMedia(), model::readImport)
     val scanner = rememberLauncherForActivityResult(StartIntentSenderForResult()) {
@@ -63,6 +64,7 @@ internal fun ImportDialog(model: NotesModel) {
                 }
             }
             when (step) {
+                is ImportStep.PickPdf -> PdfPicker(step)
                 is ImportStep.Pages -> PageGrid(step, model::page)
                 is ImportStep.Crop -> CropCanvas(step)
                 else -> Column(
@@ -72,6 +74,7 @@ internal fun ImportDialog(model: NotesModel) {
                     when (step) {
                         ImportStep.Sources -> {
                             SectionTitle("가져오기")
+                            PrimaryButton("PDF 쪽 넣기") { book() }
                             PrimaryButton("파일에서") {
                                 launchPicker { files.launch(arrayOf("application/pdf", "image/*")) }
                             }

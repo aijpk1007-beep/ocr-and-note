@@ -109,6 +109,8 @@ internal sealed interface ImportStep {
     data object Sources : ImportStep
     data class Progress(val label: String, val cancelable: Boolean = true) : ImportStep
     data class Failure(val message: String) : ImportStep
+    data class PickPdf(val renderer: PdfImages, val count: Int,
+        val choice: kotlinx.coroutines.CompletableDeferred<Set<Int>>) : ImportStep
     data class Pages(val renderer: kr.ocrnote.scan.AndroidPages, val count: Int) : ImportStep
     class Crop(val source: Bitmap, val target: Element? = null) : ImportStep {
         var box by androidx.compose.runtime.mutableStateOf(PixelBox(0, 0, source.width, source.height))

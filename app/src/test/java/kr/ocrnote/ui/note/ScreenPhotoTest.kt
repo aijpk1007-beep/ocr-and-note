@@ -17,6 +17,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kr.ocrnote.data.*
+import kr.ocrnote.pdf.openBookPdf
 import kr.ocrnote.ui.theme.OcrNoteTheme
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +30,84 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "ko-rKR-w390dp-h844dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenPhotoTest {
+    @Test
+    @Config(sdk = [35])
+    fun textbook() {
+        start()
+        val context = host.context
+        // Robolectric cannot detach an Android native file descriptor on the JVM.
+        model.renderer.open = { file -> object : PdfImages {
+            val pdf = context.openBookPdf(file)
+            val images = com.tom_roush.pdfbox.rendering.PDFRenderer(pdf)
+            override val count = pdf.numberOfPages
+            @Synchronized override fun render(index: Int, edge: Int): Bitmap {
+                val crop = pdf.getPage(index).cropBox
+                return images.renderImage(index, edge / maxOf(crop.width, crop.height))
+            }
+            @Synchronized override fun close() = pdf.close()
+        } }
+        val source = File(context.cacheDir, "sample.pdf")
+        val note = Note()
+        val chapters = listOf("물의 순환", "구름과 비", "강과 바다", "지하수", "숲의 역할", "기후", "생태계", "물의 이용")
+        val pages = List(chapters.size) { i ->
+            val sheet = note.sheet(i)
+            sheet.copy(elements = listOf(Element(layerId = sheet.activeId, z = 0, type = BlockType.TEXT,
+                x = 40f, y = 90f, w = 490f, h = 90f, text = "제${i+1}장  ${chapters[i]}", textScale = 2f),
+                Element(layerId = sheet.activeId, z = 1, type = BlockType.TEXT, x = 40f, y = 190f,
+                    w = 510f, h = 300f, text = if (i == 0)
+                        "바다에서 증발한 물은 어디로 갈까요?\n\n수증기는 공기와 함께 높이 올라가면서 식습니다.\n작은 물방울이 모이면 구름이 됩니다."
+                        else "학습 활동\n\n주변에서 관찰한 현상을 기록해 봅시다.")))
+        }
+        val bytes = java.io.ByteArrayOutputStream()
+        kr.ocrnote.pdf.writeNotePdf(context, pages, kr.ocrnote.pdf.PdfOptions(), { error("image") }, bytes)
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes.toByteArray()).use { pdf ->
+            val outline = com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline()
+            pdf.documentCatalog.documentOutline = outline
+            chapters.forEachIndexed { i, chapter ->
+                outline.addLast(com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem().apply {
+                    title = chapter
+                    setDestination(pdf.getPage(i))
+                })
+            }
+            pdf.save(source)
+        }
+        val uri = android.net.Uri.fromFile(source)
+        ui.runOnIdle { model.bookPdf(uri) }
+        ui.waitUntil(15000) { ui.onAllNodesWithText("1/8").fetchSemanticsNodes().isNotEmpty() || model.importing is ImportStep.Failure }
+        check(model.document != null) { model.importing.toString() }
+        ui.runOnIdle {
+            val sheet = model.document!!.sheets.first()
+            model.bookmark(0, "복습할 부분")
+            model.commitInk(sheet.page.id, sheet.activeId, emptyList(), listOf(Stroke(
+                layerId = sheet.activeId, z = 1, tool = InkTool.PEN, color = Color.BLUE, width = 3f,
+                points = kr.ocrnote.core.note.InkPoints(listOf(
+                    kr.ocrnote.core.note.InkPoint(40f, 145f), kr.ocrnote.core.note.InkPoint(145f, 148f),
+                    kr.ocrnote.core.note.InkPoint(275f, 143f))))))
+        }
+        ui.waitUntil(10000) { ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
+        photos("pdf-book", "1/8")
+        ui.onNodeWithText("1/8").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
+        photos("pdf-two", "2열")
+        ui.onNodeWithText("4열").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
+        photos("pdf-four", "4열")
+        ui.onNodeWithText("목차").performClick()
+        photos("pdf-index", "복습할 부분 · 1쪽")
+        ui.onNodeWithText("복습할 부분 · 1쪽").performClick()
+        ui.runOnIdle { model.bookPdf(uri) }
+        ui.waitUntil(15000) { ui.onAllNodesWithText("PDF 쪽 고르기").fetchSemanticsNodes().isNotEmpty() || model.importing is ImportStep.Failure }
+        ui.onNodeWithText("2쪽").performClick()
+        photos("pdf-select", "PDF 쪽 고르기")
+        ui.onNodeWithText("1쪽 넣기").performClick()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("2/9").fetchSemanticsNodes().isNotEmpty() }
+        check(model.document!!.sheets[1].page.pdfPage == 1)
+        check(File(context.filesDir, "pdfs").listFiles()!!.count { it.extension == "pdf" } == 1)
+        ui.onNodeWithText("2/9").performClick()
+        ui.onNodeWithText("목차").performClick()
+        ui.onNodeWithText("지하수 · 5쪽").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("5/9").fetchSemanticsNodes().isNotEmpty() }
+    }
     @get:Rule val ui = createComposeRule()
     private val dark = mutableStateOf(false)
     private lateinit var model: NotesModel

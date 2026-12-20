@@ -21,6 +21,58 @@ import java.io.File
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NotePdfTest {
+    @Test fun thousandPageImportCanStopAndResumeWithSelection() {
+        val id = "b".repeat(64)
+        PDDocument().use { source ->
+            repeat(1000) { source.addPage(com.tom_roush.pdfbox.pdmodel.PDPage()) }
+            var processed = 0
+            try {
+                source.bookPages(id, null) {
+                    processed = it
+                    if (it == 150) throw kotlinx.coroutines.CancellationException()
+                }
+                fail("import was not cancelled")
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                assertEquals(150, processed)
+            }
+            val subset = source.bookPages(id, setOf(999, 4)) {}
+            assertEquals(listOf(4, 999), subset.map { it.pdfPage })
+            assertEquals(1000, source.bookPages(id, null) {}.size)
+        }
+    }
+
+
+    @Test fun selectedPagesKeepOutlineTextAndRotation() {
+        val id = "a".repeat(64)
+        val file = pdfFile(context.filesDir, id)
+        file.parentFile!!.mkdirs()
+        pdf(listOf(base, drawing, base), PdfOptions()).use { source ->
+            val outline = com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline()
+            source.documentCatalog.documentOutline = outline
+            outline.addLast(com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem().apply {
+                title = "시작"
+                setDestination(source.getPage(1))
+            })
+            source.getPage(1).rotation = 90
+            source.save(file)
+        }
+        val pages = context.openBookPdf(file).use { source ->
+            val chars = source.getPage(1).characters()
+            assertTrue(chars.any { it.text == "한" && it.right > it.left && it.bottom > it.top })
+            source.bookPages(id, setOf(1, 2)) {}
+        }
+        val doc = Document(book, listOf(base, book.sheet(1))).insertPdf(0, pages)
+        assertEquals(listOf(null, 1, 2, null), doc.sheets.map { it.page.pdfPage })
+        assertEquals(listOf(0, 1, 2, 3), doc.sheets.map { it.page.position })
+        assertEquals("시작", pages.first().outline)
+        assertEquals(base.page.height, pages.first().width)
+        assertEquals(base.page.width, pages.first().height)
+        assertTrue(context.cacheText(pages.first()))
+        assertFalse(context.cacheText(pages.last()))
+        pdf(doc.sheets, PdfOptions()).use {
+            assertTrue(PDFTextStripper().getText(it).replace(Regex("\\s"), "").contains("한글과PDF검색"))
+        }
+    }
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val book = Note(paper = Paper.GRID)
     private val base = book.sheet(0)
