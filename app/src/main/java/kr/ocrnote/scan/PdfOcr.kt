@@ -38,7 +38,7 @@ internal fun interface PageRenderer : AutoCloseable {
     override fun close() {}
 }
 
-private class AndroidPages(input: File) : PageRenderer {
+internal class AndroidPages(input: File) : PageRenderer {
     private val renderer = ParcelFileDescriptor.open(input, ParcelFileDescriptor.MODE_READ_ONLY).let { fd ->
         try {
             PdfRenderer(fd) // 성공하면 PdfRenderer가 fd 소유권을 갖는다.
@@ -48,10 +48,13 @@ private class AndroidPages(input: File) : PageRenderer {
         }
     }
 
-    override fun close() = renderer.close()
+    @Synchronized override fun close() = renderer.close()
+    val count get() = renderer.pageCount
 
-    override fun render(index: Int): Bitmap = renderer.openPage(index).use { page ->
-        val scale = 2400.0 / maxOf(page.width, page.height)
+    override fun render(index: Int): Bitmap = render(index, 2400)
+
+    @Synchronized fun render(index: Int, longEdge: Int): Bitmap = renderer.openPage(index).use { page ->
+        val scale = longEdge.toDouble() / maxOf(page.width, page.height)
         val bitmap = Bitmap.createBitmap(
             (page.width * scale).roundToInt().coerceAtLeast(1),
             (page.height * scale).roundToInt().coerceAtLeast(1),

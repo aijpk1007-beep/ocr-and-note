@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kr.ocrnote.core.note.*
 import kr.ocrnote.data.*
+import kr.ocrnote.scan.*
 
 class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
     private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").build()
@@ -25,6 +26,125 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     private var timer: Job? = null
     private val writes = Mutex()
     private var saved: Document? = null
+    private var anchor: String? = null
+    var scrollTo by mutableStateOf<Int?>(null)
+    internal var importing by mutableStateOf<ImportStep?>(null)
+    private var importJob: Job? = null
+    private var pdf: AndroidPages? = null
+
+    fun focus(id: String) { anchor = id }
+
+    fun cancelImport() {
+        importJob?.cancel()
+        importJob = null
+        importing = null
+        releasePdf()
+    }
+
+    private fun releasePdf() {
+        val pages = pdf ?: return
+        pdf = null
+        viewModelScope.launch(Dispatchers.IO + NonCancellable) { pages.close() }
+    }
+
+    private fun runImport(message: String, action: suspend () -> Unit) {
+        importing = ImportStep.Progress(message)
+        importJob = viewModelScope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                releasePdf()
+                importing = ImportStep.Failure(when (e) {
+                    is SecurityException -> "암호가 걸렸거나 접근할 수 없는 파일입니다."
+                    is ModelUnavailable -> "한글 인식 모델을 준비하지 못했어요. 연결을 확인해 주세요."
+                    else -> "가져오지 못했어요. 파일과 저장 공간을 확인해 주세요."
+                })
+            }
+        }
+    }
+
+    fun readImport(uri: Uri?) {
+        if (uri == null) return cancelImport()
+        runImport("자료 여는 중") {
+            val app = getApplication<Application>()
+            var opened: AndroidPages? = null
+            try {
+                val step = withContext(Dispatchers.IO) {
+                    app.withImportFile { file ->
+                        val resolver = app.contentResolver
+                        checkNotNull(resolver.openInputStream(uri)).use { input ->
+                            file.outputStream().use { output ->
+                                val buffer = ByteArray(65536)
+                                while (true) {
+                                    ensureActive()
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    output.write(buffer, 0, n)
+                                }
+                            }
+                        }
+                        val header = ByteArray(5)
+                        file.inputStream().use { it.read(header) }
+                        if (header.decodeToString() == "%PDF-" || resolver.getType(uri) == "application/pdf") {
+                            // 열린 파일 디스크립터는 캐시 경로 삭제 후에도 유효하다.
+                            val pages = AndroidPages(file)
+                            opened = pages
+                            check(pages.count > 0)
+                            ImportStep.Pages(pages, pages.count)
+                        } else ImportStep.Crop(readPhoto(file))
+                    }
+                }
+                pdf = opened
+                opened = null
+                importing = step
+            } finally {
+                opened?.close()
+            }
+        }
+    }
+
+    fun page(index: Int) {
+        val pages = pdf ?: return
+        runImport("쪽 여는 중") {
+            val bitmap = withContext(Dispatchers.IO) { pages.render(index) }
+            releasePdf()
+            importing = ImportStep.Crop(bitmap)
+        }
+    }
+
+    internal fun insert(crop: ImportStep.Crop, mode: ImportMode) {
+        runImport(if (mode == ImportMode.IMAGE) "그림 준비 중" else "한글 인식 모델 준비 중") {
+            val app = getApplication<Application>()
+            val selection = try {
+                withContext(Dispatchers.Default) {
+                    selectRegion(crop.source, crop.box, mode) { bitmap ->
+                        fun status(label: String) {
+                            launch(Dispatchers.Main) { importing = ImportStep.Progress(label) }
+                        }
+                        recognizePage(app, bitmap, { status("한글 인식 모델 받는 중") }, { status("글자 인식 중") })
+                    }
+                }
+            } catch (_: NoImportText) {
+                importing = ImportStep.Empty(crop)
+                return@runImport
+            }
+            importing = ImportStep.Progress("노트에 저장 중", cancelable = false)
+            writes.withLock {
+                val doc = checkNotNull(document)
+                val (next, index) = withContext(Dispatchers.IO) {
+                    store.insertSelection(app, doc, anchor, mode, selection)
+                }
+                saved = next
+                document = next
+                error = null
+                scrollTo = index
+            }
+            importing = null
+        }
+    }
 
     init {
         state.get<String>("noteId")?.let { open(it) }
@@ -80,7 +200,10 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         change(doc.copy(blocks = doc.blocks.transform()))
     }
 
-    fun text(id: String, value: String) = edit { map { if (it.id == id) it.copy(text = value) else it } }
+    fun text(id: String, value: String) = edit {
+        focus(id)
+        map { if (it.id == id) it.copy(text = value) else it }
+    }
     fun move(id: String, offset: Int) = edit { moveBlock(indexOfFirst { it.id == id }, offset) }
     fun remove(id: String) = edit { deleteBlock(indexOfFirst { it.id == id }) }
     fun addText() = edit { insertBlock(NoteBlock(noteId = checkNotNull(document).note.id)) }
@@ -123,10 +246,13 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         persist(discardEmpty = true)
         state.remove<String>("noteId")
         document = null
+        anchor = null
+        scrollTo = null
         saved = null
     }
 
     override fun onCleared() {
+        releasePdf()
         db.close()
     }
 }

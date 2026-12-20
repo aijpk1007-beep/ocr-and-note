@@ -87,9 +87,7 @@ internal suspend fun saveScanText(
         ensureActive()
         val bitmap = decodePage(file)
         try {
-            OcrPage(recognize(index, bitmap).textBlocks.map { block ->
-                OcrBlock(block.lines.map { it.text })
-            })
+            recognize(index, bitmap).page()
         } finally {
             bitmap.recycle()
         }
@@ -110,6 +108,32 @@ private suspend fun writeScan(
     downloading: () -> Unit,
     progress: (Int) -> Unit,
     write: kotlinx.coroutines.CoroutineScope.(OutputStream, (Int, Bitmap) -> Text) -> Unit,
+) = withRecognizer(context, downloading) { recognize ->
+    checkNotNull(context.contentResolver.openOutputStream(uri)).use { output ->
+        write(output) { index, bitmap ->
+            ensureActive()
+            progress(index + 1)
+            recognize(bitmap)
+        }
+    }
+}
+
+private fun Text.page() = OcrPage(textBlocks.map { block -> OcrBlock(block.lines.map { it.text }) })
+
+internal suspend fun recognizePage(
+    context: Context,
+    bitmap: Bitmap,
+    downloading: () -> Unit,
+    recognizing: () -> Unit,
+): OcrPage = withRecognizer(context, downloading) { recognize ->
+    recognizing()
+    recognize(bitmap).page()
+}
+
+private suspend fun <T> withRecognizer(
+    context: Context,
+    downloading: () -> Unit,
+    action: kotlinx.coroutines.CoroutineScope.((Bitmap) -> Text) -> T,
 ) = withContext(Dispatchers.IO) {
     val client = try {
         TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
@@ -126,13 +150,9 @@ private suspend fun writeScan(
             throw ModelUnavailable()
         }
         ensureActive()
-        checkNotNull(context.contentResolver.openOutputStream(uri)).use { output ->
-            write(output) { index, bitmap ->
-                ensureActive()
-                progress(index + 1)
-                // 인식 작업이 끝난 뒤에만 비트맵을 해제한다.
-                Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)))
-            }
+        action { bitmap ->
+            // 인식 작업이 끝난 뒤에만 비트맵을 해제한다.
+            Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)))
         }
     } finally {
         client.close()
