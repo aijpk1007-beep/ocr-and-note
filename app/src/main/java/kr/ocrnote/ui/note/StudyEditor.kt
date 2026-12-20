@@ -1,5 +1,10 @@
 package kr.ocrnote.ui.note
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
@@ -24,6 +29,19 @@ internal val LocalStudy = compositionLocalOf<LinkSession?> { null }
 internal data class Area(val page: Page, val region: Region)
 internal data class DropTarget(val page: String, val at: Point)
 
+internal val notebookColors = linkedMapOf(
+    "파랑" to 0xff28559b.toInt(), "주황" to 0xffb5541c.toInt(), "초록" to 0xff2a7050.toInt(),
+    "보라" to 0xff72548c.toInt(), "분홍" to 0xffa75172.toInt(), "빨강" to 0xffa34141.toInt(),
+    "노랑" to 0xff987418.toInt()
+)
+
+@Composable
+internal fun NotebookDot(color: Color) {
+    Box(Modifier.size(10.dp).background(color, CircleShape))
+}
+
+internal data class Peek(val link: SourceLink, val number: Int, val color: Color, val chip: Rect)
+
 internal class LinkSession(val root: NotesModel) {
     var exists by mutableStateOf(false)
     var tabs by mutableStateOf(emptyList<TabInfo>())
@@ -36,7 +54,7 @@ internal class LinkSession(val root: NotesModel) {
     var area by mutableStateOf<Area?>(null)
     var drag by mutableStateOf<Rect?>(null)
     var drop by mutableStateOf<DropTarget?>(null)
-    var peek by mutableStateOf<SourceLink?>(null)
+    var peek by mutableStateOf<Peek?>(null)
     var flash by mutableStateOf<SourceLink?>(null)
     val surfaces = mutableMapOf<String,LayoutCoordinates>()
     var origin = Offset.Zero
@@ -118,14 +136,22 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
                                 for (tab in session.members) {
                                     val member = tab.member
                                     val selected = member.noteId == other?.note?.id
-                                    Row(Modifier.background(if (selected) Color(member.color).copy(alpha=.16f) else Color.Transparent),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        Text(" ●",color = Color(member.color))
-                                        SmallAction("${tab.title.ifBlank { "제목 없음" }} · ${tab.total}", !partner.busy) {
+                                    val color = Color(member.color)
+                                    Row(Modifier.fillMaxHeight().selectable(selected, enabled = !partner.busy, role = Role.Tab) {
                                             if (!selected) partner.switchTo(member.noteId)
                                             session.activeNote = true
                                             if (session.ratio == 1f) session.ratio = .5f
-                                        }
+                                        }.drawBehind {
+                                            if (selected) {
+                                                val h = 3.dp.toPx()
+                                                drawRect(color, Offset(0f, size.height - h), Size(size.width, h))
+                                            }
+                                        }.padding(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        NotebookDot(color)
+                                        Text("${tab.title.ifBlank { "제목 없음" }}  연결 ${tab.total}곳",
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
                                     }
                                 }
                             }
@@ -187,7 +213,7 @@ private fun ManageBundle(root: NotesModel, dismiss: () -> Unit) {
     val books by root.books.collectAsState(emptyList())
     val members = root.links.members
     val id = root.document!!.note.id
-    val colors = PaperColors.palette.drop(1)
+    val colors = notebookColors.values.toList()
     var create by remember { mutableStateOf(false) }
     fun add(note: Note, new: Boolean) {
         root.manage(Member(id,note.id,colors[members.size % colors.size],
@@ -211,9 +237,15 @@ private fun ManageBundle(root: NotesModel, dismiss: () -> Unit) {
                         root.manage(m,remove=true)
                     }
                 }
-                if (palette == m.noteId) Colors(root.ink,colors,m.color) { color ->
-                    root.manage(m.copy(color=color))
-                    palette=null
+                if (palette == m.noteId) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for ((name, color) in notebookColors) {
+                        SampleChoice(name, color == m.color, {
+                            root.manage(m.copy(color = color))
+                            palette = null
+                        }) {
+                            Box(Modifier.size(24.dp).background(Color(color), CircleShape))
+                        }
+                    }
                 }
             }
             SmallAction("새 공책 추가",!root.busy) { create = true }

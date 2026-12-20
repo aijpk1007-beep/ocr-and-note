@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.Offset
@@ -149,7 +150,15 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, men
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+        val tools = rememberScrollState()
+        val surface = MaterialTheme.colorScheme.surface
+        Row(Modifier.weight(1f).drawWithContent {
+            drawContent()
+            val edge = 24.dp.toPx()
+            val clear = surface.copy(alpha = 0f)
+            if (tools.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(surface, clear), 0f, edge))
+            if (tools.canScrollForward) drawRect(Brush.horizontalGradient(listOf(clear, surface), size.width - edge, size.width))
+        }.horizontalScroll(tools)) {
             val selected = remember(doc, model.selected) {
                 doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
             }

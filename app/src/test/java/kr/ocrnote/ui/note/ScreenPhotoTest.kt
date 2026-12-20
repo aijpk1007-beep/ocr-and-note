@@ -52,7 +52,7 @@ class ScreenPhotoTest {
                 z=0,tool=InkTool.HIGHLIGHTER,color=Color.YELLOW,width=24f,
                 points=kr.ocrnote.core.note.InkPoints(listOf(kr.ocrnote.core.note.InkPoint(130f,115f),
                     kr.ocrnote.core.note.InkPoint(330f,115f))))))
-            if (device != "phone") model.manage(Member(page.noteId,note.id,Color.BLUE,0),new=note)
+            if (device != "phone") model.manage(Member(page.noteId,note.id,notebookColors.getValue("파랑"),0),new=note)
         }
         if (device == "phone") {
             runBlocking(Dispatchers.IO) { model.store.save(Document(note)) }
@@ -69,12 +69,12 @@ class ScreenPhotoTest {
         if (device == "phone") {
             ui.onNodeWithText("색 바꾸기").performClick()
             ui.onNodeWithContentDescription("초록").performClick()
-            ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.links.members.single().member.color == kr.ocrnote.ui.PaperColors.palette[3] }
+            ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.links.members.single().member.color == notebookColors.getValue("초록") }
             ui.onNodeWithText("나란히 보기").performClick()
         } else ui.runOnIdle { model.links.pair(model,true) }
         ui.waitUntil(15000) { ui.waitForIdle(); model.partner.document != null && model.links.surfaces.isNotEmpty() }
         ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
-        photos("links-$device-pair","요약 · 0")
+        photos("links-$device-pair","요약  연결 0곳")
         val partner = model.partner
         val target = partner.document!!.sheets.first().page
         val source = ui.onNodeWithTag(page.id)
@@ -89,7 +89,7 @@ class ScreenPhotoTest {
         val point = dest.topLeft + Offset(dest.width*.10f,dest.height*.24f) - bounds.topLeft
         source.performTouchInput { down(mid); moveTo((mid+point)/2f) }
         check(model.links.drag != null)
-        photos("links-$device-drag","요약 · 0")
+        photos("links-$device-drag","요약  연결 0곳")
         source.performTouchInput { moveTo(point); up() }
         ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithText("링크만").fetchSemanticsNodes().isNotEmpty() }
         ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodes(hasText("그림으로") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -111,8 +111,20 @@ class ScreenPhotoTest {
         ui.waitUntil(15000) { ui.waitForIdle(); model.current == 2 }
         ui.onNodeWithText(label).performClick()
         ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithContentDescription("교재 원문").fetchSemanticsNodes().isNotEmpty() }
-        photos("links-$device-peek","교재 열기")
-        ui.onNodeWithText("교재 열기").performClick()
+        photos("links-$device-peek","교재 그 쪽으로")
+        val chip = ui.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
+        val title = ui.onNodeWithText("엿보기").fetchSemanticsNode().boundsInRoot
+        val button = ui.onNodeWithText("교재 그 쪽으로").fetchSemanticsNode().boundsInRoot
+        check(button.bottom <= chip.top || title.top >= chip.bottom)
+        if (device == "phone") {
+            val preview = ui.onNodeWithContentDescription("교재 원문")
+            preview.performTouchInput { swipe(center, center + Offset(0f, 150f)) }
+            ui.onNodeWithText("엿보기").assertDoesNotExist()
+            check(model.current == 2)
+            ui.onNodeWithText(label).performClick()
+            ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("교재 원문").fetchSemanticsNodes().isNotEmpty() }
+            preview.performTouchInput { swipe(center, center - Offset(0f, 150f)) }
+        } else ui.onNodeWithText("교재 그 쪽으로").performClick()
         ui.waitUntil(15000) { ui.waitForIdle(); model.current == 0 }
         if (device == "land") {
             ui.runOnIdle { model.scrollTo=2; partner.addPage() }
@@ -137,7 +149,7 @@ class ScreenPhotoTest {
             ui.waitUntil(10000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithText(label).performClick()
             ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("교재 원문").fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithText("교재 열기").performClick()
+            ui.onNodeWithText("교재 그 쪽으로").performClick()
             ui.waitUntil(10000) { ui.waitForIdle(); model.document?.note?.id == page.noteId }
             check(!model.paired && model.current == 0)
         }

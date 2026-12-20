@@ -126,18 +126,19 @@ internal fun BoxScope.LinkChips(sheet: Sheet, model: NotesModel, session: LinkSe
             val index = current?.sheets?.indexOfFirst { it.page.id == link.pageId } ?: -1
             val number = if (index < 0) link.number else index + 1
             var measured by remember { mutableStateOf(IntSize.Zero) }
+            var chip by remember { mutableStateOf(Rect.Zero) }
             Text("교재 p.$number · ${link.label}", color = PaperColors.ink, maxLines=1,
                 style=MaterialTheme.typography.labelMedium,
                 modifier=Modifier.onSizeChanged { measured=it }.offset {
                     val y = if (element.text.isEmpty() && element.imagePath == null) element.y else element.y+element.h
                     IntOffset(minOf(scale.screen(element.x).roundToInt(),(scale.screen(sheet.page.width).toInt()-measured.width).coerceAtLeast(0)),
                         minOf(scale.screen(y).roundToInt(),(scale.screen(sheet.page.height).toInt()-measured.height).coerceAtLeast(0)))
-                }.background(PaperColors.sheet,MaterialTheme.shapes.small)
+                }.onGloballyPositioned { chip = it.boundsInRoot() }.background(PaperColors.sheet,MaterialTheme.shapes.small)
                     .background(color.copy(alpha=.26f),MaterialTheme.shapes.small)
                     .border(1.dp,color,MaterialTheme.shapes.small)
                     .combinedClickable(onLongClick={ rename=true }) {
                         if (session.root.paired && session.root.current == index) session.flash = link
-                        else session.peek = link
+                        else session.peek = Peek(link, number, color, chip)
                     }.padding(horizontal=8.dp,vertical=6.dp))
         }
     }
@@ -213,7 +214,8 @@ internal fun LinkDialogs(session: LinkSession) {
             }
         }
     }
-    session.peek?.let { link ->
+    session.peek?.let { peek ->
+        val link = peek.link
         var bitmap by remember(link) { mutableStateOf<Bitmap?>(null) }
         var failed by remember(link) { mutableStateOf(false) }
         LaunchedEffect(link) {
@@ -233,32 +235,59 @@ internal fun LinkDialogs(session: LinkSession) {
                 root.switchTo(link.bookId,link.pageId)
             }
         }
-        StudyCard({ session.peek=null }) {
+        StudyCard({ session.peek=null }, peek.chip) {
             var dy by remember { mutableFloatStateOf(0f) }
             Panel(Modifier.fillMaxWidth().pointerInput(link,failed) {
                 val threshold = 40.dp.toPx()
                 detectVerticalDragGestures(onDragStart={ dy=0f },onDragEnd={
-                    if (dy < -threshold && !failed) open()
+                    if (dy < -threshold && bitmap != null) open()
                     if (dy > threshold) session.peek=null
                 }) { change, amount -> change.consume(); dy+=amount }
             }) {
-                SectionTitle("교재 p.${link.number} · ${link.label}")
-                bitmap?.let { Image(it.asImageBitmap(),"교재 원문",Modifier.fillMaxWidth().heightIn(max=320.dp)) }
-                    ?: Muted(if (failed) "원문을 찾을 수 없습니다." else "불러오는 중")
-                SmallAction("교재 열기",bitmap != null) { open() }
+                Box(Modifier.align(Alignment.CenterHorizontally).size(44.dp, 4.dp)
+                    .background(MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small))
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NotebookDot(peek.color)
+                    SectionTitle("교재 p.${peek.number}")
+                    Muted("엿보기")
+                }
+                bitmap?.let {
+                    Image(it.asImageBitmap(), "교재 원문", Modifier.weight(1f, fill = false)
+                        .fillMaxWidth().heightIn(max = 320.dp))
+                } ?: Muted(if (failed) "원문을 찾을 수 없습니다." else "불러오는 중")
+                Muted("위로 밀면 그 쪽으로, 아래로 밀면 닫혀요")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PrimaryButton("교재 그 쪽으로", Modifier.weight(1f), bitmap != null) { open() }
+                    SmallAction("닫기") { session.peek = null }
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun StudyCard(close: () -> Unit, content: @Composable () -> Unit) {
+internal fun StudyCard(close: () -> Unit, chip: Rect? = null, content: @Composable () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = close)
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha=.36f))
-        .pointerInput(Unit) { detectTapGestures { close() } }.padding(20.dp),
-        contentAlignment=Alignment.Center) {
-        Box(Modifier.widthIn(max=420.dp).fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainer,MaterialTheme.shapes.medium)
+    var top by remember { mutableFloatStateOf(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { top = it.positionInRoot().y }
+        .background(MaterialTheme.colorScheme.scrim.copy(alpha = .36f))
+        .pointerInput(Unit) { detectTapGestures { close() } }) {
+        val above = chip != null && chip.center.y - top >= constraints.maxHeight / 2f
+        val alignment = when {
+            chip == null -> Alignment.Center
+            above -> Alignment.TopCenter
+            else -> Alignment.BottomCenter
+        }
+        val space = when {
+            chip == null -> constraints.maxHeight.toFloat()
+            above -> chip.top - top
+            else -> constraints.maxHeight - (chip.bottom - top)
+        }
+        val limit = with(androidx.compose.ui.platform.LocalDensity.current) { space.coerceAtLeast(0f).toDp() }
+        Box(Modifier.align(alignment).heightIn(max = limit).padding(16.dp)
+            .widthIn(max = 420.dp).fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium)
             .pointerInput(Unit) { detectTapGestures {} }.padding(16.dp)) { content() }
     }
 }
