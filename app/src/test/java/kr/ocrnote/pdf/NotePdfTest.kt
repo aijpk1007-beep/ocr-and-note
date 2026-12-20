@@ -93,6 +93,24 @@ class NotePdfTest {
         return PDDocument.load(output.toByteArray())
     }
 
+    @Test fun styledVectorsSurviveExport() {
+        val sheets = LineStyle.entries.map { style ->
+            val points = InkPoints(listOf(InkPoint(0f, 20f), InkPoint(60f, 20f)), 0, style)
+            base.copy(strokes = listOf(pen.copy(points = points, width = 2f)))
+        }
+        pdf(sheets, PdfOptions(paper = false)).use { doc ->
+            LineStyle.entries.forEachIndexed { index, style ->
+                val page = doc.getPage(index)
+                assertFalse(page.resources.xObjectNames.any())
+                val ops = page.contents.bufferedReader().use { it.readText() }.split(Regex("\\s+"))
+                val paths = sheets[index].strokes.single().points.paths(2f)
+                assertEquals(style.name, paths.size, ops.count { it == "m" })
+                assertEquals(style.name, paths.sumOf { it.size }, ops.count { it == "l" })
+                assertEquals(1, ops.count { it == "S" })
+            }
+        }
+    }
+
     @Test fun vectorsTextPageSizesAndOriginalPicture() {
         val file = File.createTempFile("test", ".jpg", context.cacheDir)
         try {

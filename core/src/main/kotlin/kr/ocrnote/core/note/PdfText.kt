@@ -14,7 +14,7 @@ data class PdfLine(val bounds: PdfBox, val words: List<PdfBox>)
 private fun List<PdfBox>.bounds() = PdfBox(joinToString("") { it.text },
     minOf { it.left }, minOf { it.top }, maxOf { it.right }, maxOf { it.bottom })
 
-fun pdfLines(chars: List<PdfBox>): List<PdfLine> {
+fun pdfRows(chars: List<PdfBox>): List<List<PdfBox>> {
     val rows = mutableListOf<MutableList<PdfBox>>()
     for (c in chars.sortedBy { it.bottom }) {
         val anchor = rows.lastOrNull()?.first()
@@ -22,7 +22,11 @@ fun pdfLines(chars: List<PdfBox>): List<PdfLine> {
             rows.add(mutableListOf())
         rows.last().add(c)
     }
-    return rows.mapNotNull { row ->
+    return rows
+}
+
+fun pdfLines(chars: List<PdfBox>): List<PdfLine> {
+    return pdfRows(chars).mapNotNull { row ->
         val sorted = row.sortedBy { it.left }
         val words = mutableListOf<PdfBox>()
         val part = mutableListOf<PdfBox>()
@@ -39,3 +43,8 @@ fun pdfLines(chars: List<PdfBox>): List<PdfLine> {
         if (words.isEmpty()) null else PdfLine(sorted.bounds(), words)
     }
 }
+
+// PDFBox may report only the x-height. Reserve the rest of the em around
+// the baseline so a Hangul cell and its descenders fit inside the marker.
+fun pdfCell(text: String, x: Float, baseline: Float, width: Float, height: Float, em: Float) =
+    PdfBox(text, x, baseline - maxOf(height, .88f * em), x + width, baseline + .12f * em)

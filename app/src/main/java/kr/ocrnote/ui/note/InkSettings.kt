@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.core.content.edit
 import kr.ocrnote.data.InkTool
-import kr.ocrnote.core.note.ShapeKind
+import kr.ocrnote.core.note.*
 
 internal data class Brush(
     val tool: InkTool = InkTool.PEN,
@@ -13,6 +13,8 @@ internal data class Brush(
     val size: Int = 2,
     val sensitivity: Int = 50,
     val smoothing: Int = 20,
+    val style: LineStyle = LineStyle.SOLID,
+    val mode: MarkerMode = MarkerMode.FIT,
 ) {
     val width get() = if (tool == InkTool.PEN) listOf(1f, 2f, 3f, 5f, 8f)[size]
         else listOf(8f, 12f, 18f, 24f, 32f)[size]
@@ -22,11 +24,14 @@ private fun SharedPreferences.readBrush(key: String, default: Brush): Brush = Br
     if (getBoolean("$key.marker", default.tool == InkTool.HIGHLIGHTER)) InkTool.HIGHLIGHTER else InkTool.PEN,
     getInt("$key.color", default.color), getInt("$key.size", default.size).coerceIn(0, 4),
     getInt("$key.pressure", 50), getInt("$key.smoothing", 20),
+    LineStyle.entries.firstOrNull { it.name == getString("$key.style", null) } ?: LineStyle.SOLID,
+    MarkerMode.entries.firstOrNull { it.name == getString("$key.mode", null) } ?: MarkerMode.FIT,
 )
 
 private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
     putBoolean("$key.marker", brush.tool == InkTool.HIGHLIGHTER)
         .putInt("$key.color", brush.color).putInt("$key.size", brush.size)
+        .putString("$key.style", brush.style.name).putString("$key.mode", brush.mode.name)
         .putInt("$key.pressure", brush.sensitivity).putInt("$key.smoothing", brush.smoothing)
 
 internal class InkSettings(context: Context) {

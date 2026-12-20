@@ -21,6 +21,7 @@ import kr.ocrnote.ui.*
 internal fun ShapeTools(settings: InkSettings) {
     Panel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 8.dp)) {
+            StyleChoices(settings)
             ChoiceRow(ShapeKind.entries, settings.shape, true, {
                 when (it) {
                     ShapeKind.LINE -> "직선"

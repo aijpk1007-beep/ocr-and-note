@@ -1,5 +1,8 @@
 package kr.ocrnote.ui.note
 
+import kr.ocrnote.core.note.LineStyle
+import kr.ocrnote.core.note.MarkerMode
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -105,6 +108,17 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                     settings.eraser(size = it)
                 }
             } else {
+                if (brush.tool == InkTool.HIGHLIGHTER) {
+                    ChoiceRow(MarkerMode.entries, brush.mode, true, {
+                        when (it) {
+                            MarkerMode.FIT -> "글자 맞춤"
+                            MarkerMode.FREE -> "자유"
+                            MarkerMode.STRAIGHT -> "직선"
+                            MarkerMode.UNDERLINE -> "밑줄"
+                        }
+                    }, compact = true) { settings.applyBrush(brush.copy(mode = it)) }
+                }
+                StyleChoices(settings)
                 Colors(settings, PaperColors.palette)
                 if (settings.recent.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Muted("최근 색", Modifier.width(86.dp))
@@ -201,4 +215,17 @@ internal fun LayerPanel(sheet: Sheet, model: NotesModel, close: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+internal fun StyleChoices(settings: InkSettings) {
+    ChoiceRow(LineStyle.entries, settings.brush.style, true, {
+        when (it) {
+            LineStyle.SOLID -> "실선"
+            LineStyle.DOT -> "점선"
+            LineStyle.DASH -> "파선"
+            LineStyle.WAVE -> "물결"
+            LineStyle.DOUBLE -> "이중선"
+        }
+    }, compact = true) { settings.applyBrush(settings.brush.copy(style = it)) }
 }

@@ -77,7 +77,7 @@ internal fun PDPage.characters(): List<PdfBox> {
         })
         object : PDFTextStripper() {
             override fun processTextPosition(t: TextPosition) {
-                result.add(PdfBox(t.unicode ?: return, t.x, t.y - t.height, t.x + t.width, t.y))
+                result.add(pdfCell(t.unicode ?: return, t.x, t.y, t.width, t.height, t.yScale))
             }
         }.getText(single)
     }
@@ -87,7 +87,7 @@ internal fun PDPage.characters(): List<PdfBox> {
 internal fun Context.cacheText(page: Page): Boolean {
     val id = checkNotNull(page.pdfId)
     val index = checkNotNull(page.pdfPage)
-    val target = File(filesDir, "pdfs/$id/$index.boxes")
+    val target = File(filesDir, "pdfs/$id/$index.v2.boxes")
     if (target.exists()) return target.length() > 0
     openBookPdf(pdfFile(filesDir, id)).use { pdf ->
         val source = pdf.getPage(index)
@@ -123,5 +123,15 @@ internal fun Context.cacheText(page: Page): Boolean {
             temp.delete()
         }
         return lines.isNotEmpty()
+    }
+}
+
+internal fun Context.cachedRows(page: Page): List<List<PdfBox>> {
+    val file = File(filesDir, "pdfs/${page.pdfId}/${page.pdfPage}.v2.boxes")
+    return java.io.DataInputStream(file.inputStream().buffered()).use { input ->
+        pdfRows(List(input.readInt()) {
+            val text = ByteArray(input.readInt()).also { input.readFully(it) }.decodeToString()
+            PdfBox(text, input.readFloat(), input.readFloat(), input.readFloat(), input.readFloat())
+        }.flatMap { it.cells() })
     }
 }

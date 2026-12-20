@@ -132,24 +132,33 @@ private fun PDPageContentStream.ruling(page: Page) {
 }
 
 private fun PDPageContentStream.ink(line: Stroke, alpha: PDExtendedGraphicsState, check: () -> Unit) {
-    val pts = line.points.samples
-    if (pts.isEmpty()) return
+    if (line.points.samples.isEmpty()) return
     saveGraphicsState()
     color(line.color)
     val marker = line.tool == InkTool.HIGHLIGHTER
     if (marker) setGraphicsStateParameters(alpha)
     val sensitivity = line.points.sensitivity
-    if (sensitivity == 0 || pts.all { it.pressure == pts.first().pressure }) {
-        setLineWidth(pressureWidth(line.width, pts.first().pressure, sensitivity))
-        moveTo(pts.first().x, pts.first().y)
-        for ((i, p) in pts.withIndex()) {
-            if (i % 256 == 0) check()
-            lineTo(p.x, p.y)
+    val paths = line.points.paths(line.width)
+    val samples = line.points.samples
+    if (line.points.band && line.points.style == LineStyle.SOLID) {
+        line.points.bandOutline(line.width).forEachIndexed { i, p ->
+            if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+        }
+        closePath()
+        fill()
+    } else if (sensitivity == 0 || samples.all { it.pressure == samples.first().pressure }) {
+        setLineWidth(pressureWidth(line.width, samples.first().pressure, sensitivity))
+        for (pts in paths) {
+            moveTo(pts.first().x, pts.first().y)
+            for ((i, p) in pts.withIndex()) {
+                if (i % 256 == 0) check()
+                lineTo(p.x, p.y)
+            }
         }
         stroke()
     } else {
         // Use one nonzero fill so overlapping round caps don't darken a marker.
-        for (i in pts.indices) {
+        for (pts in paths) for (i in pts.indices) {
             if (i % 256 == 0) check()
             val a = pts[maxOf(0, i - 1)]
             val b = pts[i]

@@ -19,6 +19,9 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 import kr.ocrnote.data.*
 import kr.ocrnote.pdf.cacheText
+import kr.ocrnote.pdf.cachedRows
+import kr.ocrnote.core.note.*
+import kr.ocrnote.scan.recognizeRows
 import kr.ocrnote.scan.AndroidPages
 import kr.ocrnote.ui.*
 import java.io.File
@@ -78,7 +81,7 @@ internal class BookRenderer {
 }
 
 @Composable
-internal fun BoxScope.PdfBackground(page: Page, width: Dp, preview: Boolean, model: NotesModel) {
+internal fun BoxScope.PdfBackground(page: Page, width: Dp, preview: Boolean, model: NotesModel, ink: PageInk) {
     val context = LocalContext.current.applicationContext
     val renderer = model.renderer
     val edge = with(LocalDensity.current) { (width * maxOf(1f, page.height / page.width)).roundToPx() }
@@ -106,11 +109,31 @@ internal fun BoxScope.PdfBackground(page: Page, width: Dp, preview: Boolean, mod
     bitmap?.let { Image(it.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds) }
         ?: Muted(if (failed) "PDF를 열 수 없어요" else "불러오는 중")
     if (!preview) {
-        val text by produceState<Boolean?>(null, page.id) {
-            delay(300)
-            value = withContext(renderer.textWorker) { runCatching { context.cacheText(page) }.getOrNull() }
+        val fitting = model.ink.needsRows
+        val text by produceState<Boolean?>(null, page.id, fitting) {
+            if (value != null) return@produceState
+            if (!fitting) delay(300)
+            val rows = withContext(renderer.textWorker) {
+                runCatching {
+                    if (context.cacheText(page)) context.cachedRows(page) else emptyList()
+                }.getOrDefault(emptyList())
+            }
+            ink.textRows[page.id] = rows
+            value = rows.isNotEmpty()
         }
-        if (text == false) Muted("글자 없음", Modifier.align(androidx.compose.ui.Alignment.BottomEnd)
+        if (text == false && fitting) {
+            ImageRows(model, ink, page.id, "pdf:${page.pdfId}:${page.pdfPage}", 0f, 0f, page.width, page.height) {
+                withContext(renderer.worker) {
+                    renderer.render(pdfFile(context.filesDir, page.pdfId!!), page.pdfPage!!, 1920)
+                }
+            }
+        }
+        val status = when {
+            text == null && fitting -> "글자 위치 확인 중"
+            text == false && !fitting -> "글자 없음"
+            else -> null
+        }
+        if (status != null) Muted(status, Modifier.align(androidx.compose.ui.Alignment.BottomEnd)
             .background(MaterialTheme.colorScheme.surface))
     }
 }
@@ -186,6 +209,37 @@ internal fun PageBrowser(doc: Document, model: NotesModel, dismiss: () -> Unit) 
                     }
                 }
             }
+        }
+    }
+}
+
+internal val InkSettings.needsRows get() = brush.tool == InkTool.HIGHLIGHTER &&
+    (brush.mode == MarkerMode.FIT || brush.mode == MarkerMode.UNDERLINE)
+
+@Composable
+internal fun ImageRows(model: NotesModel, ink: PageInk, id: String, key: String,
+    x: Float, y: Float, width: Float, height: Float, load: suspend () -> Bitmap) {
+    val context = LocalContext.current.applicationContext
+    DisposableEffect(ink, id, key) {
+        onDispose {
+            ink.textRows.remove(id)
+            ink.reading.remove(id)
+        }
+    }
+    LaunchedEffect(ink, id, key, x, y, width, height) {
+        ink.reading[id] = true
+        try {
+            val rows = model.recognized.get(key) ?: context.recognizeRows(load()).also {
+                model.recognized.put(key, it)
+            }
+            ink.textRows[id] = rows.map { row -> row.map { it.place(x, y, width, height) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // With no local model or unreadable input the horizontal fallback still works.
+            ink.textRows.remove(id)
+        } finally {
+            ink.reading.remove(id)
         }
     }
 }

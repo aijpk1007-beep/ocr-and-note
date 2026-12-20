@@ -78,6 +78,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     var error by mutableStateOf<String?>(null)
         private set
     internal val ink = InkSettings(app)
+    internal val recognized = android.util.LruCache<String, List<List<PdfBox>>>(16)
     private val histories = java.util.concurrent.ConcurrentHashMap<String, EditHistory>()
     internal val history get() = histories.getOrPut(checkNotNull(document).note.id) { EditHistory() }
     private var timer: Job? = null
@@ -590,6 +591,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         ink.exitSpecial()
         picked = null
         document = null
+        recognized.evictAll()
         viewModelScope.launch(renderer.worker) { renderer.release() }
         current = 0
         selected = null
