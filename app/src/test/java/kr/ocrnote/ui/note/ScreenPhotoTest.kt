@@ -2,6 +2,7 @@ package kr.ocrnote.ui.note
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.Color
 import android.graphics.Paint
 import android.view.MotionEvent
@@ -29,6 +30,20 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+
+// Robolectric 4.14.1의 SDK 35 네이티브 디코더는 Android 파일 디스크립터를 열 수 없다.
+// 실제 파일의 바이트를 넘겨 ImageDecoder의 디코딩과 비동기 화면 반영은 그대로 검증한다.
+@Implements(ImageDecoder::class, minSdk = 35, maxSdk = 35, callNativeMethodsByDefault = true)
+class FileImageSourceShadow {
+    companion object {
+        @JvmStatic
+        @Implementation
+        fun createSource(file: File): ImageDecoder.Source =
+            ImageDecoder.createSource(java.nio.ByteBuffer.wrap(file.readBytes()))
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "ko-rKR-w390dp-h844dp-xhdpi")
@@ -652,15 +667,17 @@ class ScreenPhotoTest {
     }
 
     private fun waitForPagePhoto() {
-        // 도구 막대의 사진 버튼은 폭과 스크롤 위치에 따라 보이지 않을 수 있다.
-        val photo = ui.onNode(hasContentDescription("사진") and !hasClickAction())
+        // Photo는 IO에서 디코딩에 성공한 뒤에만 Image를 만든다. 도구 막대 버튼은 제외한다.
+        val photo = hasContentDescription("사진") and !hasClickAction()
         val mainLooper = shadowOf(android.os.Looper.getMainLooper())
-        ui.waitUntil(10000) {
+        ui.waitUntil("쪽 그림 디코딩 후 Image 생성", 10000) {
             mainLooper.idle()
             ui.mainClock.advanceTimeByFrame()
-            ui.waitForIdle()
-            photo.isDisplayed()
+            ui.onAllNodes(photo).fetchSemanticsNodes().isNotEmpty()
         }
+        // 디코딩 대기와 구분해 실제 화면에서 잘못 배치된 경우 즉시 실패시킨다.
+        ui.waitForIdle()
+        ui.onNode(photo).assertIsDisplayed()
     }
 
     private fun exampleSheet(): Pair<Note, Sheet> {
@@ -678,12 +695,18 @@ class ScreenPhotoTest {
         val path = "note-images/sample"
         val file = model.store.image(path)
         file.parentFile!!.mkdirs()
-        file.outputStream().use { art.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().use { check(art.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         val image = Element(layerId = base.activeId, z = 0, type = BlockType.IMAGE,
             x = 48f, y = 120f, w = 480f, h = 240f, imagePath = path)
         val label = Element(layerId = base.activeId, z = 1, type = BlockType.TEXT,
             x = 48f, y = 62f, w = 490f, h = 28f, text = "두 점을 연결하고 방향을 표시해 보세요.")
         ui.runOnIdle { model.open(newBook = Document(note, listOf(base.copy(elements = listOf(image, label))))) }
+        ui.waitUntil("예제 공책 열기", 10000) {
+            ui.waitForIdle()
+            check(model.error == null) { "예제 공책 열기 실패" }
+            !model.busy && model.document?.note?.id == note.id
+        }
+        ui.onNodeWithText(label.text).assertIsDisplayed()
         waitForPagePhoto()
         return note to base.copy(elements = listOf(image, label))
     }
@@ -713,15 +736,16 @@ class ScreenPhotoTest {
         photos("links-phone-wide-cover", "내 공책")
     }
 
-    @Test fun interfacePhone() = interfacePhotos("phone")
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class])
+    fun interfacePhone() = interfacePhotos("phone")
 
-    @Test @Config(qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
     fun interfacePhoneWide() = interfacePhotos("phone-wide")
 
-    @Test @Config(qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
     fun interfaceLandscape() = interfacePhotos("land")
 
-    @Test @Config(qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
     fun interfacePortrait() = interfacePhotos("port")
 
     private fun interfacePhotos(device: String) {
