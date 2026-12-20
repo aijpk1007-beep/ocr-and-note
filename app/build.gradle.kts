@@ -79,6 +79,7 @@ ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
     implementation(libs.room.runtime)
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     ksp(libs.room.compiler)
     implementation(project(":core"))
     implementation(platform(libs.compose.bom))

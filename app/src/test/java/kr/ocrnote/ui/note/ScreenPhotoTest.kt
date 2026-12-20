@@ -65,6 +65,26 @@ class FileImageSourceShadow {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenPhotoTest {
 
+    @Test fun backupPhotos() {
+        start()
+        ui.onNodeWithContentDescription("설정").performClick()
+        ui.onNodeWithText("백업").performClick()
+        photos("backup-menu", "전체 백업")
+        fun show(page: BackupPage, message: String) {
+            ui.runOnIdle {
+                model.backups.message = message
+                model.backups.page = page
+            }
+            photos("backup-$page", page.label)
+        }
+        show(BackupPage.BUSY, "백업 중")
+        show(BackupPage.PREVIEW, "공책 3권\n2026. 12. 20. 오후 2:00")
+        ui.onNodeWithText("전부 바꾸기").performClick()
+        ui.onNodeWithText("계속").performClick()
+        ui.onNodeWithText("모두 삭제하고 복원").assertExists()
+        show(BackupPage.DONE, "공책을 복원했습니다.")
+    }
+
     @Test fun tapeStylusAndPalm() {
         val (_, base) = exampleSheet()
         ui.onNodeWithContentDescription("가리개").performScrollTo().performClick()

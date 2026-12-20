@@ -39,7 +39,7 @@ internal fun NameDialog(label: String, initial: String, cancel: () -> Unit, save
 }
 
 private enum class Action(val label: String) {
-    MENU("공책"), NAME("이름 바꾸기"), COVER("표지 바꾸기"), MOVE("폴더로 옮기기"), DELETE("삭제"), PDF(EXPORT), PRINTER(PRINT)
+    MENU("공책"), NAME("이름 바꾸기"), COVER("표지 바꾸기"), MOVE("폴더로 옮기기"), DELETE("삭제"), PDF(EXPORT), PRINTER(PRINT), SHARE(".ocrnote로 공유")
 }
 
 @Composable
@@ -59,7 +59,10 @@ private fun BookActions(note: Note, folders: List<Folder>, model: NotesModel, ca
                     when (action) {
                         Action.MENU -> Action.entries.drop(1).forEach { option ->
                             SmallAction(option.label) {
-                                if (option == Action.PDF || option == Action.PRINTER) {
+                                if (option == Action.SHARE) {
+                                    cancel()
+                                    model.shareBook = note.id
+                                } else if (option == Action.PDF || option == Action.PRINTER) {
                                     cancel()
                                     model.export.open(note.id, option == Action.PRINTER)
                                 } else action = option
@@ -159,7 +162,9 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
             Order.TITLE -> filtered.sortedBy { it.displayTitle }
         }
     }
+    val settings = BackupMenu(model, books)
     AppBar(folder?.name ?: "내 공책", back = back) {
+        IconAction(Icons.Default.Settings, "설정", action = settings)
         IconAction(Icons.Default.Search, "검색") { searching = true }
         IconAction(Icons.Default.Bookmarks, "발췌 모음") { shelf2 = true }
         Box {
