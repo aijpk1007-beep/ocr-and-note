@@ -81,12 +81,19 @@ private fun Editor(doc: Document, model: NotesModel) {
         uri?.let(model::photo)
     }
     val enabled = !model.busy
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    ImportDialog(model)
+    LaunchedEffect(model.scrollTo) {
+        model.scrollTo?.let { list.scrollToItem(it + 1) }
+        model.scrollTo = null
+    }
+    PrimaryButton("가져오기", enabled = enabled) { model.importing = ImportStep.Sources }
+    LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { EditField(doc.note.title, "제목", enabled, singleLine = true, change = model::title) }
         itemsIndexed(doc.blocks, key = { _, block -> block.id }) { index, block ->
             Column {
                 when (block.type) {
-                    BlockType.TEXT -> EditField(block.text, "글을 입력하세요", enabled) { model.text(block.id, it) }
+                    BlockType.TEXT -> EditField(block.text, "글을 입력하세요", enabled, focused = { model.focus(block.id) }) { model.text(block.id, it) }
                     BlockType.IMAGE -> block.imagePath?.let { Photo(model.store.image(it)) }
                 }
                 Row {

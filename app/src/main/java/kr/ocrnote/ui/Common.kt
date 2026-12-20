@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -67,9 +68,9 @@ fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) ->
 }
 
 @Composable
-fun EditField(value: String, hint: String, enabled: Boolean, singleLine: Boolean = false, change: (String) -> Unit) {
+fun EditField(value: String, hint: String, enabled: Boolean, singleLine: Boolean = false, focused: () -> Unit = {}, change: (String) -> Unit) {
     OutlinedTextField(
-        value, change, Modifier.fillMaxWidth(), enabled = enabled, singleLine = singleLine,
+        value, change, Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) focused() }, enabled = enabled, singleLine = singleLine,
         placeholder = { Muted(hint) },
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = Palette.text, unfocusedTextColor = Palette.text,
