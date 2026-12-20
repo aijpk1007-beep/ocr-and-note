@@ -115,6 +115,21 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 3
+      # 화면 사진 테스트(Roborazzi) 결과를 'screens' 사전 릴리스에 브랜치별 zip으로 올린다.
+      # Claude 작업 환경은 Actions 아티팩트 저장소에 못 들어가지만 릴리스 파일은 받을 수 있어서, 기기 없이 디자인을 검수하는 데 쓴다.
+      # 사진에는 테스트용 가짜 데이터만 들어간다. PR 이벤트(외부 포크 포함)에서는 올리지 않는다.
+      - name: Publish screen photos
+        if: always() && github.event_name != 'pull_request' && hashFiles('app/build/outputs/roborazzi/*.png') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          name="screens-${REF_NAME//[^A-Za-z0-9._-]/-}.zip"
+          (cd app/build/outputs/roborazzi && zip -q -r "$GITHUB_WORKSPACE/$name" . -i '*.png')
+          gh release view screens >/dev/null 2>&1 || gh release create screens --prerelease \
+            --title "화면 사진(테스트용)" --notes "CI 화면 사진 테스트 결과. 브랜치마다 zip 하나를 덮어쓴다."
+          gh release upload screens "$name" --clobber
       # 늘 같은 주소(releases/latest)에서 압축 없이 최신 APK를 받게 한다
       - name: Publish APK to latest release
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
