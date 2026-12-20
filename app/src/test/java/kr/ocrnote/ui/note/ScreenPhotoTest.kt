@@ -106,7 +106,7 @@ class ScreenPhotoTest {
                 NoteBlock(noteId = note.id, text = "아침 햇살이 능선을 따라 번졌다.\n다음에는 호수 쪽 길로 걸어 보자."),
                 NoteBlock(noteId = note.id, type = BlockType.IMAGE, imagePath = path),
             )))
-            listOf("준비물" to "물병, 연필, 작은 수첩과 돗자리", "독서 모임" to "다음 달에 함께 읽을 책 고르기", "" to "가을의 색을 모으는 중").forEachIndexed { index, (title, text) ->
+            listOf("준비물" to "물병, 연필, 작은 수첩과 돗자리", "독서 모임" to "다음 달에 함께 읽을 책 고르기\n각자 마음에 남은 문장을 한 구절씩 적어 오기\n다음 모임 장소와 시간 정하기", "" to "가을의 색을 모으는 중").forEachIndexed { index, (title, text) ->
                 val other = Note(title = title, createdAt = note.createdAt - (index + 1) * 86400000L)
                 model.store.save(Document(other, listOf(NoteBlock(noteId = other.id, text = text))))
             }
@@ -120,6 +120,8 @@ class ScreenPhotoTest {
         photos("sources", "찍기")
         val crop = ImportStep.Crop(art).apply { box = PixelBox(100, 60, 620, 396) }
         ui.runOnIdle { model.importing = crop }
+        ui.onNodeWithText("영역 고르기").assertIsDisplayed()
+        ui.onNodeWithContentDescription("닫기").assertHasClickAction()
         photos("crop", "다음")
         ui.onNodeWithText("다음").performClick()
         photos("options", "그림으로")
@@ -127,6 +129,10 @@ class ScreenPhotoTest {
         ui.onNodeWithContentDescription("뒤로").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("스캔").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("스캔").performClick()
+        ui.onNodeWithText("여기를 눌러 촬영하세요").assertHasClickAction()
+        ui.onNodeWithText("촬영").assertIsEnabled()
+        ui.onNodeWithText("PDF 저장").assertDoesNotExist()
+        ui.onNodeWithText("닫기").assertDoesNotExist()
         photos("scan", "문서 스캔")
     }
 }

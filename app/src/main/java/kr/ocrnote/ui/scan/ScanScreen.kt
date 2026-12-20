@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -49,6 +50,7 @@ import kr.ocrnote.ui.ChoiceRow
 import kr.ocrnote.ui.Muted
 import kr.ocrnote.ui.Panel
 import kr.ocrnote.ui.PrimaryButton
+import kr.ocrnote.ui.SecondaryButton
 import kr.ocrnote.ui.SectionTitle
 import kr.ocrnote.ui.SmallAction
 
@@ -291,10 +293,10 @@ fun ScanScreen(pickPdf: Boolean = false, onPicked: () -> Unit = {}, onClose: () 
                     if (pages.size > 1) Muted("사진을 길게 누르면 순서를 바꿀 수 있어요.")
                     if (pages.isEmpty()) {
                         Panel(Modifier.fillMaxWidth()) {
-                            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            Column(Modifier.fillMaxWidth().clickable(enabled = idle, onClick = ::startScan).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(Icons.Default.DocumentScanner, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-                                Muted("촬영한 쪽이 여기에 표시돼요")
+                                Muted("여기를 눌러 촬영하세요")
                             }
                         }
                     }
@@ -315,17 +317,16 @@ fun ScanScreen(pickPdf: Boolean = false, onPicked: () -> Unit = {}, onClose: () 
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        SmallAction(if (pages.isEmpty()) "닫기" else "취소", idle, close)
-                        OutlinedButton(enabled = idle, onClick = ::startScan) { Text(if (pages.isEmpty()) "촬영" else "더 찍기") }
+                    if (pages.isEmpty()) {
+                        PrimaryButton("촬영", enabled = idle, onClick = ::startScan)
+                    } else {
+                        PrimaryButton("${format.label} 저장", enabled = idle && model.name.isNotBlank()) {
+                            create.launch(format.fileName(model.name.trim()))
+                        }
+                        SecondaryButton("더 촬영", idle, ::startScan)
                     }
-                    OutlinedButton(
-                        onClick = { openPdf.launch(arrayOf("application/pdf")) },
-                        enabled = idle, modifier = Modifier.fillMaxWidth(),
-                    ) { Text("PDF 불러와 글자 입히기") }
-                    PrimaryButton("${format.label} 저장", enabled = idle && pages.isNotEmpty() && model.name.isNotBlank()) {
-                        val title = model.name.trim()
-                        create.launch(format.fileName(title))
+                    SecondaryButton("PDF 불러와 글자 입히기", idle) {
+                        openPdf.launch(arrayOf("application/pdf"))
                     }
                 }
             }

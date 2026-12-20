@@ -58,9 +58,12 @@ internal fun ImportDialog(model: NotesModel) {
         Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SmallAction("취소", action = dismiss)
-                    if (step is ImportStep.Pages) PageGrid(step, model::page)
+                    if (step is ImportStep.Pages) {
+                        SmallAction("취소", action = dismiss)
+                        PageGrid(step, model::page)
+                    }
                     if (step is ImportStep.Crop) {
+                        AppBar("영역 고르기", close = dismiss)
                         Box(Modifier.weight(1f)) { CropCanvas(step) }
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             SmallAction("전체") { step.box = PixelBox(0, 0, step.source.width, step.source.height) }
@@ -200,7 +203,11 @@ private fun CropCanvas(crop: ImportStep.Crop) {
                 val box = crop.box
                 val a = view.screen(box.left, box.top)
                 val b = view.screen(box.right, box.bottom)
-                clipRect(a.x, a.y, b.x, b.y, ClipOp.Difference) { drawRect(shade) }
+                val start = view.screen(0, 0)
+                val end = view.screen(bitmap.width, bitmap.height)
+                clipRect(start.x, start.y, end.x, end.y) {
+                    clipRect(a.x, a.y, b.x, b.y, ClipOp.Difference) { drawRect(shade) }
+                }
                 drawRect(Color.White, Offset(a.x, a.y), Size(b.x - a.x, b.y - a.y), style = Stroke(2.dp.toPx()))
                 for (x in listOf(a.x, b.x)) for (y in listOf(a.y, b.y)) {
                     drawCircle(Color.White, 12.dp.toPx(), Offset(x, y))

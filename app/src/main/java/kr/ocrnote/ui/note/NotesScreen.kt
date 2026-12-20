@@ -15,7 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.staggeredgrid.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -95,10 +95,10 @@ private fun NoteList(model: NotesModel, messages: SnackbarHostState, scan: () ->
                 PrimaryButton("새 노트", Modifier.width(168.dp), !model.busy) { model.open() }
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(maxOf(2, (maxWidth / 180.dp).toInt())),
+            LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(maxOf(2, (maxWidth / 180.dp).toInt())),
                 contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 100.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalItemSpacing = 12.dp,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(rows, key = { it.note.id }) { row ->
@@ -106,18 +106,24 @@ private fun NoteList(model: NotesModel, messages: SnackbarHostState, scan: () ->
                     Panel(Modifier.clip(MaterialTheme.shapes.medium).combinedClickable(
                         enabled = !model.busy, onClick = { model.open(id) }, onLongClick = { deleting = id },
                     )) {
-                        val cover by produceState<File?>(null, row.note) {
+                        val content by produceState<Pair<File?, String>?>(null, row.note) {
                             value = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    model.store.load(id)?.blocks?.firstNotNullOfOrNull { it.imagePath }?.let(model.store::image)
+                                    val blocks = model.store.load(id)?.blocks.orEmpty()
+                                    val cover = blocks.firstNotNullOfOrNull { it.imagePath }?.let(model.store::image)
+                                    val text = blocks.firstOrNull { it.type == BlockType.TEXT }?.text.orEmpty()
+                                    cover to text.trim().take(512)
                                 }.getOrNull()
                             }
                         }
-                        Box(Modifier.fillMaxWidth().height(132.dp).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-                            val preview = @Composable {
-                                Muted(row.preview.orEmpty().trim(), Modifier.padding(12.dp), lines = 5)
+                        val cover = content?.first
+                        val text = content?.second ?: row.preview.orEmpty().trim()
+                        if (cover != null || text.isNotEmpty()) {
+                            val size = if (cover == null) Modifier else Modifier.height(132.dp)
+                            Box(size.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+                                val preview = @Composable { Muted(text, Modifier.padding(12.dp), lines = 6) }
+                                if (cover != null) Photo(cover, thumbnail = true, fallback = preview) else preview()
                             }
-                            cover?.let { Photo(it, thumbnail = true, fallback = preview) } ?: preview()
                         }
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             SectionTitle(row.note.title.trim().ifEmpty { "제목 없음" }, lines = 1)

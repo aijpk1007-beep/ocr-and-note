@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -37,10 +38,13 @@ fun IconAction(icon: ImageVector, label: String, enabled: Boolean = true, action
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppBar(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun AppBar(title: String, back: (() -> Unit)? = null, close: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
         title = { if (title.isNotEmpty()) Text(title) },
-        navigationIcon = { if (back != null) IconAction(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", action = back) },
+        navigationIcon = {
+            if (close != null) IconAction(Icons.Default.Close, "닫기", action = close)
+            else if (back != null) IconAction(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", action = back)
+        },
         actions = actions,
         windowInsets = WindowInsets(0),
     )
@@ -67,6 +71,13 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Button(onClick, modifier.fillMaxWidth().heightIn(min = 52.dp), enabled, shape = MaterialTheme.shapes.medium) {
         Text(text, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+fun SecondaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled, shape = MaterialTheme.shapes.medium) {
+        Text(text)
     }
 }
 
