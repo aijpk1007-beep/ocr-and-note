@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.Offset
@@ -66,16 +67,16 @@ fun NotesScreen(model: NotesModel = viewModel()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         model.error?.let { Muted(it) }
         if (doc == null) NoteList(model) { scanning = true }
-        else Editor(doc, model)
+        else StudyEditor(doc, model)
     }
 }
 
 @Composable
-internal fun Photo(file: File, limit: Int = 1600, cover: Boolean = false) {
+internal fun Photo(file: File, limit: Int = 1600, cover: Boolean = false, linkedPng: Boolean = false) {
     val bitmap by produceState<android.graphics.Bitmap?>(null, file, limit) {
         value = withContext(Dispatchers.IO) {
             try {
-                if (Build.VERSION.SDK_INT >= 28) {
+                if (!linkedPng && Build.VERSION.SDK_INT >= 28) {
                     ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                         decoder.setTargetSampleSize((maxOf(info.size.width, info.size.height) / limit).coerceAtLeast(1))
                     }
@@ -103,35 +104,21 @@ internal fun Photo(file: File, limit: Int = 1600, cover: Boolean = false) {
 }
 
 @Composable
-private fun Editor(doc: Document, model: NotesModel) {
+internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, menu: () -> Unit) {
     val book = bookPicker(model)
     var showPages by remember { mutableStateOf(false) }
     if (showPages) PageBrowser(doc, model) { showPages = false }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> uri?.let(model::photo) }
     val enabled = !model.busy
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    val horizontal = rememberScrollState()
     var more by remember { mutableStateOf(false) }
     var layers by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     if (layers) LayerPanel(doc.sheets[model.current], model) { layers = false }
     BackHandler(model.ink.panel) { model.ink.panel = false }
-    LaunchedEffect(model.scrollTo) {
-        model.scrollTo?.let { list.scrollToItem(it) }
-        model.scrollTo = null
-    }
-    LaunchedEffect(list) {
-        snapshotFlow {
-            val info = list.layoutInfo
-            info.visibleItemsInfo.maxByOrNull {
-                minOf(it.offset + it.size, info.viewportEndOffset) - maxOf(it.offset, info.viewportStartOffset)
-            }?.index
-        }.collect { if (it != null) model.current = it }
-    }
     var rename by rememberSaveable { mutableStateOf(false) }
     if (rename) NameDialog("이름 바꾸기", doc.note.title, { rename = false }, model::title)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, model::close)
+        ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, root::close)
         Box(Modifier.weight(1f).clickable(enabled) { model.selected = null; rename = true }
             .padding(vertical = 12.dp)) {
             SectionTitle(doc.note.displayTitle, 1)
@@ -142,6 +129,18 @@ private fun Editor(doc: Document, model: NotesModel) {
         Box {
             ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
             DropdownMenu(more, { more = false }) {
+                if (root.document?.sheets?.any { it.page.pdfId != null } == true) {
+                    DropdownMenuItem({ Text(if (root.links.exists) "묶음 관리" else "묶음 만들기") }, {
+                        more = false
+                        menu()
+                    })
+                    if (root.links.members.isNotEmpty()) DropdownMenuItem({
+                        Text(if (root.paired) "교재만 보기" else "나란히 보기")
+                    }, {
+                        more = false
+                        root.links.pair(root, !root.paired)
+                    }, enabled = enabled)
+                }
                 DropdownMenuItem({ Text("쪽 너비에 맞추기") }, { model.scrollTo = model.current; model.zoom = 1f; more = false })
                 for (label in listOf(EXPORT, PRINT)) DropdownMenuItem({ Text(label) }, {
                     more = false
@@ -151,9 +150,25 @@ private fun Editor(doc: Document, model: NotesModel) {
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+        val tools = rememberScrollState()
+        val surface = MaterialTheme.colorScheme.surface
+        Row(Modifier.weight(1f).drawWithContent {
+            drawContent()
+            val edge = 24.dp.toPx()
+            val clear = surface.copy(alpha = 0f)
+            if (tools.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(surface, clear), 0f, edge))
+            if (tools.canScrollForward) drawRect(Brush.horizontalGradient(listOf(clear, surface), size.width - edge, size.width))
+        }.horizontalScroll(tools)) {
             val selected = remember(doc, model.selected) {
                 doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
+            }
+            if (root.paired) {
+                SmallAction(if (root.links.selecting) "선택 끝" else "영역 선택") {
+                    root.links.selecting = !root.links.selecting
+                    root.links.area = null
+                }
+                if (root.links.selecting) SmallAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
+                if (root.links.phone) SmallAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
             }
             InkTools(model, enabled)
             ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
@@ -188,6 +203,24 @@ private fun Editor(doc: Document, model: NotesModel) {
     }
     if (model.ink.shapes) ShapeTools(model.ink)
     if (model.ink.lasso) SelectionTools(model)
+}
+
+@Composable
+internal fun Pages(doc: Document, model: NotesModel) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState(model.current)
+    val horizontal = rememberScrollState()
+    LaunchedEffect(model.scrollTo) {
+        model.scrollTo?.let { list.scrollToItem(it) }
+        model.scrollTo = null
+    }
+    LaunchedEffect(list) {
+        snapshotFlow {
+            val info = list.layoutInfo
+            info.visibleItemsInfo.maxByOrNull {
+                minOf(it.offset + it.size, info.viewportEndOffset) - maxOf(it.offset, info.viewportStartOffset)
+            }?.index
+        }.collect { if (it != null) model.current = it }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -241,7 +274,7 @@ private fun Editor(doc: Document, model: NotesModel) {
                 }
             }
         }
-        if (model.ink.panel) BrushPanel(model.ink, Modifier.align(Alignment.TopCenter).shadow(4.dp))
+        if (model.ink.panel && (LocalStudy.current?.activeNote == (LocalStudy.current?.root != model))) BrushPanel(model.ink, Modifier.align(Alignment.TopCenter).shadow(4.dp))
     }
 }
 
@@ -250,31 +283,40 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
     val page = sheet.page
     val scale = PageScale(with(LocalDensity.current) { width.toPx() } / page.width)
     val ink = remember(page.id) { PageInk() }
-    val input = if (preview) Modifier else with(ink) { Modifier.inkInput(page.id, scale, model) }
+    val session = LocalStudy.current
+    val source = !preview && session?.root == model && model.paired && page.pdfId != null
+    val input = if (preview || source && session?.selecting == true) Modifier else with(ink) { Modifier.inkInput(page.id, scale, model) }
     Box(Modifier.testTag(page.id).width(width).height(width * (page.height / page.width)).shadow(2.dp)
-        .background(PaperColors.sheet).clipToBounds().then(input)) {
-        if (page.pdfId != null) PdfBackground(page, width, preview, model, ink) else Canvas(Modifier.matchParentSize()) {
-            val step = scale.screen(LINE)
-            val color = PaperColors.rule
-            if (page.paper != Paper.BLANK) {
-                var y = step
-                while (y < size.height) {
-                    if (page.paper != Paper.DOT) drawLine(color, Offset(0f, y), Offset(size.width, y))
-                    var x = step
-                    while (x < size.width) {
-                        if (page.paper == Paper.DOT) drawCircle(color, scale.screen(1.4f), Offset(x, y))
-                        if (page.paper == Paper.GRID && y == step) drawLine(color, Offset(x, 0f), Offset(x, size.height))
-                        x += step
+        .background(PaperColors.sheet).clipToBounds()) {
+        Box(Modifier.matchParentSize().then(input)) {
+            if (page.pdfId != null) PdfBackground(page, width, preview, model, ink) else Canvas(Modifier.matchParentSize()) {
+                val step = scale.screen(LINE)
+                val color = PaperColors.rule
+                if (page.paper != Paper.BLANK) {
+                    var y = step
+                    while (y < size.height) {
+                        if (page.paper != Paper.DOT) drawLine(color, Offset(0f, y), Offset(size.width, y))
+                        var x = step
+                        while (x < size.width) {
+                            if (page.paper == Paper.DOT) drawCircle(color, scale.screen(1.4f), Offset(x, y))
+                            if (page.paper == Paper.GRID && y == step) drawLine(color, Offset(x, 0f), Offset(x, size.height))
+                            x += step
+                        }
+                        y += step
                     }
-                    y += step
                 }
             }
+            val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
+            val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else
+                sheet.elements.find { it.id == model.selected }?.let { Picked(elements = listOf(it)) }
+            ink.Content(this, sheet, scale, picked ?: single) { e ->
+                PaperElement(e, page, scale, model, preview, ink)
+            }
         }
-        val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
-        val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else
-            sheet.elements.find { it.id == model.selected }?.let { Picked(elements = listOf(it)) }
-        ink.Content(this, sheet, scale, picked ?: single) { e ->
-            PaperElement(e, page, scale, model, preview, ink)
+        if (!preview && session != null) {
+            if (source) RegionOverlay(sheet, session)
+            if (session.root != model) DropSurface(page, session)
+            LinkChips(sheet, model, session, scale)
         }
         if (ink.reading.isNotEmpty()) Muted("글자 인식 중", Modifier.align(Alignment.BottomEnd)
             .background(MaterialTheme.colorScheme.surface))
@@ -342,7 +384,7 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
                     withContext(Dispatchers.IO) { readPhoto(file) }
                 }
             }
-            Box(Modifier.height(dp(e.h))) { Photo(file, if (preview) 320 else 1600) }
+            Box(Modifier.height(dp(e.h))) { Photo(file, if (preview) 320 else 1600, linkedPng = e.link != null) }
         }
     }
 }

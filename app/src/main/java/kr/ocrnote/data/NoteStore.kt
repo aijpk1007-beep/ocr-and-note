@@ -71,7 +71,7 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
     private val dao = db.notes()
     val summaries = dao.summaries()
 
-    private fun readSheet(page: Page): Sheet {
+    internal fun readSheet(page: Page): Sheet {
         val layers = dao.layers(page.id)
         return Sheet(page, layers, layers.flatMap { dao.elements(it.id) }, layers.flatMap { dao.strokes(it.id) })
     }
@@ -132,14 +132,14 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         restoreImages(document.sheets)
         val note = document.note
         val sheets = document.sheets.map { sheet ->
-            val kept = sheet.elements.filter { it.type == BlockType.IMAGE || it.text.isNotEmpty() }
+            val kept = sheet.elements.filter { it.link != null || it.type == BlockType.IMAGE || it.text.isNotEmpty() }
             sheet.copy(elements = kept)
         }
         val empty = sheets.all { sheet ->
             sheet.page.pdfId == null && sheet.page.bookmark == null && sheet.strokes.isEmpty() &&
-                sheet.elements.all { it.type == BlockType.TEXT && it.text.isBlank() }
+                sheet.elements.all { it.link == null && it.type == BlockType.TEXT && it.text.isBlank() }
         }
-        if (discardEmpty && note.title.isBlank() && empty) return delete(note.id)
+        if (discardEmpty && note.title.isBlank() && empty && !dao.isMember(note.id)) return delete(note.id)
         // During handwriting only the affected rows need compression and SQLite writes.
         if (previous != null && previous.note.id == note.id && previous.sheets.size == sheets.size &&
             dao.firstPage(note.id) != null &&

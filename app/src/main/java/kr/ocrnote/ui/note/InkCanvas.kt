@@ -403,3 +403,11 @@ private fun BoxScope.Vectors(lines: List<Stroke>, traces: Map<String, Trace>, tr
 }
 
 internal fun PointerInputChange.isPen() = type == PointerType.Stylus || type == PointerType.Eraser
+
+internal fun android.graphics.Canvas.drawMarkers(sheet: Sheet) {
+    for (stroke in sheet.strokes) {
+        if (stroke.tool != InkTool.HIGHLIGHTER || sheet.layers.none { it.id == stroke.layerId && it.visible }) continue
+        val trace = stroke.trace()
+        drawPath(trace.path, trace.paint)
+    }
+}
