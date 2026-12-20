@@ -168,8 +168,9 @@ jobs:
               echo "너는 지금 **접수 담당**이다. 소유자(비개발자)가 대충 쓴 요청을 해석해 작업 카드로 바꾼다."
               echo "docs/STATUS.md와 필요한 docs/ 문서만 읽어라. 코드는 필요할 때 파일 위치만 확인한다."
               echo "결과는 .agent/triage.json 파일 하나에만 쓴다. 다른 파일은 만들거나 고치지 마라. 커밋하지 마라."
-              echo 'JSON 형식: {"kind": "코딩|조사|검수|총괄", "needs_owner": true|false, "question": "", "summary": "", "card": ""}'
+              echo 'JSON 형식: {"kind": "질문|코딩|조사|검수|총괄", "needs_owner": true|false, "question": "", "summary": "", "card": "", "answer": ""}'
               echo "- summary: 이렇게 이해했다는 쉬운 한국어 한 문장"
+              echo "- kind 질문: 무엇을 만들거나 고쳐 달라는 게 아니라 궁금해서 묻는 것. answer에 쉬운 한국어 답을 쓴다(필요하면 저장소를 읽고 웹 검색도 한다). card는 비운다"
               echo "- kind 총괄: 계획·우선순위·역할 변경·머지처럼 총괄이 정할 일"
               echo "- needs_owner=true: 해석이 두 가지 이상 가능하거나, AGENTS.md에서 승인이 필요한 일(디자인 변경, 기존 기능 삭제·동작 변경, 외부 서버 전송, 저장 구조 변경)일 때. question에 소유자에게 물을 쉬운 질문 한 줄"
               echo "- card: 마크다운 작업 카드. 첫 줄 '종류: <kind>', 그 다음 목표, 바꿀 파일, 완료 조건, 테스트 방법. 작게 쪼갤 수 있으면 첫 단계만 카드로 만들고 나머지는 카드 끝 '다음 단계'에 적는다"
@@ -180,6 +181,7 @@ jobs:
               gh api "repos/$REPO/issues/$NUMBER/comments?per_page=100" --jq '.[-20:][] | "- " + .user.login + ": " + (.body | gsub("\n"; " ") | .[0:600])'
             else
               echo "작업 카드의 '종류'(코딩/검수/조사)에 맞게 일하라. 검수·조사 카드는 코드를 고치지 말고 docs/ 아래 보고서만 쓴다."
+              echo "조사 카드는 웹 검색 도구가 있으면 꼭 써서 최신 정보를 찾고, 보고서의 주장마다 출처 링크를 붙여라. 추측은 추측이라고 적어라."
               echo "커밋, push, PR 생성은 하지 마라. 파일만 고치면 워크플로가 커밋하고 PR을 연다."
               [ "$STAND_IN" = "true" ] && echo "너는 원래 담당이 한도 초과·연결 안 됨이라 임시로 맡은 대타다. 보고 첫 줄에 '대타 작업'이라고 적어라."
               echo "끝나면 마지막 답변에 한국어로 보고하라: 바꾼 파일, 자동 테스트 통과 / 실행하지 못함 / 실기기 확인 필요."
@@ -241,7 +243,7 @@ jobs:
             if python3 - <<'EOF'
           import json, sys
           d = json.load(open(".agent/triage.json", encoding="utf-8"))
-          assert d.get("kind") in ("코딩", "조사", "검수", "총괄")
+          assert d.get("kind") in ("질문", "코딩", "조사", "검수", "총괄")
           assert isinstance(d.get("card", ""), str) and isinstance(d.get("summary", ""), str)
           EOF
             then

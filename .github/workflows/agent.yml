@@ -8,7 +8,7 @@ name: 에이전트 작업
 
 on:
   issues:
-    types: [labeled]
+    types: [opened, labeled]
   issue_comment:
     types: [created]
 
@@ -22,7 +22,11 @@ jobs:
   plan:
     if: >-
       github.event.sender.login == github.repository_owner && (
-        (github.event_name == 'issues' && contains(fromJSON('["요청","codex","gemini","claude"]'), github.event.label.name)) ||
+        (github.event_name == 'issues' && github.event.action == 'opened' &&
+          join(github.event.issue.labels.*.name, ',') == '' &&
+          !startsWith(github.event.issue.title, '[메모]') &&
+          !contains(github.event.issue.body, '종류:')) ||
+        (github.event_name == 'issues' && github.event.action == 'labeled' && contains(fromJSON('["요청","codex","gemini","claude"]'), github.event.label.name)) ||
         (github.event_name == 'issue_comment' && (
           startsWith(github.event.comment.body, '/요청') || startsWith(github.event.comment.body, '/codex') ||
           startsWith(github.event.comment.body, '/gemini') || startsWith(github.event.comment.body, '/claude')))
@@ -49,7 +53,8 @@ jobs:
           LABEL: ${{ github.event.label.name }}
           COMMENT: ${{ github.event.comment.body }}
         run: |
-          if [ -n "$LABEL" ]; then cmd="$LABEL"; request=""
+          if [ "${{ github.event.action }}" = "opened" ]; then cmd="요청"; request=""
+          elif [ -n "$LABEL" ]; then cmd="$LABEL"; request=""
           else
             cmd=$(printf '%s' "$COMMENT" | head -n1 | awk '{print $1}' | sed 's#^/##')
             request="${COMMENT#/"$cmd"}"
@@ -147,6 +152,10 @@ jobs:
             if [ "$(jq -r '.needs_owner // false' "$RUNNER_TEMP/t.json")" = "true" ]; then
               q=$(jq -r '.question // ""' "$RUNNER_TEMP/t.json")
               stop "$(printf '접수: 이렇게 이해했어요 — %s\n\n**먼저 확인이 필요해요:** %s\n\n답은 \`/요청 답변 내용\` 댓글로 달아 주세요. 그러면 다시 접수합니다.\n\n<details><summary>작업 카드 초안</summary>\n\n%s\n</details>' "$summary" "$q" "$(cat "$RUNNER_TEMP/card.md")")" "대기"
+            fi
+            if [ "$kind" = "질문" ]; then
+              answer=$(jq -r '.answer // ""' "$RUNNER_TEMP/t.json")
+              stop "$(printf '%s\n\n<sub>질문으로 보고 답만 했습니다. 작업이 필요하면 `/요청 이걸 고쳐줘`처럼 댓글을 달아 주세요.</sub>' "$answer")" ""
             fi
             if [ "$kind" = "총괄" ]; then
               stop "$(printf '접수: 이렇게 이해했어요 — %s\n\n총괄이 정할 일이라 자동으로 진행하지 않았습니다. Claude 대화에서 "이슈 #%s 봐줘"라고 해 주세요.\n\n<details><summary>작업 카드 초안</summary>\n\n%s\n</details>' "$summary" "$NUMBER" "$(cat "$RUNNER_TEMP/card.md")")" "대기"
