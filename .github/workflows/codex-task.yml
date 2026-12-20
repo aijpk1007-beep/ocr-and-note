@@ -1,0 +1,203 @@
+name: Codex 작업
+
+# 총괄(docs/ROLES.md)이 이슈에 작업 카드를 쓰고 `codex` 라벨을 붙이면, Codex가 작업해 PR을 연다.
+# PR이나 이슈에 `/codex <수정 요청>` 댓글을 달면 Codex가 그 브랜치에서 이어서 고친다.
+# Codex는 ChatGPT 구독 로그인(codex-auth.yml이 저장한 로그인 파일)으로 돌아 API 비용이 들지 않는다.
+# 저장소 소유자가 단 라벨·댓글에만 반응한다.
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: codex-auth
+  cancel-in-progress: false
+  # 기본은 대기 1개만 남기고 이전 대기를 취소한다. 요청이 사라지지 않게 줄을 세운다(최대 100)
+  queue: max
+
+env:
+  CODEX_VERSION: "0.177.4"
+
+jobs:
+  codex:
+    if: >-
+      github.event.sender.login == github.repository_owner && (
+        (github.event_name == 'issues' && github.event.label.name == 'codex') ||
+        (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/codex'))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.issue.number }}
+      IS_PR: ${{ github.event.issue.pull_request != null }}
+    steps:
+      - name: Acknowledge
+        run: |
+          gh api "repos/$REPO/issues/$NUMBER/comments" \
+            -f body="Codex 작업을 시작했습니다: ${{ github.server_url }}/$REPO/actions/runs/${{ github.run_id }}" > /dev/null
+
+      - name: Pick branch
+        id: branch
+        run: |
+          if [ "$IS_PR" = "true" ]; then
+            pr=$(gh api "repos/$REPO/pulls/$NUMBER")
+            if [ "$(jq -r .head.repo.full_name <<<"$pr")" != "$REPO" ]; then
+              echo "::error::다른 저장소에서 온 PR에는 쓸 수 없습니다."; exit 1
+            fi
+            echo "name=$(jq -r .head.ref <<<"$pr")" >> "$GITHUB_OUTPUT"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            name="task/issue-$NUMBER-codex"
+            if gh api "repos/$REPO/branches/$name" > /dev/null 2>&1; then
+              echo "new=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "new=true" >> "$GITHUB_OUTPUT"
+            fi
+            echo "name=$name" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.branch.outputs.new == 'true' && github.event.repository.default_branch || steps.branch.outputs.name }}
+          fetch-depth: 0
+          # Codex가 쓰는 셸에 저장소 쓰기 토큰이 남지 않게 한다. push는 아래 단계에서 따로 한다
+          persist-credentials: false
+
+      # Codex가 ./gradlew check 를 돌릴 수 있게 CI와 같은 도구를 준비한다
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # 이슈·댓글로 시작된 실행은 Actions 캐시에 쓸 수 없다. 읽기만 한다
+          cache-read-only: true
+      - name: Restore Robolectric runtime jar
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-android-all-instrumented-14-robolectric-10818077-i7
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Install Codex CLI
+        run: npm install -g "@openai/codex@${CODEX_VERSION}"
+      - name: Prepare CODEX_HOME
+        run: |
+          echo "CODEX_HOME=$RUNNER_TEMP/codex-home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/codex-home" && chmod 700 "$RUNNER_TEMP/codex-home"
+          printf 'cli_auth_credentials_store = "file"\n' > "$RUNNER_TEMP/codex-home/config.toml"
+      - name: Restore saved login
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/codex-home/auth.json
+          key: codex-auth-none
+          restore-keys: codex-auth-
+      - name: Check login
+        run: |
+          if [ ! -f "$CODEX_HOME/auth.json" ]; then
+            gh api "repos/$REPO/issues/$NUMBER/comments" \
+              -f body="Codex 로그인이 없습니다. Actions의 'Codex 로그인 유지' 워크플로를 mode=login으로 한 번 실행해 주세요." > /dev/null
+            exit 1
+          fi
+
+      - name: Write prompt
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          p="$RUNNER_TEMP/prompt.md"
+          issue=$(gh api "repos/$REPO/issues/$NUMBER")
+          {
+            echo "너는 이 저장소의 작업자(Codex)다. 먼저 AGENTS.md와 docs/ROLES.md를 읽고 그 규칙을 지켜라."
+            echo "작업 카드의 '종류'(코딩/검수/조사)에 맞게 일하라. 검수·조사 카드는 코드를 고치지 말고 docs/ 아래 보고서만 쓴다."
+            echo "커밋, push, PR 생성은 하지 마라. 파일만 고치면 워크플로가 커밋하고 PR을 연다."
+            echo "끝나면 마지막 답변에 한국어로 보고하라: 바꾼 파일, 자동 테스트 통과 / 실행하지 못함 / 실기기 확인 필요."
+            echo
+            if [ "$IS_PR" = "true" ]; then
+              echo "## 수정할 PR #$NUMBER: $(jq -r .title <<<"$issue")"
+              echo; jq -r '.body // ""' <<<"$issue"
+              echo; echo "## 이번 수정 요청"
+            else
+              echo "## 작업 카드 (이슈 #$NUMBER): $(jq -r .title <<<"$issue")"
+              echo; jq -r '.body // ""' <<<"$issue"
+              if [ -n "$COMMENT_BODY" ]; then echo; echo "## 추가 요청"; fi
+            fi
+            printf '%s\n' "${COMMENT_BODY#/codex}"
+          } > "$p"
+
+      - name: Run Codex
+        # GitHub가 매번 새로 만드는 일회용 가상 머신 안이므로 Codex 자체 샌드박스는 끈다.
+        # 이 단계에는 GitHub 토큰을 넘기지 않는다
+        env:
+          GH_TOKEN: ""
+        run: |
+          codex exec --dangerously-bypass-approvals-and-sandbox \
+            -o "$RUNNER_TEMP/codex-report.md" - < "$RUNNER_TEMP/prompt.md"
+
+      # 토큰이 갱신됐을 수 있으니 저장을 시도한다. 단, 이슈·댓글로 시작된 실행은 캐시 쓰기가 거부된다
+      # (2026-12-14 확인). 그래서 토큰 갱신은 3일마다 도는 codex-auth.yml이 맡는다(갱신 주기 약 8일)
+      - name: Save login
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/codex-home/auth.json
+          key: codex-auth-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Commit, push and open PR
+        env:
+          BRANCH: ${{ steps.branch.outputs.name }}
+          TITLE: ${{ github.event.issue.title }}
+        run: |
+          report="$RUNNER_TEMP/codex-report.md"
+          [ -f "$report" ] || echo "(Codex 보고 없음)" > "$report"
+          git config user.name "Codex (GitHub Actions)"
+          git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add -A
+          if git diff --cached --quiet; then
+            { echo "Codex가 바꾼 파일이 없습니다."; echo; cat "$report"; } > "$RUNNER_TEMP/body.md"
+            gh api "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/body.md" > /dev/null
+            exit 0
+          fi
+          if [ "$IS_PR" = "true" ]; then msg="Codex 수정: PR #$NUMBER 요청 반영"; else msg="$TITLE (#$NUMBER)"; fi
+          git commit -q -m "$msg"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/$REPO.git" "HEAD:refs/heads/$BRANCH"
+
+          target=$NUMBER
+          if [ "$IS_PR" != "true" ]; then
+            existing=$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:$BRANCH&state=open" --jq '.[0].number // empty')
+            if [ -z "$existing" ]; then
+              { echo "Closes #$NUMBER"; echo; echo "Codex가 작업 카드대로 구현했습니다."; echo; echo "## Codex 보고"; cat "$report"; } > "$RUNNER_TEMP/body.md"
+              if ! target=$(gh api "repos/$REPO/pulls" -f title="$TITLE" -f head="$BRANCH" \
+                -f base="${{ github.event.repository.default_branch }}" -F body=@"$RUNNER_TEMP/body.md" --jq .number); then
+                # 저장소 설정 "Allow GitHub Actions to create and approve pull requests"가 꺼져 있으면 PR을 못 연다.
+                # 그때는 브랜치만 알리고 Claude가 PR을 연다
+                { echo "Codex가 \`$BRANCH\`에 구현을 올렸습니다. Actions가 PR을 열 수 없는 설정이라 PR은 따로 열어야 합니다."; echo; cat "$report"; } > "$RUNNER_TEMP/body.md"
+                gh api "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/body.md" > /dev/null
+                exit 0
+              fi
+            else
+              target=$existing
+            fi
+          fi
+          { echo "Codex가 \`$BRANCH\`에 커밋을 올렸습니다."; echo; cat "$report"; } > "$RUNNER_TEMP/body.md"
+          gh api "repos/$REPO/issues/$target/comments" -F body=@"$RUNNER_TEMP/body.md" > /dev/null
+          # 워크플로 토큰으로 올린 커밋은 pull_request CI를 깨우지 않으므로 CI를 직접 실행한다
+          gh workflow run ci.yml --ref "$BRANCH" || gh api -X POST "repos/$REPO/actions/workflows/ci.yml/dispatches" -f ref="$BRANCH"
+
+      - name: Report failure
+        if: failure()
+        run: |
+          gh api "repos/$REPO/issues/$NUMBER/comments" \
+            -f body="Codex 작업이 실패했습니다: ${{ github.server_url }}/$REPO/actions/runs/${{ github.run_id }}" > /dev/null

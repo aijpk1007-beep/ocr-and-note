@@ -1,0 +1,78 @@
+name: Codex 로그인 유지
+
+# Codex(ChatGPT 구독 로그인)를 GitHub Actions에서 쓰기 위한 로그인 파일(auth.json)을 만들고 살려 둔다.
+# - 처음 한 번: Actions 탭에서 이 워크플로를 "Run workflow"(mode=login)로 실행하고,
+#   로그에 나온 주소(https://auth.openai.com/codex/device)에서 코드를 15분 안에 입력한다.
+# - 그 뒤: 3일마다 자동 실행(mode=refresh)해 토큰을 새로 받고 캐시가 지워지지 않게 한다.
+# 로그인 파일은 저장소에 커밋하지 않고 이 저장소의 Actions 캐시에만 둔다.
+# Actions 캐시는 이 저장소의 워크플로 실행 안에서만 꺼낼 수 있다(비공개 저장소, 소유자 1인).
+# 참고: https://learn.chatgpt.com/docs/auth/ci-cd-auth
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "login = 새로 로그인(기기 코드), refresh = 토큰 갱신만"
+        type: choice
+        options: [login, refresh]
+        default: login
+  schedule:
+    - cron: "17 0 */3 * *"
+
+permissions:
+  contents: read
+
+# 같은 로그인 파일을 두 실행이 동시에 쓰면 갱신된 토큰이 버려진다. Codex 작업 워크플로와 한 줄로 세운다
+concurrency:
+  group: codex-auth
+  cancel-in-progress: false
+  # 기본은 대기 1개만 남기고 이전 대기를 취소한다. 요청이 사라지지 않게 줄을 세운다(최대 100)
+  queue: max
+
+env:
+  CODEX_VERSION: "0.177.4"
+
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Install Codex CLI
+        run: npm install -g "@openai/codex@${CODEX_VERSION}"
+      - name: Prepare CODEX_HOME
+        run: |
+          echo "CODEX_HOME=$RUNNER_TEMP/codex-home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/codex-home" && chmod 700 "$RUNNER_TEMP/codex-home"
+          printf 'cli_auth_credentials_store = "file"\n' > "$RUNNER_TEMP/codex-home/config.toml"
+      - name: Restore saved login
+        if: github.event_name == 'schedule' || inputs.mode == 'refresh'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/codex-home/auth.json
+          key: codex-auth-none
+          restore-keys: codex-auth-
+      - name: Log in with device code
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'login'
+        run: |
+          echo "아래 주소를 휴대폰으로 열고, 출력된 코드를 15분 안에 입력하세요."
+          echo "(ChatGPT 설정 > 보안 > 'Codex 기기 코드 인증'이 켜져 있어야 합니다)"
+          codex login --device-auth
+      - name: Check login and refresh token
+        run: |
+          if [ ! -f "$CODEX_HOME/auth.json" ]; then
+            echo "::error::저장된 Codex 로그인이 없습니다. 이 워크플로를 mode=login으로 실행하세요."
+            exit 1
+          fi
+          codex login status
+          # 실제 요청 한 번으로 오래된 토큰이면 갱신하게 한다(약 8일 주기)
+          codex exec --skip-git-repo-check --ephemeral "Reply with the single word OK." > /dev/null
+          echo "로그인 정상"
+      - name: Save login
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/codex-home/auth.json
+          key: codex-auth-${{ github.run_id }}-${{ github.run_attempt }}
