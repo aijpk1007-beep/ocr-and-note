@@ -60,6 +60,20 @@ class SearchStoreTest {
         } finally { db.close() }
     }
 
+    @Test fun noteScopedInitialSearchWithSpaces() {
+        val db = memory()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val a = doc("벡터와 방향", "두 점을 연결하고 방향을 표시해 보세요.")
+            store.save(a)
+            store.save(doc("다른 공책", "두 점을 연결하고"))
+            val hit = store.find("ㄷㅈㅇㅇㄱ", a.note.id).single()
+            assertEquals(a.note.id, hit.entry.noteId)
+            assertEquals(SearchKind.TEXT, hit.entry.kind)
+            assertEquals(1, store.find("ㄷ ㅈ ㅇ ㅇ ㄱ", a.note.id).size)
+        } finally { db.close() }
+    }
+
     @Test fun saveKeepsIndexCurrent() {
         val db = memory()
         try {

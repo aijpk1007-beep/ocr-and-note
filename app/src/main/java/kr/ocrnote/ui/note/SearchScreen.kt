@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -129,7 +130,8 @@ internal fun NoteFindBar(model: NotesModel, noteId: String) {
     Panel(Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { EditField(finder.query, "이 공책에서 찾기", true, true) { finder.query = it } }
-            Muted(if (finder.hits.isEmpty()) (if (finder.query.isBlank()) "" else "없음") else "${finder.index + 1}/${finder.hits.size}")
+            Muted(if (finder.hits.isEmpty()) (if (finder.query.isBlank()) "" else "없음") else "${finder.index + 1}/${finder.hits.size}",
+                Modifier.testTag("찾은 개수"))
             IconAction(Icons.Default.KeyboardArrowUp, "이전 결과", finder.hits.isNotEmpty()) { step(-1) }
             IconAction(Icons.Default.KeyboardArrowDown, "다음 결과", finder.hits.isNotEmpty()) { step(1) }
             IconAction(Icons.Default.Close, "찾기 닫기") {

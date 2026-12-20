@@ -49,4 +49,15 @@ class SearchTest {
     @Test fun likeEscapeProtectsWildcards() {
         assertEquals("a\\%b\\_c\\\\", likeEscape("a%b_c\\"))
     }
+
+    @Test fun initialsWithSpacesInSentenceAndQuery() {
+        val text = "두 점을 연결하고 방향을 표시해 보세요."
+        // 색인 열(공책 안 찾기도 같은 열을 쓴다)에 띄어쓰기 없는 초성이 들어간다.
+        assertTrue(searchInitials(text).contains(searchKey("ㄷㅈㅇㅇㄱ")))
+        assertTrue(searchInitials(text).contains(searchKey("ㄷ ㅈ ㅇ ㅇ ㄱ")))
+        assertTrue(isInitialQuery("ㄷㅈㅇㅇㄱ"))
+        val found = findMatch(text, "ㄷㅈㅇㅇㄱ")!!
+        assertEquals("두 점을 연결", text.substring(found.start, found.end))
+        assertEquals(found, findMatch(text, "ㄷ ㅈ ㅇ ㅇ ㄱ"))
+    }
 }

@@ -831,8 +831,9 @@ class ScreenPhotoTest {
         ui.onNodeWithContentDescription("더보기").performClick()
         ui.onNodeWithText("이 공책에서 찾기").performClick()
         type("ㄷㅈㅇㅇㄱ")
-        ui.waitUntil("공책 안 찾기", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("1/1").fetchSemanticsNodes().isNotEmpty() }
-        photos("$prefix-note", "1/1")
+        ui.waitUntil("공책 안 찾기", 10000) { ui.waitForIdle(); ui.onAllNodes(hasTestTag("찾은 개수") and hasText("1/1")).fetchSemanticsNodes().isNotEmpty() }
+        photos("$prefix-note", "ㄷㅈㅇㅇㄱ")
+        ui.onNode(hasTestTag("찾은 개수")).assertTextEquals("1/1")
         ui.mainClock.autoAdvance = false
         ui.runOnIdle { model.flash = Flash(sheet.page.id, label.x, label.y, label.w, label.h) }
         ui.mainClock.advanceTimeBy(200)
@@ -883,7 +884,20 @@ class ScreenPhotoTest {
         type("ㅇㄱㅎㄱ")
         ui.waitUntil("서재 검색", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("1쪽 · 글").fetchSemanticsNodes().isNotEmpty() }
         photos("$prefix-library", "1쪽 · 글")
-        ui.onNodeWithContentDescription("뒤로").performClick()
+        // 결과를 눌러서 반짝임이 생기는지 확인한다(model.flash를 직접 넣지 않는다).
+        ui.runOnIdle { check(model.flash == null) }
+        ui.onNodeWithText("1쪽 · 글").performClick()
+        ui.waitUntil("검색 결과로 이동", 10000) { ui.waitForIdle(); model.document?.note?.id == note.id }
+        ui.runOnIdle {
+            val flash = checkNotNull(model.flash) { "검색 결과를 눌러도 반짝임이 없음" }
+            check(flash.pageId == sheet.page.id && flash.w > 0f && flash.h > 0f)
+            model.close()
+        }
+        ui.waitUntil("서재로 돌아오기", 10000) { ui.waitForIdle(); model.document == null && !model.busy }
+        ui.waitUntil("서재 화면", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() ||
+            ui.onAllNodesWithContentDescription("뒤로").fetchSemanticsNodes().isNotEmpty() }
+        if (ui.onAllNodesWithText("최근").fetchSemanticsNodes().isEmpty()) ui.onNodeWithContentDescription("뒤로").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("발췌 모음").performClick()
         ui.waitUntil("발췌 모음", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("${note.title} · 1쪽").fetchSemanticsNodes().isNotEmpty() }
         photos("$prefix-shelf", "모든 태그")
@@ -891,8 +905,8 @@ class ScreenPhotoTest {
         photos("$prefix-shelf-tag", "${note.title} · 1쪽")
         ui.onNodeWithText("${note.title} · 1쪽").performClick()
         ui.waitUntil("원래 자리로 이동", 10000) { ui.waitForIdle(); model.document?.note?.id == note.id }
+        ui.runOnIdle { check(model.flash?.pageId == sheet.page.id) { "발췌 카드를 눌러도 반짝임이 없음" } }
         ui.mainClock.autoAdvance = false
-        ui.runOnIdle { model.flash = Flash(sheet.page.id, label.x, label.y, label.w, label.h) }
         ui.mainClock.advanceTimeBy(200)
         val file = File("build/outputs/roborazzi/$prefix-jump.png")
         file.parentFile!!.mkdirs()
