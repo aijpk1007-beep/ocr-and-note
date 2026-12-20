@@ -65,14 +65,16 @@ fun recognizeShape(points: List<InkPoint>): InkPoints? {
     if (points.size < 2) return null
     val box = inkBounds(points)
     val size = maxOf(box.w, box.h)
-    if (size < 14f) return null
+    // A pause on a letter should keep its pressure and curves. Long straight lines
+    // can have zero width or height, so test their length before the short side.
+    if (size < 36f) return null
     val a = points.first()
     val b = points.last()
     var length = 0f
     for (i in 1 until points.size) length += points[i - 1].distance(points[i])
     if (a.distance(b) > .8f * size && length < 1.4f * a.distance(b) &&
         points.all { it.lineDistance(a, b) < size * .065f }) return shapePoints(ShapeKind.LINE, a, b)
-    if (a.distance(b) > size * .22f || minOf(box.w,box.h) < size * .2f || length > size * 6) return null
+    if (a.distance(b) > size * .22f || minOf(box.w,box.h) < maxOf(24f, size * .2f) || length > size * 6) return null
     val vertices = polygon(points, size * .085f)
     if (vertices.size == 3) return InkPoints(vertices + vertices.first(), 0)
     val corners = box.corners()

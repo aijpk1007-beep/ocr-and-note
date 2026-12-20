@@ -44,7 +44,11 @@ private fun Nib.family(smoothing: Int): BrushFamily {
         Nib.MARKER -> BrushTip(scaleX = .48f, cornerRounding = .18f, rotationDegrees = 20f, behaviors = effects)
         else -> BrushTip(behaviors = effects)
     }
-    return BrushFamily(tip, inputModel = BrushFamily.SlidingWindowModel(5L + smoothing / 3, 240))
+    // Ink 1.0.0 uses the outline renderer for DISCARD on both live and finished ink.
+    // Avoid packed GPU mesh precision artifacts. Preserve translucent brushes' overlap.
+    val overlap = if (this == Nib.PENCIL || this == Nib.HIGHLIGHT) SelfOverlap.ANY else SelfOverlap.DISCARD
+    return BrushFamily(tip, paint = BrushPaint(selfOverlap = overlap),
+        inputModel = BrushFamily.SlidingWindowModel(5L + smoothing / 3, 240))
 }
 
 private val families = android.util.LruCache<Pair<Nib, Int>, BrushFamily>(32)
@@ -55,12 +59,12 @@ private fun Nib.pen(width: Float, color: Int, smoothing: Int): Brush {
     return Brush.createWithColorIntArgb(family, inkColor(color), width * scale, minOf(.04f, width * .04f))
 }
 
-private class PenInputs(val nib: Nib, val sensitivity: Int) {
-    var elapsed = 0L
-    fun input(p: InkPoint, prediction: Boolean = false): StrokeInput {
+internal class PenInputs(private val nib: Nib, private val sensitivity: Int) {
+    private var elapsed = 0L
+    fun input(p: InkPoint, prediction: Boolean = false, out: StrokeInput = StrokeInput()): StrokeInput {
         val time = elapsed + p.dt.coerceAtLeast(1)
         if (!prediction) elapsed = time
-        return StrokeInput().apply {
+        return out.apply {
             update(p.x, p.y, time, InputToolType.STYLUS,
                 pressure = nib.normalized(p, sensitivity, time), tiltRadians = p.tilt)
         }
@@ -164,9 +168,22 @@ internal class LivePen(private val surface: PenSurface, private val nib: Nib, se
     }
 }
 
-internal fun Stroke.inkStrokes(): List<InkStroke> {
+// Validate only on a cache miss. A delayed callback can describe a different path
+// (e.g. a snapped highlighter), and predictions must never enter the permanent layer.
+private fun InkStroke.matches(points: InkPoints, brush: Brush): Boolean {
+    if (this.brush != brush || inputs.size != points.samples.size || points.style != LineStyle.SOLID) return false
+    val stream = PenInputs(points.nib ?: return false, points.sensitivity)
+    val actual = StrokeInput()
+    val expected = StrokeInput()
+    return points.samples.indices.all { i ->
+        inputs.populate(i, actual) == stream.input(points.samples[i], out = expected)
+    }
+}
+
+internal fun Stroke.inkStrokes(finished: InkStroke? = null): List<InkStroke> {
     val nib = points.nib ?: return emptyList()
     val brush = nib.pen(width, color, points.smoothing)
+    if (finished != null && finished.matches(points, brush)) return listOf(finished)
     return points.paths(width).mapNotNull { path ->
         if (path.isEmpty()) return@mapNotNull null
         val batch = MutableStrokeInputBatch()

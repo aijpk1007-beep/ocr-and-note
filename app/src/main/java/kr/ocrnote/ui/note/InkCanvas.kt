@@ -105,7 +105,7 @@ internal class TraceCache {
 internal fun Stroke.trace(finished: InkStroke? = null) = Trace(width, points.sensitivity, tool, color).apply {
     if (tool == InkTool.TAPE) outline(points.tapeOutline(width))
     else if (points.nib != null) {
-        meshes = if (finished != null) listOf(finished) else inkStrokes()
+        meshes = inkStrokes(finished)
     } else if (points.band && points.style == LineStyle.SOLID) outline(points.bandOutline(width))
     else for (list in points.paths(width)) {
         for (i in list.indices) append(list[maxOf(0, i - 1)], list[i])
@@ -155,10 +155,11 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     val samples = ArrayList<InkPoint>()
     var changed by mutableStateOf<List<Stroke>?>(null)
     var tip by mutableStateOf<InkPoint?>(null)
-    private var lastTime = 0L
+    private var lastTime = Long.MIN_VALUE
 
     fun add(scale: PageScale, pos: Offset, pressure: Float, time: Long, tilt: Float = 0f, ending: Boolean = false) {
-        val dt = if (lastTime == 0L) 0 else (time - lastTime).coerceAtLeast(0).toInt()
+        if (time < lastTime || !pos.x.isFinite() || !pos.y.isFinite()) return
+        val dt = if (lastTime == Long.MIN_VALUE) 0 else (time - lastTime).toInt()
         lastTime = time
         val raw = InkPoint(scale.points(pos.x), scale.points(pos.y), pressure, dt, tilt.coerceIn(0f, 1.5707963f))
         val previous = tip
@@ -264,11 +265,25 @@ internal class PageInk {
         }
     private var bufferOrigin = IntOffset.Zero
     private var surface: PenSurface? = null
-    private var stylusHistory = emptyList<HistoricalSample>()
-    private var tilt = 0f
-    private class HistoricalSample(val delta: Offset, val pressure: Float, val time: Long, val tilt: Float)
-    private var sideButton = false
-    private var canceled = false
+    // Compose owns the page-local coordinates and pointer identity. The spy supplies only
+    // stylus metadata. Android pointer IDs are independent of Compose PointerIds.
+    private class Axes(val time: Long, val pressure: Float, val tilt: Float)
+    private class PenEvent(event: MotionEvent, index: Int) {
+        val time = event.eventTime
+        val id = event.getPointerId(index)
+        val down = index == event.actionIndex && (event.actionMasked == MotionEvent.ACTION_DOWN ||
+            event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)
+        val sideButton = event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
+        val tilt = event.getAxisValue(MotionEvent.AXIS_TILT, index)
+        val history = if (event.actionMasked != MotionEvent.ACTION_MOVE) emptyList() else
+            List(event.historySize) { h ->
+                Axes(event.getHistoricalEventTime(h), event.getHistoricalPressure(index, h).coerceIn(0f, 1f),
+                    event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, index, h))
+            }
+    }
+
+    private var penEvent: PenEvent? = null
+    private var canceledUpTime: Long? = null
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
@@ -284,30 +299,27 @@ internal class PageInk {
                 event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS ||
                     event.getToolType(it) == MotionEvent.TOOL_TYPE_ERASER
             }
-            stylusHistory = emptyList()
+            penEvent = index?.let { PenEvent(event, it) }
             if (index != null) {
                 if (event.actionMasked == MotionEvent.ACTION_HOVER_ENTER) surface?.view?.eagerInit()
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) host.requestUnbufferedDispatch(event)
-                tilt = event.getAxisValue(MotionEvent.AXIS_TILT, index)
-                // Compose omits historical pressure, tilt and stationary pressure changes.
-                stylusHistory = List(event.historySize) { h ->
-                    HistoricalSample(Offset(event.getHistoricalX(index, h) - event.getX(index),
-                        event.getHistoricalY(index, h) - event.getY(index)),
-                        event.getHistoricalPressure(index, h).coerceIn(0f, 1f), event.getHistoricalEventTime(h),
-                        event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, index, h))
-                }
             }
-            sideButton = event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
-            canceled = event.actionMasked == MotionEvent.ACTION_CANCEL ||
-                (android.os.Build.VERSION.SDK_INT >= 33 && event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
-                    event.flags and MotionEvent.FLAG_CANCELED != 0 && event.getToolType(event.actionIndex) != MotionEvent.TOOL_TYPE_FINGER)
+            canceledUpTime = event.eventTime.takeIf {
+                android.os.Build.VERSION.SDK_INT >= 33 && event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
+                    event.flags and MotionEvent.FLAG_CANCELED != 0
+            }
         }.pointerInput(pageId) {
             try {
                 awaitPointerEventScope {
                     var writing: PointerId? = null
+                    var androidPenId: Int? = null
                     var gesture: ElementGesture? = null
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val axes = penEvent
+                        penEvent = null
+                        val canceled = canceledUpTime
+                        canceledUpTime = null
                         val pen = event.changes.firstOrNull { it.isPen() && it.pressed }
                         val finger = pen == null && event.changes.none { it.isPen() }
                         if (writing != null && finger && event.changes.count { it.pressed } > 1) {
@@ -322,6 +334,9 @@ internal class PageInk {
                         }
                         if (start != null && start.changedToDownIgnoreConsumed()) {
                             writing = start.id
+                            val down = axes?.takeIf { start.isPen() && it.down && it.time == start.uptimeMillis }
+                            androidPenId = down?.id
+                            val sideButton = down?.sideButton == true
                             live = null
                             moving = null
                             gesture = null
@@ -365,11 +380,13 @@ internal class PageInk {
                         }
                         val change = event.changes.find { it.id == writing } ?: continue
                         // Compose dispatches a consumed synthetic up on Android ACTION_CANCEL.
-                        val interrupted = canceled || (!change.pressed && change.isConsumed)
+                        // FLAG_CANCELED applies only to the pointer going up, never to a pen
+                        // still down in the same event (e.g. Android just rejected a palm).
+                        val interrupted = !change.pressed && (change.isConsumed || canceled == change.uptimeMillis)
                         val action = gesture
                         if (action?.consume != false) event.changes.forEach { it.consume() }
                         if (action != null && !interrupted) {
-                            change.historical.forEach { action.track(it.position) }
+                            change.forEachMoveSample { _, past -> action.track(past.position) }
                             action.track(change.position)
                             val target = action.target
                             val tape = action.tape
@@ -402,16 +419,18 @@ internal class PageInk {
                         val session = live
                         if (session != null && !interrupted) {
                             val pressure = if (change.isPen()) change.pressure.coerceIn(0f, 1f) else .5f
-                            if (change.isPen()) for (past in stylusHistory) {
-                                session.add(transform, change.position + past.delta, past.pressure, past.time, past.tilt)
-                            } else for (past in change.historical) {
-                                session.add(transform, past.position, pressure, past.uptimeMillis)
+                            val matched = axes?.takeIf { change.isPen() && it.id == androidPenId && it.time == change.uptimeMillis }
+                            val tilt = matched?.tilt ?: session.tip?.tilt ?: 0f
+                            change.forEachMoveSample { index, past ->
+                                val sample = matched?.history?.getOrNull(index)?.takeIf { it.time == past.uptimeMillis }
+                                session.add(transform, past.position, sample?.pressure ?: pressure, past.uptimeMillis,
+                                    sample?.tilt ?: tilt)
                             }
                             if (change.pressed || change.position != change.previousPosition || session.frontBuffered) {
                                 val stationaryUp = !change.pressed && change.position == change.previousPosition
                                 val last = session.tip?.takeIf { stationaryUp }
                                 session.add(transform, change.position, last?.pressure ?: pressure, change.uptimeMillis,
-                                    last?.tilt ?: if (change.isPen()) tilt else 0f, ending = !change.pressed)
+                                    last?.tilt ?: tilt, ending = !change.pressed)
                             }
                             if (!change.pressed) session.finish(model,
                                 if (session.brush.tool != InkTool.PEN) textRows.values.flatten() else emptyList())
@@ -459,7 +478,7 @@ internal class PageInk {
         val current = live
         if (current?.recognize == true) LaunchedEffect(current) {
             snapshotFlow { current.anchor }.collectLatest { anchor ->
-                delay(600)
+                delay(800)
                 if (anchor == current.anchor) current.straighten()
             }
         }
@@ -573,6 +592,19 @@ private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: Pe
         if (live.tip != null) scale(transform.pixelsPerPoint, pivot = Offset.Zero) {
             live.trace.draw(drawContext.canvas.nativeCanvas, renderer, matrix)
             live.previewDrawn()
+        }
+    }
+}
+
+// A batched MOVE can overlap an already delivered event. Never replay the overlap
+// or attach history to DOWN/UP, including when Android reuses a pointer ID.
+private inline fun PointerInputChange.forEachMoveSample(block: (Int, HistoricalChange) -> Unit) {
+    if (!previousPressed || !pressed) return
+    var after = previousUptimeMillis
+    historical.forEachIndexed { index, past ->
+        if (past.uptimeMillis > after && past.uptimeMillis < uptimeMillis) {
+            block(index, past)
+            after = past.uptimeMillis
         }
     }
 }
