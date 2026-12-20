@@ -50,7 +50,7 @@ private enum class Cover(val key: String, val label: String, val color: Color) {
 }
 
 @Composable
-internal fun BookCover(key: String, title: String, modifier: Modifier = Modifier) {
+internal fun BookCover(key: String, title: String?, modifier: Modifier = Modifier) {
     val style = Cover.find(key)
     val photo = key.startsWith("photo:") || key.startsWith("pending:")
     val shape = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
@@ -128,7 +128,7 @@ internal fun BookCover(key: String, title: String, modifier: Modifier = Modifier
                 }
             }
             val stamped = style == Cover.ROSE || style == Cover.MOSS || style == Cover.STRIPE
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (title != null) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.fillMaxHeight(.22f))
                 Box(Modifier.fillMaxWidth(.78f).offset(x = 2.dp)
                     .then(if (stamped) Modifier else Modifier.background(cream).padding(2.dp)

@@ -16,3 +16,43 @@ class LinksTest {
         assertTrue(box.x + box.w <= 400 && box.y + box.h <= 800)
     }
 }
+
+class ThreadTest {
+    @Test fun routes() {
+        val view = PaperBox(0f,0f,100f,120f)
+        assertEquals(view,PaperBox(-5f,-20f,130f,380f).clipTo(view))
+        assertEquals(PaperBox(20f,120f,40f,0f),PaperBox(20f,200f,40f,20f).clipTo(view))
+        val box = PaperBox(10f,20f,40f,60f)
+        val chip = Point(200f,150f)
+        val tick = Point(90f,40f)
+        fun path(horizontal: Boolean, source: PaperBox? = box) =
+            threadPath(source,tick,chip,horizontal,5f,100f)
+        assertEquals(Point(50f,50f),path(true).single().start)
+        assertEquals(Point(30f,80f),path(false).first().start)
+        assertEquals(Point(5f,100f),path(false).last().start)
+        for (h in listOf(true,false)) {
+            assertEquals(tick,path(h,null).first().start)
+            assertEquals(chip,path(h).last().end)
+        }
+    }
+
+    @Test fun ticks() {
+        assertEquals(listOf(listOf(0,1),listOf(50),listOf(99)),railGroups(listOf(99,0,1,50),100,200f,44f))
+        assertEquals(Point(0f,80f),linkScroll(Point(5f,90f),2f,100,200))
+        assertEquals(PaperBox(10f,40f,50f,100f),Region(0f,.25f,.5f,.75f).inPage(PaperBox(10f,-10f,100f,200f)))
+        assertEquals(listOf(22f,100f,178f),(0..2).map { railPosition(it,3,200f,44f) })
+        assertEquals(10f,railPosition(0,1,20f,44f))
+    }
+
+    @Test fun suggestions() {
+        val p = Point(.2f,.3f)
+        val key = suggestionKey("a","b",null,p)
+        assertEquals(key,suggestionKey("a","b",null,Point(.21f,.31f)))
+        assertNotEquals(key,suggestionKey("a","c",null,p))
+        assertTrue(suggestLink("중대 명백설","중대명백설",false))
+        assertFalse(suggestLink("행정","민법",false))
+        assertTrue(suggestLink(null,"",false))
+        assertFalse(suggestLink(null,"",true))
+        assertFalse(suggestLink("행정","행정",true))
+    }
+}

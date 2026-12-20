@@ -13,6 +13,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.room.Room
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kr.ocrnote.core.note.*
@@ -38,25 +42,45 @@ internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
 }
 
 class NotesModel private constructor(app: Application, private val state: SavedStateHandle,
-    private val parent: NotesModel?) : AndroidViewModel(app) {
-    constructor(app: Application, state: SavedStateHandle) : this(app, state, null)
-    private val db: NoteDatabase = parent?.db ?: Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration).build()
-    val books = db.notes().books()
-    val folders = db.notes().folders()
+    private val db: NoteDatabase, private val parent: NotesModel?) : AndroidViewModel(app) {
+    constructor(app: Application, state: SavedStateHandle) : this(
+        app, state, Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db")
+            .addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration)
+            .build()
+    )
+    internal constructor(app: Application, state: SavedStateHandle, db: NoteDatabase) : this(app, state, db, null)
+
+    private val modelJob = viewModelScope.coroutineContext.job
+    internal lateinit var cleanup: Job
+        private set
+
+    // 화면 수집이 끝나면 emitAll이 채널을 취소한다. 먼저 모델이 끝나도 Room 조회는
+    // viewModelScope의 자식이므로 DB를 닫기 전에 진행 중인 쿼리까지 기다릴 수 있다.
+    private fun <T> Flow<T>.inModel() = flow {
+        emitAll(this@inModel.produceIn(viewModelScope))
+    }
+
+    val books = db.notes().books().inModel()
+    val folders = db.notes().folders().inModel()
     var folder by mutableStateOf(state.get<String>("folder"))
         private set
 
-    internal val tabs = db.notes().tabs()
-    internal val bundles = db.notes().bundles()
+    internal val studyPages = db.notes().studyPages().inModel()
+    internal val linkedPages = db.notes().linkedPages().inModel()
+    internal fun backlinks(id: String) = db.notes().backlinks(id).inModel()
+    internal var jump by mutableStateOf<Backlink?>(null)
+    internal val tabs = db.notes().tabs().inModel()
+    internal val bundles = db.notes().bundles().inModel()
     internal var paired by mutableStateOf(false)
     internal val links = LinkSession(this)
     private val children = androidx.lifecycle.ViewModelStore()
-    internal val partner by lazy {
+    private val partnerModel = lazy {
         val factory = androidx.lifecycle.viewmodel.viewModelFactory {
-            initializer { NotesModel(getApplication(), SavedStateHandle(), this@NotesModel) }
+            initializer { NotesModel(getApplication(), SavedStateHandle(), db, this@NotesModel) }
         }
         androidx.lifecycle.ViewModelProvider(children, factory)[NotesModel::class.java]
     }
+    internal val partner by partnerModel
 
     internal fun manage(member: Member? = null, remove: Boolean = false, new: Note? = null) =
         perform("묶음을 저장할 수 없습니다.") {
@@ -85,9 +109,16 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         if (parent == null) state["noteId"] = id
     }
 
+    private suspend fun <T> readFromScreen(query: () -> T): T {
+        val read = viewModelScope.async(Dispatchers.IO) { query() }
+        return try { read.await() } finally { read.cancel() }
+    }
+
+    internal suspend fun firstSheet(id: String) = readFromScreen { store.firstSheet(id) }
+
     internal suspend fun source(link: SourceLink): Sheet? {
         document?.sheets?.find { it.page.id == link.pageId }?.let { return it }
-        return withContext(Dispatchers.IO) {
+        return readFromScreen {
             db.runInTransaction<Sheet?> { db.notes().page(link.pageId)?.let(store::readSheet) }
         }
     }
@@ -272,7 +303,9 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     private fun releasePdf() {
         val pages = pdf ?: return
         pdf = null
-        viewModelScope.launch(Dispatchers.IO + NonCancellable) { pages.close() }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(Dispatchers.IO + NonCancellable) { pages.close() }
+        }
     }
 
     private fun runImport(message: String, action: suspend () -> Unit) {
@@ -444,6 +477,16 @@ class NotesModel private constructor(app: Application, private val state: SavedS
 
     init {
         state.get<String>("noteId")?.let { open(it) }
+        if (parent == null) viewModelScope.launch(Dispatchers.IO) {
+            try {
+                store.ensureTags()
+                store.ensureIndex()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 색인은 다음에 다시 채운다. 내용은 로그에 남기지 않는다.
+            }
+        }
     }
 
     private fun perform(message: String, action: suspend () -> Unit) {
@@ -463,7 +506,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         }
     }
 
-    fun open(id: String? = null, newBook: Document? = null) = perform("노트를 열 수 없습니다.") {
+    internal fun open(id: String? = null, newBook: Document? = null, page: String? = null, spot: Flash? = null) = perform("노트를 열 수 없습니다.") {
         val loaded = withContext(Dispatchers.IO) {
             if (id == null) {
                 val draft = newBook ?: Document(Note())
@@ -472,10 +515,98 @@ class NotesModel private constructor(app: Application, private val state: SavedS
             else store.load(id)
         } ?: return@perform
         state["noteId"] = loaded.note.id
-        restoreView(loaded)
+        restoreView(loaded, page)
         saved = loaded
         document = saved
+        if (page != null) scrollTo = current
+        flash = spot
     }
+
+    /** 찾은 자리·발췌의 원래 자리로 가서 그 영역을 잠깐 반짝인다. */
+    internal fun go(noteId: String, pageId: String?, spot: Flash?) {
+        val doc = document
+        when {
+            doc == null -> open(noteId, page = pageId, spot = spot)
+            doc.note.id != noteId -> {
+                switchTo(noteId, pageId)
+                flash = spot
+            }
+            else -> {
+                val index = doc.sheets.indexOfFirst { it.page.id == pageId }
+                if (index >= 0) {
+                    current = index
+                    scrollTo = index
+                }
+                flash = spot
+            }
+        }
+    }
+
+    internal var flash by mutableStateOf<Flash?>(null)
+
+    internal suspend fun search(query: String, note: String? = null): List<SearchHit> =
+        withContext(Dispatchers.IO) { store.find(query, note) }
+
+    // 공책 안 찾기 상태. 공책을 닫아도 검색어는 남겨 둔다.
+    internal val finder = NoteFinder()
+
+    // 발췌 만들기: 대상이 정해지면 태그 고르기 창이 뜬다.
+    internal var excerptTarget by mutableStateOf<Pair<String, Picked>?>(null)
+        private set
+
+    // 선택 말풍선이 떠 있으면 키보드가 올라올 때 화면이 계속 다시 배치되므로 선택을 닫고 창을 연다.
+    internal fun startExcerpt(pageId: String, items: Picked) {
+        if (items.empty) return
+        clearSelection()
+        excerptTarget = pageId to items
+    }
+
+    internal fun cancelExcerpt() { excerptTarget = null }
+    internal val tags = db.search().tags().inModel()
+    internal val excerptTags = db.search().excerptTags().inModel()
+    internal val excerpts = db.search().excerpts().inModel()
+
+    internal fun makeExcerpt(tagIds: List<String>) {
+        val (pageId, items) = excerptTarget ?: return
+        excerptTarget = null
+        val doc = document ?: return
+        val sheet = doc.sheets.find { it.page.id == pageId } ?: return
+        perform("발췌를 저장할 수 없습니다.") {
+            val app = getApplication<Application>()
+            withContext(Dispatchers.IO) {
+                val box = items.bounds
+                val own = items.elements.filter { it.text.isNotBlank() }.joinToString("\n") { it.text }
+                val pdf = if (sheet.page.pdfId == null) "" else runCatching {
+                    app.cachedRows(sheet.page).joinToString("\n") { row ->
+                        row.filter { it.right >= box.x && it.left <= box.x + box.w && it.bottom >= box.y && it.top <= box.y + box.h }
+                            .sortedBy { it.left }.joinToString("") { it.text }
+                    }.lines().filter { it.isNotBlank() }.joinToString("\n")
+                }.getOrDefault("")
+                // 원본 문서는 아직 저장 전일 수 있으므로 먼저 저장한다.
+                persist()
+                store.createExcerpt(doc.note, sheet.page, items.strokes, items.elements,
+                    listOf(own, pdf).filter { it.isNotBlank() }.joinToString("\n"), tagIds)
+            }
+        }
+    }
+
+    internal fun excerptAction(block: (NoteStore) -> Unit) = perform("발췌를 바꿀 수 없습니다.") {
+        withContext(Dispatchers.IO) { block(store) }
+    }
+
+    internal fun addTag(name: String, color: Int, position: Int) = excerptAction { it.addTag(name, color, position) }
+
+    // 발췌 모음을 한 PDF로 내보낸다. 카드마다 한 쪽이며 필기는 벡터로 남는다.
+    internal fun exportExcerpts(rows: List<ExcerptRow>, tagNames: Map<String, List<String>>) =
+        perform("발췌를 내보낼 수 없습니다.") {
+            val sheets = withContext(Dispatchers.IO) {
+                rows.mapNotNull { row ->
+                    val sheet = store.firstSheet(row.excerpt.snapshotId) ?: return@mapNotNull null
+                    excerptCard(sheet, row, tagNames[row.excerpt.id].orEmpty())
+                }
+            }
+            if (sheets.isNotEmpty()) export.open("excerpts", false, Document(Note(id = "excerpts", title = "발췌 모음"), sheets))
+        }
 
     fun delete(id: String) = perform("노트를 삭제할 수 없습니다.") {
         withContext(Dispatchers.IO) { store.delete(id) }
@@ -562,6 +693,13 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         if (busy || importing != null || (removed.isEmpty() && added.isEmpty())) return
         val sheet = doc.sheets.find { it.page.id == pageId } ?: return
         if (sheet.activeId != layerId || !writable(sheet)) return
+        if (removed.isEmpty()) added.lastOrNull()?.let { stroke ->
+            val region = stroke.sourceBounds(sheet.page)
+            if (parent == null && paired && stroke.tool == InkTool.HIGHLIGHTER)
+                links.marker = Area(sheet.page, region)
+            if (stroke.tool == InkTool.PEN) parent?.links?.offer(sheet.page, null, stroke.id,
+                Point(region.left,region.bottom))
+        }
         val edit = Edit.Ink(pageId, layerId, removed, added)
         history.record(edit)
         replaceSheet(doc, edit.apply(sheet, false))
@@ -594,6 +732,8 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         if (next == null) history.forget {
             it is Edit.Move && it.before.id == id || it is Edit.Group && (id in it.before.ids || id in it.after.ids)
         }
+        if (next != null && next.text != old.text && next.link == null)
+            parent?.links?.offer(sheet.page, next.text, id, Point(next.x/sheet.page.width,next.y/sheet.page.height))
         val front = next?.z == Int.MAX_VALUE
         val back = next?.z == -1
         val elements = sheet.elements.mapNotNull {
@@ -624,6 +764,31 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         selected = copy.id
         change(doc.copy(sheets = doc.sheets.toMutableList().apply {
             set(index, sheet.copy(elements = sheet.elements + copy))
+        }))
+    }
+
+    internal fun movePage(from: Int, to: Int) {
+        val doc = document ?: return
+        if (busy || from == to || from !in doc.sheets.indices || to !in doc.sheets.indices) return
+        val pages = doc.sheets.toMutableList()
+        pages.add(to, pages.removeAt(from))
+        updatePages(doc, pages)
+    }
+
+    internal fun deletePage(id: String) {
+        val doc = document ?: return
+        if (busy || doc.sheets.size <= 1 || doc.sheets.none { it.page.id == id }) return
+        history.forget { it.pageId == id }
+        updatePages(doc, doc.sheets.filterNot { it.page.id == id })
+    }
+
+    private fun updatePages(doc: Document, pages: List<Sheet>) {
+        val active = doc.sheets[current].page.id
+        clearSelection()
+        current = pages.indexOfFirst { it.page.id == active }.takeIf { it >= 0 } ?: current.coerceAtMost(pages.lastIndex)
+        scrollTo = current
+        change(doc.copy(sheets = pages.mapIndexed { index, sheet ->
+            if (sheet.page.position == index) sheet else sheet.copy(page = sheet.page.copy(position = index))
         }))
     }
 
@@ -707,11 +872,22 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     }
 
     override fun onCleared() {
-        viewModelScope.launch(NonCancellable + renderer.worker) { renderer.release() }
-        releasePdf()
         children.clear()
-        if (parent != null) return
-        store.clearUndoImages()
-        db.close()
+        val partnerCleanup = if (partnerModel.isInitialized()) partner.cleanup else null
+        // ViewModelStore.clear()가 이미 각 viewModelScope를 취소했다.
+        // 메인 스레드는 취소된 작업의 복귀에 필요하므로 여기서 차단하지 않는다.
+        cleanup = CoroutineScope(Dispatchers.IO).launch {
+            modelJob.join()
+            partnerCleanup?.join()
+            try {
+                withContext(renderer.worker) { renderer.release() }
+                pdf?.close()
+            } finally {
+                if (parent == null) {
+                    store.clearUndoImages()
+                    db.close()
+                }
+            }
+        }
     }
 }

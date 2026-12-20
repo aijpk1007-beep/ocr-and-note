@@ -126,12 +126,13 @@ internal fun Context.cacheText(page: Page): Boolean {
     }
 }
 
-internal fun Context.cachedRows(page: Page): List<List<PdfBox>> {
-    val file = File(filesDir, "pdfs/${page.pdfId}/${page.pdfPage}.v2.boxes")
-    return java.io.DataInputStream(file.inputStream().buffered()).use { input ->
+internal fun Context.cachedRows(page: Page): List<List<PdfBox>> =
+    readCachedRows(File(filesDir, "pdfs/${page.pdfId}/${page.pdfPage}.v2.boxes"))
+
+internal fun readCachedRows(file: File): List<List<PdfBox>> =
+    java.io.DataInputStream(file.inputStream().buffered()).use { input ->
         pdfRows(List(input.readInt()) {
             val text = ByteArray(input.readInt()).also { input.readFully(it) }.decodeToString()
             PdfBox(text, input.readFloat(), input.readFloat(), input.readFloat(), input.readFloat())
         }.flatMap { it.cells() })
     }
-}

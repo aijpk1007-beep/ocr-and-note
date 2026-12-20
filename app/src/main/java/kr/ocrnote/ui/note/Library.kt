@@ -13,9 +13,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,9 +29,9 @@ import java.util.Date
 internal fun NameDialog(label: String, initial: String, cancel: () -> Unit, save: (String) -> Unit) {
     var value by rememberSaveable { mutableStateOf(initial) }
     AlertDialog(onDismissRequest = cancel, title = { SectionTitle(label) },
-        text = { EditField(value, if (label == "폴더 추가") "폴더 이름" else "제목 없음", true, true) { value = it } },
+        text = { EditField(value, when (label) { "폴더 추가" -> "폴더 이름"; "새 태그" -> "태그 이름"; else -> "제목 없음" }, true, true) { value = it } },
         confirmButton = {
-            SmallAction("확인", label != "폴더 추가" || value.isNotBlank()) {
+            SmallAction("확인", (label != "폴더 추가" && label != "새 태그") || value.isNotBlank()) {
                 save(value.trim())
                 cancel()
             }
@@ -80,12 +81,12 @@ private fun BookActions(note: Note, folders: List<Folder>, model: NotesModel, ca
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookTile(note: Note, model: NotesModel, preview: Boolean, modifier: Modifier, open: () -> Unit, menu: () -> Unit) {
+private fun BookTile(note: Note, model: NotesModel, shelf: StudyShelf, preview: Boolean, modifier: Modifier, open: () -> Unit, menu: () -> Unit) {
     val date = remember(note.updatedAt) { DateFormat.getDateInstance(DateFormat.SHORT).format(Date(note.updatedAt)) }
     Column(modifier.combinedClickable(onLongClick = menu, onClick = open)) {
         if (preview) {
             val first by produceState<Sheet?>(null, note.id, note.updatedAt) {
-                value = withContext(Dispatchers.IO) { model.store.firstSheet(note.id) }
+                value = model.firstSheet(note.id)
             }
             BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(.71f), contentAlignment = Alignment.Center) {
                 first?.let { sheet ->
@@ -94,7 +95,8 @@ private fun BookTile(note: Note, model: NotesModel, preview: Boolean, modifier: 
                 }
             }
             SectionTitle(note.displayTitle, 1)
-        } else BookCover(note.cover, note.title, Modifier.fillMaxWidth())
+        } else if (note.id in shelf.pages) BundleCover(note,model,shelf)
+        else BookCover(note.cover, note.title, Modifier.fillMaxWidth())
         Spacer(Modifier.height(4.dp))
         Muted(date, lines = 1)
     }
@@ -109,11 +111,19 @@ private enum class Order(val label: String) { MODIFIED("수정일"), CREATED("�
 @Composable
 internal fun NoteList(model: NotesModel, scan: () -> Unit) {
     val book = bookPicker(model)
+    val pages by model.studyPages.collectAsStateWithLifecycle(emptyList())
+    val tabs by model.tabs.collectAsStateWithLifecycle(emptyList())
+    val linked by model.linkedPages.collectAsStateWithLifecycle(emptyList())
     val books by model.books.collectAsStateWithLifecycle(initialValue = emptyList())
+    val shelf = remember(books,pages,tabs,linked) {
+        StudyShelf(books.associateBy { it.id }, pages.groupBy { it.noteId },tabs.groupBy { it.member.bookId },linked.toSet())
+    }
     val folders by model.folders.collectAsStateWithLifecycle(initialValue = emptyList())
     var creating by rememberSaveable { mutableStateOf(false) }
     var addFolder by rememberSaveable { mutableStateOf(false) }
     var menu by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var shelf2 by rememberSaveable { mutableStateOf(false) }
     var target by rememberSaveable { mutableStateOf<String?>(null) }
     val prefs = LocalContext.current.getSharedPreferences("library", 0)
     var mode by rememberSaveable {
@@ -131,6 +141,16 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
         NewBook(model) { creating = false }
         return
     }
+    // 찾은 자리로 가면 공책이 열리므로 이 화면은 곧 사라진다.
+    BackHandler(searching || shelf2) { searching = false; shelf2 = false }
+    if (searching) {
+        SearchScreen(model) { searching = false }
+        return
+    }
+    if (shelf2) {
+        ExcerptShelf(model) { shelf2 = false }
+        return
+    }
     val rows = remember(books, folderId, order) {
         val filtered = if (folderId == null) books else books.filter { it.folderId == folderId }
         when (order) {
@@ -140,7 +160,8 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
         }
     }
     AppBar(folder?.name ?: "내 공책", back = back) {
-        IconAction(Icons.Default.Search, "검색", false) {}
+        IconAction(Icons.Default.Search, "검색") { searching = true }
+        IconAction(Icons.Default.Bookmarks, "발췌 모음") { shelf2 = true }
         Box {
             IconAction(when (mode) {
                 ViewMode.COVER -> Icons.Default.GridView
@@ -160,9 +181,15 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
             }
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tablet = maxWidth >= 840.dp
+        val cells = when {
+            list -> GridCells.Fixed(1)
+            tablet -> GridCells.Fixed((maxWidth / 200.dp).toInt().coerceIn(4, 6))
+            else -> GridCells.Adaptive(104.dp)
+        }
         key(folderId) {
-            LazyVerticalGrid(if (list) GridCells.Fixed(1) else GridCells.Adaptive(104.dp),
+            LazyVerticalGrid(cells,
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -172,7 +199,7 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(books.take(10)) { note ->
-                                    BookTile(note, model, mode == ViewMode.PAGE, Modifier.width(96.dp), { model.open(note.id) }, { target = note.id })
+                                    BookTile(note, model, shelf, mode == ViewMode.PAGE, Modifier.width(96.dp), { model.open(note.id) }, { target = note.id })
                                 }
                             }
                         }
@@ -183,7 +210,10 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                             items(folders, key = { it.id }) { item ->
                                 FolderButton(Icons.Default.Folder, item.name) { model.enter(item.id) }
                             }
-                            item { IconAction(Icons.Default.Add, "폴더 추가") { addFolder = true } }
+                            item {
+                                if (folders.isEmpty()) SmallAction("폴더 만들기") { addFolder = true }
+                                else IconAction(Icons.Default.Add, "폴더 추가") { addFolder = true }
+                            }
                         }
                     }
                 }
@@ -207,7 +237,10 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                         val options = { target = note.id }
                         if (list) EntryRow(note.displayTitle, DateFormat.getDateInstance().format(Date(note.updatedAt)),
                             open, options) { BookCover(note.cover, note.title, Modifier.width(56.dp)) }
-                        else BookTile(note, model, mode == ViewMode.PAGE, Modifier.fillMaxWidth(), open, options)
+                        else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            BookTile(note, model, shelf, mode == ViewMode.PAGE,
+                                if (tablet) Modifier.width(148.dp) else Modifier.fillMaxWidth(), open, options)
+                        }
                     }
                 } else item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 32.dp, vertical = 120.dp),
@@ -231,4 +264,46 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
         model.addFolder(Folder(name = it, position = folders.size))
     }
     books.find { it.id == target }?.let { BookActions(it, folders, model) { target = null } }
+}
+
+private data class StudyShelf(val books: Map<String,Note>, val pages: Map<String,List<StudyPage>>,
+    val tabs: Map<String,List<TabInfo>>, val linked: Set<String>)
+
+@Composable
+private fun BundleCover(note: Note, model: NotesModel, shelf: StudyShelf) {
+    val tabs = shelf.tabs[note.id].orEmpty()
+    val pages = shelf.pages.getValue(note.id)
+    val current = model.views.getString("${note.id}.page",null)
+    val progress = (pages.indexOfFirst { it.id == current } + 1f) / pages.size
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val spread = if (tabs.isEmpty()) 0.dp else maxWidth * .32f
+        val width = maxWidth - spread
+        val shown = tabs.take(3)
+        for (i in shown.indices.reversed()) {
+            val book = shelf.books[shown[i].member.noteId] ?: continue
+            BookCover(book.cover,null,Modifier.offset(x=spread*((i+1f)/shown.size)).width(width))
+        }
+        BookCover(note.cover,note.title,Modifier.width(width))
+    }
+    if (tabs.isNotEmpty()) {
+        val shown = tabs.take(3)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            for (tab in shown) Text(tab.title.ifBlank { "제목 없음" },maxLines=1,
+                style=MaterialTheme.typography.labelSmall,color=PaperColors.sheet,
+                modifier=Modifier
+                    .background(Color(tab.member.color),MaterialTheme.shapes.small).padding(3.dp))
+            if (tabs.size > shown.size) Muted("+${tabs.size-shown.size}")
+        }
+    }
+    val accent = MaterialTheme.colorScheme.primary
+    val mark = MaterialTheme.colorScheme.onSurface
+    Canvas(Modifier.fillMaxWidth().padding(vertical=5.dp).height(6.dp)) {
+        drawRect(accent.copy(alpha=.18f))
+        drawRect(accent,size=Size(size.width*progress,size.height))
+        for (page in pages) if (page.id in shelf.linked) {
+            val x = size.width*(page.position+.5f)/pages.size
+            drawLine(mark,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
+        }
+    }
+    Muted("공책 ${tabs.size} · 연결 ${tabs.sumOf { it.total }}", lines = 1)
 }

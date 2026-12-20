@@ -2,6 +2,7 @@ package kr.ocrnote.ui.note
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.Color
 import android.graphics.Paint
 import android.view.MotionEvent
@@ -10,25 +11,54 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.room.Room
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kr.ocrnote.data.*
 import kr.ocrnote.pdf.openBookPdf
 import kr.ocrnote.pdf.cacheText
 import kr.ocrnote.pdf.cachedRows
 import kr.ocrnote.core.note.LineStyle
 import kr.ocrnote.ui.theme.OcrNoteTheme
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+
+// Robolectric 4.14.1의 SDK 35 네이티브 디코더는 Android 파일 디스크립터를 열 수 없다.
+// 실제 파일의 바이트를 넘겨 ImageDecoder의 디코딩과 비동기 화면 반영은 그대로 검증한다.
+@Implements(ImageDecoder::class, minSdk = 35, maxSdk = 35, callNativeMethodsByDefault = true)
+class FileImageSourceShadow {
+    companion object {
+        @JvmStatic
+        @Implementation
+        fun createSource(file: File): ImageDecoder.Source =
+            ImageDecoder.createSource(java.nio.ByteBuffer.wrap(file.readBytes()))
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "ko-rKR-w390dp-h844dp-xhdpi")
@@ -160,8 +190,11 @@ class ScreenPhotoTest {
         photos("links-$device-pair","요약  연결 0곳")
         val partner = model.partner
         val target = partner.document!!.sheets.first().page
+        check(model.links.visible == (device != "phone"))
+        if (device == "phone") ui.onNodeWithText("실 보기").performScrollTo().performClick()
+        ui.waitForIdle()
         val source = ui.onNodeWithTag(page.id)
-        ui.onNodeWithText("영역 선택").performClick()
+        ui.onNodeWithText("영역 선택").performScrollTo().performClick()
         val bounds = source.fetchSemanticsNode().boundsInRoot
         val dest = ui.onNodeWithTag(target.id).fetchSemanticsNode().boundsInRoot
         val start = Offset(bounds.width*.04f,bounds.width*.13f)
@@ -190,7 +223,16 @@ class ScreenPhotoTest {
         val label = "교재 p.1 · ${e.link!!.label}"
         photos("links-$device-chip",label)
         ui.onNodeWithText(label).performClick()
-        ui.runOnIdle { check(model.links.flash != null); model.scrollTo=2 }
+        ui.runOnIdle { check(model.links.flash != null && model.links.chosen == e.id) }
+        photos("links-$device-selected",label)
+        ui.onNodeWithContentDescription("교재 여백 1").performClick()
+        photos("links-$device-margin","교재 p.1을 쓴 공책 1곳")
+        ui.onNodeWithText("닫기").performClick()
+        ui.onNodeWithContentDescription("공부 지도 1").performClick()
+        photos("links-$device-rail","교재 p.1을 쓴 공책 1곳")
+        ui.onNodeWithText("열기").performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); partner.jump == null }
+        ui.runOnIdle { model.scrollTo=2 }
         ui.waitUntil(15000) { ui.waitForIdle(); model.current == 2 }
         ui.onNodeWithText(label).performClick()
         ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithContentDescription("교재 원문").fetchSemanticsNodes().isNotEmpty() }
@@ -209,6 +251,20 @@ class ScreenPhotoTest {
             preview.performTouchInput { swipe(center, center - Offset(0f, 150f)) }
         } else ui.onNodeWithText("교재 그 쪽으로").performClick()
         ui.waitUntil(15000) { ui.waitForIdle(); model.current == 0 }
+        fun write() = ui.runOnIdle {
+            val layer = partner.document!!.sheets.first().activeId
+            partner.commitInk(target.id,layer,emptyList(),listOf(Stroke(layerId=layer,
+                z=3,tool=InkTool.PEN,color=Color.BLACK,width=3f,
+                points=kr.ocrnote.core.note.InkPoints(listOf(kr.ocrnote.core.note.InkPoint(60f,70f),
+                    kr.ocrnote.core.note.InkPoint(130f,90f))))))
+        }
+        write()
+        ui.mainClock.advanceTimeBy(1500)
+        photos("links-$device-suggestion","괜찮아요")
+        ui.onNodeWithText("괜찮아요").performClick()
+        write()
+        ui.mainClock.advanceTimeBy(1500)
+        ui.onNodeWithText("괜찮아요").assertDoesNotExist()
         if (device == "land") {
             ui.runOnIdle { model.scrollTo=2; partner.addPage() }
             ui.waitUntil(10000) { ui.waitForIdle(); model.current == 2 && partner.current == 1 }
@@ -225,9 +281,30 @@ class ScreenPhotoTest {
         ui.runOnIdle { partner.replay(true); partner.flush() }
         ui.waitUntil(15000) { ui.waitForIdle(); partner.isSaved }
         check(runBlocking(Dispatchers.IO) { partner.store.load(note.id)!! }.sheets.first().elements.single().link == e.link)
+        if (device == "port") {
+            val id = ui.runOnIdle {
+                model.recognized.put("pdf:${page.pdfId}:${page.pdfPage}",
+                    listOf(listOf(kr.ocrnote.core.note.PdfBox("수증기",.1f,.2f,.3f,.25f))))
+                partner.addText()
+                partner.editing = null
+                checkNotNull(partner.selected).also { id -> partner.edit(id) { it.copy(text="수증기") } }
+            }
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(1500)
+            ui.waitUntil(15000) { ui.onAllNodesWithText("잇기").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("잇기").performClick()
+            ui.runOnIdle {
+                val added = partner.document!!.sheets.flatMap { it.elements }.single { it.id == id }
+                check(added.link?.pageId == page.id)
+                partner.edit(id) { null }
+            }
+        }
+        ui.runOnIdle { rotate.value = false; model.close() }
+        ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
+        val summaryText = "공책 1 · 연결 1"
+        ui.waitUntil(15000) { ui.onAllNodesWithText(summaryText).fetchSemanticsNodes().isNotEmpty() }
+        photos("links-$device-cover","내 공책")
         if (device == "phone") {
-            ui.runOnIdle { model.close() }
-            ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
             ui.runOnIdle { model.open(note.id) }
             ui.waitUntil(10000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithText(label).performClick()
@@ -235,6 +312,11 @@ class ScreenPhotoTest {
             ui.onNodeWithText("교재 그 쪽으로").performClick()
             ui.waitUntil(10000) { ui.waitForIdle(); model.document?.note?.id == page.noteId }
             check(!model.paired && model.current == 0)
+            ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("공부 지도 1").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithContentDescription("공부 지도 1").performClick()
+            ui.onNodeWithText("열기").performClick()
+            ui.waitUntil(15000) { ui.waitForIdle(); model.document?.note?.id == note.id && model.jump == null }
+            ui.onNodeWithText(label).assertIsDisplayed()
         }
     }
 
@@ -360,8 +442,11 @@ class ScreenPhotoTest {
         ui.waitUntil(10000) { ui.onAllNodesWithText("5/9").fetchSemanticsNodes().isNotEmpty() }
     }
     @get:Rule val ui = createComposeRule()
+    private val models = ViewModelStore()
+    private val mounted = mutableStateOf(true)
     private val rotate = mutableStateOf(false)
     private val dark = mutableStateOf(false)
+    private lateinit var db: NoteDatabase
     private lateinit var model: NotesModel
     private lateinit var host: android.view.View
 
@@ -380,9 +465,19 @@ class ScreenPhotoTest {
     }
 
     private fun start() {
+        val app = RuntimeEnvironment.getApplication()
+        // Robolectric은 테스트 메서드마다 새 임시 폴더에 앱 데이터를 만든다.
+        val root = RuntimeEnvironment.getTempDirectory().basePath
+        val database = "photo-${java.util.UUID.randomUUID()}.db"
+        check(listOf(app.filesDir, app.cacheDir, app.getDatabasePath(database)).all { it.toPath().startsWith(root) })
+        db = Room.databaseBuilder(app, NoteDatabase::class.java, database).build()
+        val factory = viewModelFactory {
+            initializer { NotesModel(app, SavedStateHandle(), db) }
+        }
+        model = ViewModelProvider(models, factory)[NotesModel::class.java]
         ui.setContent {
+            if (!mounted.value) return@setContent
             OcrNoteTheme(dark.value) {
-                model = viewModel()
                 host = androidx.compose.ui.platform.LocalView.current
                 val config = androidx.compose.ui.platform.LocalConfiguration.current
                 val screen = if (!rotate.value) config else android.content.res.Configuration(config).apply {
@@ -398,6 +493,52 @@ class ScreenPhotoTest {
                 }
             }
         }
+    }
+
+    @After
+    fun tearDown() {
+        if (!::model.isInitialized) return
+        try {
+            mounted.value = false
+            ui.waitForIdle()
+        } finally {
+            models.clear()
+            // 취소된 IO 작업도 메인 루퍼에서 마무리될 수 있으므로 runBlocking으로 막지 않는다.
+            val mainLooper = shadowOf(android.os.Looper.getMainLooper())
+            ui.waitUntil("모델 및 연결 공책 종료와 DB 닫기", 10000) {
+                mainLooper.idle()
+                model.cleanup.isCompleted
+            }
+            check(!model.cleanup.isCancelled && !db.isOpen)
+        }
+    }
+
+    @Test
+    fun roomQueriesStopWithScreenAndDatabaseWaitsForPartner() {
+        start()
+        val rootJob = model.viewModelScope.coroutineContext.job
+        ui.waitUntil(10000) { db.isOpen && rootJob.children.any() }
+        mounted.value = false
+        ui.waitForIdle()
+        ui.waitUntil("서재 화면의 Room 구독 종료", 10000) { rootJob.children.none() }
+
+        // 연결 공책에 취소 후에도 마무리해야 하는 저장 작업이 남은 상황을 재현한다.
+        val release = CompletableDeferred<Unit>()
+        val pending = model.partner.viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { release.await() }
+            }
+        }
+        try {
+            models.clear()
+            check(rootJob.isCancelled && pending.isCancelled && !pending.isCompleted)
+            check(db.isOpen && !model.cleanup.isCompleted)
+        } finally {
+            release.complete(Unit)
+        }
+        // @After에서 공책 작업과 DB 종료가 모두 끝났는지 검사한다.
     }
 
     @Test
@@ -510,7 +651,7 @@ class ScreenPhotoTest {
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("글상자").assertIsDisplayed()
         ui.onNodeWithContentDescription("쪽 추가").performScrollTo().assertIsDisplayed()
-        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        waitForPagePhoto()
         photos("toolbar", "1/2")
         ui.onNode(hasContentDescription("사진") and !hasClickAction()).performTouchInput { click() }
         ui.runOnIdle { check(model.selected != null) }
@@ -602,6 +743,20 @@ class ScreenPhotoTest {
         }
     }
 
+    private fun waitForPagePhoto() {
+        // Photo는 IO에서 디코딩에 성공한 뒤에만 Image를 만든다. 도구 막대 버튼은 제외한다.
+        val photo = hasContentDescription("사진") and !hasClickAction()
+        val mainLooper = shadowOf(android.os.Looper.getMainLooper())
+        ui.waitUntil("쪽 그림 디코딩 후 Image 생성", 10000) {
+            mainLooper.idle()
+            ui.mainClock.advanceTimeByFrame()
+            ui.onAllNodes(photo).fetchSemanticsNodes().isNotEmpty()
+        }
+        // 디코딩 대기와 구분해 실제 화면에서 잘못 배치된 경우 즉시 실패시킨다.
+        ui.waitForIdle()
+        ui.onNode(photo).assertIsDisplayed()
+    }
+
     private fun exampleSheet(): Pair<Note, Sheet> {
         start()
         val note = Note(title = "벡터와 방향", paper = Paper.GRID)
@@ -617,14 +772,227 @@ class ScreenPhotoTest {
         val path = "note-images/sample"
         val file = model.store.image(path)
         file.parentFile!!.mkdirs()
-        file.outputStream().use { art.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().use { check(art.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         val image = Element(layerId = base.activeId, z = 0, type = BlockType.IMAGE,
             x = 48f, y = 120f, w = 480f, h = 240f, imagePath = path)
         val label = Element(layerId = base.activeId, z = 1, type = BlockType.TEXT,
             x = 48f, y = 62f, w = 490f, h = 28f, text = "두 점을 연결하고 방향을 표시해 보세요.")
         ui.runOnIdle { model.open(newBook = Document(note, listOf(base.copy(elements = listOf(image, label))))) }
-        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        ui.waitUntil("예제 공책 열기", 10000) {
+            ui.waitForIdle()
+            check(model.error == null) { "예제 공책 열기 실패" }
+            !model.busy && model.document?.note?.id == note.id
+        }
+        ui.onNodeWithText(label.text).assertIsDisplayed()
+        waitForPagePhoto()
         return note to base.copy(elements = listOf(image, label))
+    }
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
+    fun linksPhoneWide() {
+        openTextbook()
+        val page = model.document!!.sheets.first().page
+        val note = Note(title = "요약")
+        val sheet = note.sheet(0)
+        val link = SourceLink(page.noteId, page.id, 1, .1f, .08f, .5f, .16f, "물의 순환")
+        val label = Element(layerId = sheet.activeId, z = 0, type = BlockType.TEXT,
+            x = 40f, y = 40f, w = 250f, h = 32f, text = link.label, link = link)
+        runBlocking(Dispatchers.IO) { model.store.save(Document(note, listOf(sheet.copy(elements = listOf(label))))) }
+        ui.runOnIdle { model.manage(Member(page.noteId, note.id, notebookColors.getValue("초록"), 0)) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.links.members.isNotEmpty() }
+        ui.runOnIdle { model.links.pair(model, true) }
+        ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("공부 지도 1").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("공부 지도 1").performClick()
+        photos("links-phone-wide-rail", "교재 p.1을 쓴 공책 1곳")
+        val strokes = model.document!!.sheets.first().strokes
+        stylus(Offset(24f, 112f))
+        ui.onNodeWithText("교재 p.1을 쓴 공책 1곳").assertDoesNotExist()
+        check(model.document!!.sheets.first().strokes == strokes)
+        ui.runOnIdle { model.close() }
+        ui.waitUntil(15000) { ui.onAllNodesWithText("공책 1 · 연결 1").fetchSemanticsNodes().isNotEmpty() }
+        photos("links-phone-wide-cover", "내 공책")
+    }
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class])
+    fun searchPhone() = searchPhotos("phone")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
+    fun searchPhoneWide() = searchPhotos("phone-wide")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun searchLandscape() = searchPhotos("land")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun searchPortrait() = searchPhotos("port")
+
+    private fun searchPhotos(device: String) {
+        val (note, sheet) = exampleSheet()
+        val label = sheet.elements.last()
+        val prefix = "search-$device"
+        fun type(text: String) = ui.onAllNodes(hasSetTextAction() and !hasAnyAncestor(isDialog()))[0].performTextInput(text)
+        // 공책 안 찾기: 초성으로 찾고, 찾은 자리가 반짝인다.
+        ui.onNodeWithContentDescription("더보기").performClick()
+        ui.onNodeWithText("이 공책에서 찾기").performClick()
+        type("ㄷㅈㅇㅇㄱ")
+        ui.waitUntil("공책 안 찾기", 10000) { ui.waitForIdle(); ui.onAllNodes(hasTestTag("찾은 개수") and hasText("1/1")).fetchSemanticsNodes().isNotEmpty() }
+        photos("$prefix-note", "ㄷㅈㅇㅇㄱ")
+        ui.onNode(hasTestTag("찾은 개수")).assertTextEquals("1/1")
+        ui.mainClock.autoAdvance = false
+        ui.runOnIdle { model.flash = Flash(sheet.page.id, label.x, label.y, label.w, label.h) }
+        ui.mainClock.advanceTimeBy(200)
+        for (mode in listOf("light", "dark")) {
+            ui.runOnIdle { dark.value = mode == "dark" }
+            ui.mainClock.advanceTimeBy(50)
+            val file = File("build/outputs/roborazzi/$prefix-flash-$mode.png")
+            file.parentFile!!.mkdirs()
+            file.delete()
+            captureScreenRoboImage(file)
+            check(file.length() > 0)
+        }
+        ui.mainClock.autoAdvance = true
+        ui.runOnIdle { dark.value = false; model.finder.open = false; model.flash = null }
+        // 발췌 만들기: 올가미 메뉴와 태그 고르기
+        ui.runOnIdle {
+            model.ink.lasso = true
+            model.picked = LassoSelection(sheet.page.id, sheet.activeId, Picked(elements = listOf(label)))
+        }
+        photos("$prefix-excerpt-menu", "발췌")
+        ui.onNodeWithText("발췌").performClick()
+        ui.runOnIdle { check(model.picked == null) }
+        photos("$prefix-excerpt-tags", "태그를 여러 개 고를 수 있습니다.")
+        // 글자 입력 창을 휴대폰 크기에서 띄우면 Robolectric이 끝나지 않는다(기존 폴더 추가 창도 같다). 태블릿에서만 확인한다.
+        val extra = if (device.startsWith("phone")) "중요" else "시험"
+        if (extra == "시험") {
+            ui.onNodeWithText("새 태그 만들기").performClick()
+            ui.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput(extra)
+            photos("$prefix-new-tag", "새 태그")
+            ui.onNodeWithText("확인").performClick()
+            photos("$prefix-tag-color", "태그 색")
+            ui.onAllNodes(hasClickAction() and hasAnyAncestor(isDialog()) and !hasText("취소"))[1].performClick()
+            ui.waitUntil("새 태그 저장", 10000) { ui.waitForIdle(); ui.onAllNodesWithText(extra).fetchSemanticsNodes().isNotEmpty() }
+        }
+        ui.onNodeWithText("오답").performClick()
+        ui.onNodeWithText(extra).performClick()
+        ui.onNodeWithText("저장").performClick()
+        ui.waitUntil("발췌 저장", 10000) {
+            ui.waitForIdle()
+            runBlocking(Dispatchers.IO) { db.search().tagCount("default-0") } == 1 &&
+                ui.runOnIdle { model.excerptTarget == null && !model.busy }
+        }
+        ui.runOnIdle { model.clearSelection(); model.ink.exitSpecial() }
+        // 서재: 검색(초성 포함)과 발췌 모음
+        ui.onNodeWithContentDescription("뒤로").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("검색").performClick()
+        type("ㅇㄱㅎㄱ")
+        ui.waitUntil("서재 검색", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("1쪽 · 글").fetchSemanticsNodes().isNotEmpty() }
+        photos("$prefix-library", "1쪽 · 글")
+        // 결과를 눌러서 반짝임이 생기는지 확인한다(model.flash를 직접 넣지 않는다).
+        ui.runOnIdle { check(model.flash == null) }
+        ui.onNodeWithText("1쪽 · 글").performClick()
+        ui.waitUntil("검색 결과로 이동", 10000) { ui.waitForIdle(); model.document?.note?.id == note.id }
+        ui.runOnIdle {
+            val flash = checkNotNull(model.flash) { "검색 결과를 눌러도 반짝임이 없음" }
+            check(flash.pageId == sheet.page.id && flash.w > 0f && flash.h > 0f)
+            model.close()
+        }
+        ui.waitUntil("서재로 돌아오기", 10000) { ui.waitForIdle(); model.document == null && !model.busy }
+        ui.waitUntil("서재 화면", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() ||
+            ui.onAllNodesWithContentDescription("뒤로").fetchSemanticsNodes().isNotEmpty() }
+        if (ui.onAllNodesWithText("최근").fetchSemanticsNodes().isEmpty()) ui.onNodeWithContentDescription("뒤로").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("발췌 모음").performClick()
+        ui.waitUntil("발췌 모음", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("${note.title} · 1쪽").fetchSemanticsNodes().isNotEmpty() }
+        photos("$prefix-shelf", "모든 태그")
+        ui.onNodeWithText(extra).performClick()
+        photos("$prefix-shelf-tag", "${note.title} · 1쪽")
+        ui.onNodeWithText("${note.title} · 1쪽").performClick()
+        ui.waitUntil("원래 자리로 이동", 10000) { ui.waitForIdle(); model.document?.note?.id == note.id }
+        ui.runOnIdle { check(model.flash?.pageId == sheet.page.id) { "발췌 카드를 눌러도 반짝임이 없음" } }
+        ui.mainClock.autoAdvance = false
+        ui.mainClock.advanceTimeBy(200)
+        val file = File("build/outputs/roborazzi/$prefix-jump.png")
+        file.parentFile!!.mkdirs()
+        file.delete()
+        captureScreenRoboImage(file)
+        check(file.length() > 0)
+        ui.mainClock.autoAdvance = true
+    }
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class])
+    fun interfacePhone() = interfacePhotos("phone")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
+    fun interfacePhoneWide() = interfacePhotos("phone-wide")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun interfaceLandscape() = interfacePhotos("land")
+
+    @Test @Config(sdk=[35], shadows=[FileImageSourceShadow::class], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun interfacePortrait() = interfacePhotos("port")
+
+    private fun interfacePhotos(device: String) {
+        val (_, sheet) = exampleSheet()
+        val (image, label) = sheet.elements
+        val prefix = "interface-$device"
+        val back = ui.onNodeWithContentDescription("뒤로").fetchSemanticsNode().boundsInRoot
+        val pen = ui.onNodeWithContentDescription("펜").fetchSemanticsNode().boundsInRoot
+        check((pen.center.y < back.bottom) == !device.startsWith("phone"))
+        ui.runOnIdle {
+            model.edit(image.id) { it.copy(x = sheet.page.width - 120f, y = 8f, w = 120f, h = 60f) }
+            model.selected = image.id
+        }
+        photos("$prefix-edge", "글자 인식")
+        ui.onNodeWithText("더보기").assertIsDisplayed().performClick()
+        ui.onNodeWithText("앞으로").assertIsDisplayed().performClick()
+        ui.runOnIdle { model.selected = label.id }
+        photos("$prefix-text", "글 수정")
+        val before = ui.onNodeWithText(label.text).fetchSemanticsNode().boundsInRoot
+        ui.runOnIdle {
+            model.selected = null
+            model.ink.lasso = true
+            model.picked = LassoSelection(sheet.page.id, sheet.activeId, Picked(elements = listOf(label)))
+        }
+        photos("$prefix-lasso", "삭제")
+        check(ui.onNodeWithText(label.text).fetchSemanticsNode().boundsInRoot == before)
+        ui.runOnIdle {
+            model.clearSelection()
+            model.ink.exitSpecial()
+        }
+        ui.onNodeWithContentDescription("층").performScrollTo().performTouchInput { longClick() }
+        photos("$prefix-tooltip", "층")
+        ui.mainClock.advanceTimeBy(2000)
+        ui.onNodeWithText("1/1").performClick()
+        ui.onNodeWithText("쪽 추가").performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); model.current == 1 }
+        ui.onNodeWithText("2/2").performClick()
+        photos("$prefix-pages", "쪽 미리보기")
+        if (device == "port") {
+            val first = ui.onNodeWithText("1쪽")
+            val delta = ui.onNodeWithText("2쪽").fetchSemanticsNode().boundsInRoot.center -
+                first.fetchSemanticsNode().boundsInRoot.center
+            first.performTouchInput {
+                down(center)
+                advanceEventTime(800)
+                moveTo(center + delta)
+                up()
+            }
+            ui.runOnIdle { check(model.document!!.sheets[1].page.id == sheet.page.id) }
+            ui.onNodeWithContentDescription("1쪽 삭제").performClick()
+            ui.onNodeWithText("삭제").performClick()
+            ui.runOnIdle { check(model.document!!.sheets.single().page.id == sheet.page.id) }
+            return
+        }
+        ui.onNodeWithText("1쪽").performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); model.current == 0 }
+        ui.runOnIdle {
+            model.movePage(0, 1)
+            check(model.current == 1 && model.document!!.sheets[1].page.id == sheet.page.id)
+            check(model.document!!.sheets.map { it.page.position } == listOf(0, 1))
+            model.deletePage(model.document!!.sheets.first().page.id)
+            model.deletePage(sheet.page.id)
+            check(model.current == 0 && model.document!!.sheets.single().page.id == sheet.page.id)
+        }
     }
 
     @Test fun elementActions() {
@@ -645,7 +1013,7 @@ class ScreenPhotoTest {
             model.replay(true)
         }
         stylus(bounds.center)
-        photos("image-selection", "글자로 읽기")
+        photos("image-selection", "글자 인식")
         stylus(bounds.bottomRight, bounds.bottomRight - Offset(100f, 50f))
         ui.runOnIdle {
             check(picture().w < image.w && page().strokes.isEmpty())
@@ -683,7 +1051,7 @@ class ScreenPhotoTest {
             val added = page().elements.last()
             check(added.text == "인식한 글" && added.y > image.y + image.h)
         }
-        ui.onNodeWithText("삭제").performScrollTo().performClick()
+        ui.onNodeWithText("삭제").assertIsDisplayed().performClick()
         ui.runOnIdle {
             check(page().elements.size == 2)
             model.replay(true)
@@ -895,17 +1263,19 @@ class ScreenPhotoTest {
         choose("4단계")
         ui.runOnIdle { check(current().strokes.first().width == 5f) }
         choose("복사")
+        choose("더보기")
         choose("붙여넣기")
         ui.runOnIdle { check(current().elements.size == 2 && current().strokes.size == 5) }
         choose("잘라내기")
         ui.runOnIdle { check(current().elements.size == 1) }
         choose("붙여넣기")
-        ui.onNodeWithText("다른 층으로 옮기기").performScrollTo().performClick()
+        choose("더보기")
+        choose("다른 층으로 옮기기")
         choose("정리")
         ui.runOnIdle { check(current().strokes.count { it.layerId == other.id } == 1) }
         icon("실행 취소")
         ui.runOnIdle { check(current().elements.all { it.layerId == sheet.activeId }) }
-        icon("올가미 닫기")
+        if (model.picked == null) icon("올가미 닫기") else { choose("더보기"); choose("올가미 닫기") }
         icon("더보기")
         choose("PDF로 내보내기")
         choose("쪽 범위")

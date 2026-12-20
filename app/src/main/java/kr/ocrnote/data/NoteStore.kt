@@ -69,6 +69,7 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
     }
 
     private val dao = db.notes()
+    private val search = db.search()
     val summaries = dao.summaries()
 
     internal fun readSheet(page: Page): Sheet {
@@ -94,7 +95,16 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         dao.firstPage(id)?.let(::readSheet)
     }
 
-    fun update(note: Note) = replace(note.id) { dao.update(note) }
+    fun update(note: Note) = replace(note.id) {
+        val old = dao.note(note.id)
+        dao.update(note)
+        if (old != null && old.title != note.title) retitle(note)
+    }
+
+    private fun retitle(note: Note) {
+        search.clearTitle(note.id)
+        search.insertEntries(listOf(titleEntry(note)))
+    }
 
     fun copyCover(bitmap: Bitmap): String {
         val path = "note-images/${UUID.randomUUID()}"
@@ -128,7 +138,7 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         return undoImages[path] ?: File(filesDir, path)
     }
 
-    fun save(document: Document, discardEmpty: Boolean = false, previous: Document? = null) {
+    fun save(document: Document, discardEmpty: Boolean = false, previous: Document? = null, index: Boolean = true) {
         restoreImages(document.sheets)
         val note = document.note
         val sheets = document.sheets.map { sheet ->
@@ -150,6 +160,7 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
             }) {
             db.runInTransaction {
                 dao.put(note)
+                if (index && previous.note.title != note.title) retitle(note)
                 for ((i, sheet) in sheets.withIndex()) {
                     val before = previous.sheets[i].strokes
                     if (before === sheet.strokes) continue
@@ -168,8 +179,78 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
             dao.insertLayers(sheets.flatMap { it.layers })
             dao.insertStrokes(sheets.flatMap { it.strokes })
             dao.insert(sheets.flatMap { it.elements })
+            if (index) {
+                search.clearContent(note.id)
+                search.clearGonePdf(note.id)
+                search.insertEntries(listOf(titleEntry(note)) + contentEntries(note, sheets))
+            }
         }
     }
+
+    /** 이전 버전에서 올라온 공책과 새로 글자 위치가 저장된 PDF 쪽을 색인에 채운다. 여러 번 불러도 된다. */
+    fun ensureIndex() {
+        for (id in search.unindexed()) db.runInTransaction {
+            val doc = load(id) ?: return@runInTransaction
+            search.clearContent(id)
+            search.insertEntries(listOf(titleEntry(doc.note)) + contentEntries(doc.note, doc.sheets))
+        }
+        for (page in search.unindexedPdfPages()) {
+            val rows = pdfEntries(filesDir, page)
+            if (rows.isNotEmpty()) search.insertEntries(rows)
+        }
+    }
+
+    fun ensureTags() = db.runInTransaction {
+        DEFAULT_TAGS.forEachIndexed { i, (name, color) -> search.insertTag(Tag("default-$i", name, color, i)) }
+    }
+
+    fun addTag(name: String, color: Int, position: Int): Tag? {
+        val clean = name.trim().take(20)
+        if (clean.isEmpty()) return null
+        return Tag(name = clean, color = color, position = position).also(search::insertTag)
+    }
+
+    // 기본 태그는 지울 수 없다.
+    fun deleteTag(id: String) { if (!id.startsWith("default-")) search.deleteTag(id) }
+
+    fun tagExcerpt(excerpt: String, tag: String, on: Boolean) {
+        if (on) search.insertExcerptTags(listOf(ExcerptTag(excerpt, tag))) else search.removeExcerptTag(excerpt, tag)
+    }
+
+    /** 고른 필기·글·그림을 원래 자리 정보와 함께 잘라 발췌로 저장한다. 잘라 둔 내용은 숨은 공책에 둔다. */
+    fun createExcerpt(note: Note, page: Page, strokes: List<Stroke>, elements: List<Element>,
+        text: String, tags: List<String>): Excerpt? {
+        if (strokes.isEmpty() && elements.isEmpty()) return null
+        val box = boundsOf(elements.map { PaperBox(it.x, it.y, it.w, it.h) } +
+            strokes.map { inkBounds(it.points.samples, it.width / 2) })
+        val shift = SelectionTransform(EXCERPT_MARGIN - box.x, EXCERPT_MARGIN - box.y)
+        val snapshot = Note(title = "")
+        val sheet = Sheet(Page(noteId = snapshot.id, position = 0, paper = Paper.BLANK,
+            width = box.w + 2 * EXCERPT_MARGIN, height = box.h + 2 * EXCERPT_MARGIN))
+        val layer = sheet.layer.id
+        val moved = sheet.copy(
+            elements = elements.mapIndexed { i, e ->
+                e.copy(id = UUID.randomUUID().toString(), layerId = layer, z = i, link = null,
+                    x = e.x + shift.dx, y = e.y + shift.dy)
+            },
+            strokes = strokes.mapIndexed { i, s ->
+                s.copy(id = UUID.randomUUID().toString(), layerId = layer, z = i, points = shift.apply(s.points))
+            })
+        val excerpt = Excerpt(snapshotId = snapshot.id, noteId = note.id, pageId = page.id,
+            x = box.x, y = box.y, w = box.w, h = box.h, text = text.trim().take(400),
+            noteTitle = note.title, pageNumber = page.position + 1)
+        db.runInTransaction {
+            ensureTags()
+            save(Document(snapshot, listOf(moved)), index = false)
+            search.insertExcerpt(excerpt)
+            search.insertExcerptTags(tags.map { ExcerptTag(excerpt.id, it) })
+        }
+        return excerpt
+    }
+
+    fun deleteExcerpt(id: String) { search.excerpt(id)?.let { delete(it.snapshotId) } }
+
+    fun find(query: String, note: String? = null): List<SearchHit> = search.find(query, note)
 
     fun discardUnusedPdf(id: String) {
         if (!dao.referencesPdf(id)) {
