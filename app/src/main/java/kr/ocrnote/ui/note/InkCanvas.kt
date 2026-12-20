@@ -1,5 +1,18 @@
 package kr.ocrnote.ui.note
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.ink.authoring.InProgressStrokesView
+import kr.ocrnote.LivePen
+import kr.ocrnote.inkColor
+import kr.ocrnote.outlines
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.MotionEvent
@@ -27,7 +40,7 @@ import androidx.compose.ui.graphics.PathEffect
 import kotlin.math.hypot
 
 // A single fill keeps a marker translucent even where its round segments overlap.
-private class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color: Int) {
+internal class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color: Int) {
     val path = Path()
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
@@ -52,8 +65,11 @@ private class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color
     }
 }
 
-private fun Stroke.trace() = Trace(width, points.sensitivity, tool, color).apply {
-    if (points.band && points.style == LineStyle.SOLID) {
+internal fun Stroke.trace() = Trace(width, points.sensitivity, tool, color).apply {
+    if (points.nib != null) {
+        paint.color = points.nib!!.inkColor(color)
+        outlines(path::moveTo, path::lineTo, path::close)
+    } else if (points.band && points.style == LineStyle.SOLID) {
         points.bandOutline(width).forEachIndexed { i, p ->
             if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
         }
@@ -63,7 +79,8 @@ private fun Stroke.trace() = Trace(width, points.sensitivity, tool, color).apply
     }
 }
 
-private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolean, val selection: Picked?, val handle: Int?) {
+private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolean, val selection: Picked?, val handle: Int?,
+    view: InProgressStrokesView?, origin: IntOffset) {
     val selecting = settings.lasso && !erase
     val shape = settings.shape.takeIf { settings.shapes && !erase }
     private val fixed = settings.fixed
@@ -72,17 +89,30 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     var preview by mutableStateOf<Picked?>(null)
     private var snapped by mutableStateOf<InkPoints?>(null)
     val loop = Path()
-    private val drawing = Trace(settings.brush.width, settings.brush.sensitivity, settings.brush.tool, settings.brush.color)
-    val trace get() = snapped?.let { points ->
-        Trace(brush.width, 0, InkTool.SHAPE, brush.color).apply {
-            for (list in points.copy(style = brush.style).paths(brush.width)) {
-                for (i in 1 until list.size) append(list[i-1], list[i])
-            }
-        }
-    } ?: drawing
+    private val previewStroke by lazy {
+        Stroke(layerId = sheet.activeId, z = 0, tool = brush.tool, color = brush.color,
+            width = brush.width, points = InkPoints(emptyList()))
+    }
+
+    private fun points() = snapped ?: InkPoints(samples, brush.sensitivity, nib = brush.activeNib,
+        smoothing = brush.smoothing)
+
+    val trace get() = previewStroke.copy(points = points().copy(style = brush.style),
+        tool = if (snapped == null) brush.tool else InkTool.SHAPE).trace()
+
+    private var pen = view?.takeIf {
+        !erase && !selecting && shape == null && settings.brush.style == LineStyle.SOLID
+    }?.let { LivePen(it, settings.brush.activeNib, settings.brush.sensitivity, origin) }
+    val frontBuffered get() = pen != null && snapped == null
+    fun clear() = pen?.clear()
 
     fun straighten() {
         snapped = recognizeShape(samples)
+        if (snapped != null) {
+            clear()
+            // If the user continues, replay the entire original line in the preview.
+            pen = null
+        }
     }
 
     val brush = settings.brush
@@ -93,10 +123,10 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     var tip by mutableStateOf<InkPoint?>(null)
     private var lastTime = 0L
 
-    fun add(scale: PageScale, pos: Offset, pressure: Float, time: Long) {
+    fun add(scale: PageScale, pos: Offset, pressure: Float, time: Long, tilt: Float = 0f) {
         val dt = if (lastTime == 0L) 0 else (time - lastTime).coerceAtLeast(0).toInt()
         lastTime = time
-        val raw = InkPoint(scale.points(pos.x), scale.points(pos.y), pressure, dt)
+        val raw = InkPoint(scale.points(pos.x), scale.points(pos.y), pressure, dt, tilt.coerceIn(0f, 1.5707963f))
         val previous = tip
         if (selecting) {
             if (samples.isEmpty()) samples.add(raw)
@@ -137,10 +167,9 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
                     snapped = null
                 } else if (snapped != null) return
             }
-            val point = stabilize(previous, raw, brush.smoothing)
-            samples.add(point)
-            drawing.append(previous ?: point, point)
-            tip = point
+            samples.add(raw)
+            pen?.append(raw, previous, brush.width, brush.color, brush.smoothing, scale.pixelsPerPoint)
+            tip = raw
         }
     }
 
@@ -152,7 +181,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             if (shape != null && snapped?.samples?.distinct()?.size == 1) return
             val stroke = Stroke(layerId = sheet.activeId, z = sheet.nextZ(),
                 tool = if (snapped != null) InkTool.SHAPE else brush.tool,
-                color = brush.color, width = brush.width, points = snapped ?: InkPoints(samples, brush.sensitivity))
+                color = brush.color, width = brush.width, points = points())
             val ink = stroke.points.copy(style = brush.style)
             val underline = stroke.tool == InkTool.HIGHLIGHTER && brush.mode == MarkerMode.UNDERLINE
             val parts = if (stroke.tool == InkTool.HIGHLIGHTER)
@@ -163,6 +192,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
                     tool = if (underline) InkTool.PEN else stroke.tool, width = mark.width, points = mark.points)
             }
             model.commitInk(sheet.page.id, sheet.activeId, emptyList(), added)
+            pen?.handoff()
         } else {
             val after = changed ?: return
             val ids = after.mapTo(hashSetOf()) { it.id }
@@ -183,11 +213,24 @@ private class ElementGesture(
     }
 }
 
+internal val LocalFrontBuffer = staticCompositionLocalOf { true }
+
 internal class PageInk {
     val reading = mutableStateMapOf<String, Boolean>()
     val textRows = mutableMapOf<String, List<List<PdfBox>>>()
     private var moving by mutableStateOf<Element?>(null)
-    private var live by mutableStateOf<Session?>(null)
+    private var activeSession by mutableStateOf<Session?>(null)
+    private var live: Session?
+        get() = activeSession
+        set(value) {
+            activeSession?.clear()
+            activeSession = value
+        }
+    private var bufferOrigin = IntOffset.Zero
+    private var surface: InProgressStrokesView? = null
+    private var stylusHistory = emptyList<HistoricalSample>()
+    private var tilt = 0f
+    private class HistoricalSample(val delta: Offset, val pressure: Float, val time: Long, val tilt: Float)
     private var sideButton = false
     private var canceled = false
 
@@ -196,11 +239,29 @@ internal class PageInk {
     fun Modifier.inkInput(pageId: String, scale: PageScale, model: NotesModel): Modifier {
         val transform by rememberUpdatedState(scale)
         val focus = LocalFocusManager.current
-        return motionEventSpy {
-            sideButton = it.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
-            canceled = it.actionMasked == MotionEvent.ACTION_CANCEL ||
-                (android.os.Build.VERSION.SDK_INT >= 33 && it.actionMasked == MotionEvent.ACTION_POINTER_UP &&
-                    it.flags and MotionEvent.FLAG_CANCELED != 0 && it.getToolType(it.actionIndex) != MotionEvent.TOOL_TYPE_FINGER)
+        val host = LocalView.current
+        return motionEventSpy { event ->
+            val index = (0 until event.pointerCount).firstOrNull {
+                event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS ||
+                    event.getToolType(it) == MotionEvent.TOOL_TYPE_ERASER
+            }
+            stylusHistory = emptyList()
+            if (index != null) {
+                if (event.actionMasked == MotionEvent.ACTION_HOVER_ENTER) surface?.eagerInit()
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) host.requestUnbufferedDispatch(event)
+                tilt = event.getAxisValue(MotionEvent.AXIS_TILT, index)
+                // Compose omits historical pressure, tilt and stationary pressure changes.
+                stylusHistory = List(event.historySize) { h ->
+                    HistoricalSample(Offset(event.getHistoricalX(index, h) - event.getX(index),
+                        event.getHistoricalY(index, h) - event.getY(index)),
+                        event.getHistoricalPressure(index, h).coerceIn(0f, 1f), event.getHistoricalEventTime(h),
+                        event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, index, h))
+                }
+            }
+            sideButton = event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
+            canceled = event.actionMasked == MotionEvent.ACTION_CANCEL ||
+                (android.os.Build.VERSION.SDK_INT >= 33 && event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
+                    event.flags and MotionEvent.FLAG_CANCELED != 0 && event.getToolType(event.actionIndex) != MotionEvent.TOOL_TYPE_FINGER)
         }.pointerInput(pageId) {
             try {
                 awaitPointerEventScope {
@@ -258,7 +319,7 @@ internal class PageInk {
                                         it.pageId == sheet.page.id && it.layerId == sheet.activeId }?.items
                                     val handle = selection?.bounds?.handle(point, transform.points(16.dp.toPx()))
                                     if (handle == null) model.picked = null
-                                    live = Session(sheet, model.ink, erase, selection, handle)
+                                    live = Session(sheet, model.ink, erase, selection, handle, surface, bufferOrigin)
                                 }
                             }
                         }
@@ -291,11 +352,13 @@ internal class PageInk {
                         val session = live
                         if (session != null && !interrupted) {
                             val pressure = if (change.isPen()) change.pressure.coerceIn(0f, 1f) else .5f
-                            for (past in change.historical) {
+                            if (change.isPen()) for (past in stylusHistory) {
+                                session.add(transform, change.position + past.delta, past.pressure, past.time, past.tilt)
+                            } else for (past in change.historical) {
                                 session.add(transform, past.position, pressure, past.uptimeMillis)
                             }
                             if (change.pressed || change.position != change.previousPosition) {
-                                session.add(transform, change.position, pressure, change.uptimeMillis)
+                                session.add(transform, change.position, pressure, change.uptimeMillis, if (change.isPen()) tilt else 0f)
                             }
                             if (!change.pressed) session.finish(model,
                                 if (session.brush.tool == InkTool.HIGHLIGHTER) textRows.values.flatten() else emptyList())
@@ -314,8 +377,32 @@ internal class PageInk {
         }
     }
 
+    // At 5x zoom a page-sized front buffer can exceed the GPU texture limit.
+    // Move a window-sized surface with the viewport and translate page coordinates once on down.
     @Composable
-    fun Content(scope: BoxScope, original: Sheet, scale: PageScale, picked: Picked?, element: @Composable (Element) -> Unit) = with(scope) {
+    private fun BoxScope.FrontBuffer() {
+        val host = LocalView.current
+        var offset by remember { mutableStateOf(IntOffset.Zero) }
+        val modifier = Modifier.matchParentSize().zIndex(-1f)
+            .onGloballyPositioned { offset = (-it.positionInRoot()).round() }
+            .layout { measurable, constraints ->
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                val child = measurable.measure(Constraints.fixed(
+                    minOf(width, host.rootView.width.coerceAtLeast(1)), minOf(height, host.rootView.height.coerceAtLeast(1))))
+                layout(width, height) {
+                    bufferOrigin = IntOffset(offset.x.coerceIn(0, width - child.width),
+                        offset.y.coerceIn(0, height - child.height))
+                    child.place(bufferOrigin)
+                }
+            }
+        AndroidView(modifier = modifier, factory = { context ->
+            InProgressStrokesView(context).also { surface = it }
+        }, onRelease = { if (surface === it) surface = null })
+    }
+
+    @Composable
+    fun Content(scope: BoxScope, original: Sheet, scale: PageScale, picked: Picked?, interactive: Boolean, element: @Composable (Element) -> Unit) = with(scope) {
         val current = live
         if (current?.recognize == true) LaunchedEffect(current) {
             snapshotFlow { current.anchor }.collectLatest { anchor ->
@@ -359,6 +446,9 @@ internal class PageInk {
                 group.picture?.let { image -> key(image.id) { element(image) } }
             }
         }
+        if (interactive && LocalFrontBuffer.current && LocalView.current.isHardwareAccelerated) {
+            FrontBuffer()
+        }
         if (picked != null || current?.selecting == true) Canvas(Modifier.matchParentSize()) {
             val color = PaperColors.selection
             val weight = scale.points(1.5.dp.toPx())
@@ -399,7 +489,7 @@ private fun BoxScope.Vectors(lines: List<Stroke>, traces: Map<String, Trace>, tr
             }
         }
     }
-    if (live != null) Canvas(Modifier.matchParentSize()) {
+    if (live != null && !live.frontBuffered) Canvas(Modifier.matchParentSize()) {
         if (live.tip != null) scale(transform.pixelsPerPoint, pivot = Offset.Zero) {
             val trace = live.trace
             drawContext.canvas.nativeCanvas.drawPath(trace.path, trace.paint)

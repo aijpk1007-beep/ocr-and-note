@@ -1,6 +1,7 @@
 package kr.ocrnote.pdf
 
 import android.content.Context
+import kr.ocrnote.ui.note.trace
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -176,5 +177,92 @@ class NotePdfTest {
             }
             assertEquals(before, context.cacheDir.list()!!.toSet())
         } finally { file.delete() }
+    }
+
+    @Test fun penSamples() {
+        // "아" and a rising flourish. All rows replay the same position, pressure and tilt.
+        val paths = listOf(
+            listOf(24 to 16, 19 to 14, 13 to 16, 10 to 22, 11 to 29, 15 to 34,
+                22 to 35, 28 to 31, 30 to 25, 28 to 19, 23 to 16, 19 to 16),
+            listOf(40 to 7, 41 to 12, 40 to 21, 40 to 31, 39 to 40, 38 to 46),
+            listOf(40 to 23, 44 to 22, 49 to 21, 54 to 21),
+            listOf(65 to 31, 73 to 24, 80 to 20, 86 to 21, 91 to 24, 96 to 31,
+                101 to 34, 108 to 33, 115 to 27, 123 to 17, 128 to 12)
+        )
+        val names = listOf("Legacy") + Nib.entries.map { it.name }
+        val rows = names.flatMapIndexed { row, name ->
+            paths.mapIndexed { i, path ->
+                val marker = name == "HIGHLIGHT"
+                val samples = path.mapIndexed { j, (x, y) ->
+                    val t = j.toFloat() / path.lastIndex
+                    InkPoint(x + 77f, y + row * 53f, .12f + .82f * kotlin.math.sin(t * 3.14f), 8, t)
+                }
+                pen.copy(id = "$row-$i", width = if (marker) 9f else 3f,
+                    color = if (marker) 0xffffbe16.toInt() else 0xff173355.toInt(),
+                    tool = if (marker) InkTool.HIGHLIGHTER else InkTool.PEN,
+                    points = InkPoints(samples, nib = Nib.entries.getOrNull(row - 1)))
+            }
+        }
+        fun save(bitmap: Bitmap, name: String) {
+            val file = File("build/outputs/roborazzi/023-$name.png")
+            file.parentFile!!.mkdirs()
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        for (dark in listOf(false, true)) {
+            val bitmap = Bitmap.createBitmap(880, 1696, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(if (dark) 0xff172134.toInt() else -1)
+            canvas.scale(4f, 4f)
+            val caption = android.graphics.Paint(1).apply {
+                color = if (dark) -1 else 0xff173355.toInt()
+                textSize = 9f
+            }
+            names.forEachIndexed { i, name -> canvas.drawText(name, 7f, 30f + i * 53, caption) }
+            for (stroke in rows) {
+                val line = if (dark && stroke.tool == InkTool.PEN) stroke.copy(color = -1) else stroke
+                val trace = line.trace()
+                assertFalse(trace.path.isEmpty)
+                canvas.drawPath(trace.path, trace.paint)
+            }
+            save(bitmap, if (dark) "dark" else "light")
+        }
+        val sheet = base.copy(page = base.page.copy(width = 220f, height = 424f), strokes = rows)
+        pdf(listOf(sheet), PdfOptions(paper = false)).use { doc ->
+            assertFalse(doc.getPage(0).resources.xObjectNames.any())
+            save(com.tom_roush.pdfbox.rendering.PDFRenderer(doc).renderImage(0, 8f), "pdf-800")
+        }
+        for (nib in Nib.entries) {
+            val dot = pen.copy(points = InkPoints(listOf(InkPoint(3f, 4f)), nib = nib))
+            assertFalse(nib.name, dot.trace().path.isEmpty)
+        }
+    }
+
+    @Test fun denseInkSoftwareReplay() {
+        val bitmap = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val start = System.nanoTime()
+        val traces = List(2000) { i ->
+            val samples = List(16) { j ->
+                InkPoint(i % 40 * 15f + j * .8f, i / 40 * 16f + 8f + 4f * kotlin.math.sin(j * .42f),
+                    .1f + .8f * j / 15, 5)
+            }
+            pen.copy(points = InkPoints(samples, nib = Nib.FOUNTAIN)).trace()
+        }
+        val buildMs = (System.nanoTime() - start) / 1_000_000
+        assertTrue(traces.none { it.path.isEmpty })
+        for (zoom in listOf(false, true)) {
+            val times = List(25) { frame ->
+                kotlin.system.measureNanoTime {
+                    canvas.drawColor(-1)
+                    canvas.save()
+                    val scale = if (zoom) 2f + frame / 20f else 2f
+                    canvas.scale(scale, scale)
+                    if (!zoom) canvas.translate(0f, -frame * 4f)
+                    for (trace in traces) canvas.drawPath(trace.path, trace.paint)
+                    canvas.restore()
+                } / 1_000_000.0
+            }.drop(5).sorted()
+            println("Ink 2000 software replay zoom=$zoom buildMs=$buildMs medianMs=${(times[9]+times[10])/2} p95Ms=${times[18]}")
+        }
     }
 }

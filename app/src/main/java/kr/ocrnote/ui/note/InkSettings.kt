@@ -15,7 +15,9 @@ internal data class Brush(
     val smoothing: Int = 20,
     val style: LineStyle = LineStyle.SOLID,
     val mode: MarkerMode = MarkerMode.FIT,
+    val nib: Nib = Nib.FOUNTAIN,
 ) {
+    val activeNib get() = if (tool == InkTool.HIGHLIGHTER) Nib.HIGHLIGHT else nib
     val width get() = if (tool == InkTool.PEN) listOf(1f, 2f, 3f, 5f, 8f)[size]
         else listOf(8f, 12f, 18f, 24f, 32f)[size]
 }
@@ -26,11 +28,13 @@ private fun SharedPreferences.readBrush(key: String, default: Brush): Brush = Br
     getInt("$key.pressure", 50), getInt("$key.smoothing", 20),
     LineStyle.entries.firstOrNull { it.name == getString("$key.style", null) } ?: LineStyle.SOLID,
     MarkerMode.entries.firstOrNull { it.name == getString("$key.mode", null) } ?: MarkerMode.FIT,
+    Nib.pens.firstOrNull { it.name == getString("$key.nib", null) } ?: default.nib,
 )
 
 private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
     putBoolean("$key.marker", brush.tool == InkTool.HIGHLIGHTER)
         .putInt("$key.color", brush.color).putInt("$key.size", brush.size)
+        .putString("$key.nib", brush.nib.name)
         .putString("$key.style", brush.style.name).putString("$key.mode", brush.mode.name)
         .putInt("$key.pressure", brush.sensitivity).putInt("$key.smoothing", brush.smoothing)
 

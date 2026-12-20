@@ -1,6 +1,7 @@
 package kr.ocrnote.pdf
 
 import android.content.Context
+import kr.ocrnote.outlines
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -34,6 +35,10 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
             nonStrokingAlphaConstant = 105 / 255f
             strokingAlphaConstant = 105 / 255f
         }
+        val pencil = PDExtendedGraphicsState().apply {
+            nonStrokingAlphaConstant = 155 / 255f
+            strokingAlphaConstant = 155 / 255f
+        }
         val importer = com.tom_roush.pdfbox.multipdf.LayerUtility(pdf)
         var source: PDDocument? = null
         var last: String? = null
@@ -60,7 +65,7 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
                         if (options.paper) ruling(page)
                         fun draw(stroke: Stroke) {
                             checkpoint(index)
-                            ink(stroke, alpha) { checkpoint(index) }
+                            ink(stroke, alpha, pencil) { checkpoint(index) }
                         }
                         for (layer in sheet.layers) {
                             if (!layer.visible && !options.hidden) continue
@@ -131,16 +136,25 @@ private fun PDPageContentStream.ruling(page: Page) {
     stroke()
 }
 
-private fun PDPageContentStream.ink(line: Stroke, alpha: PDExtendedGraphicsState, check: () -> Unit) {
+private fun PDPageContentStream.ink(line: Stroke, alpha: PDExtendedGraphicsState,
+    pencil: PDExtendedGraphicsState, check: () -> Unit) {
     if (line.points.samples.isEmpty()) return
     saveGraphicsState()
     color(line.color)
     val marker = line.tool == InkTool.HIGHLIGHTER
     if (marker) setGraphicsStateParameters(alpha)
     val sensitivity = line.points.sensitivity
-    val paths = line.points.paths(line.width)
+    val paths by lazy { line.points.paths(line.width) }
     val samples = line.points.samples
-    if (line.points.band && line.points.style == LineStyle.SOLID) {
+    if (line.points.nib != null) {
+        if (line.points.nib == Nib.PENCIL) setGraphicsStateParameters(pencil)
+        var vertex = 0
+        line.outlines(::moveTo, { x, y ->
+            if (vertex++ % 256 == 0) check()
+            lineTo(x, y)
+        }, ::closePath)
+        fill()
+    } else if (line.points.band && line.points.style == LineStyle.SOLID) {
         line.points.bandOutline(line.width).forEachIndexed { i, p ->
             if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
         }

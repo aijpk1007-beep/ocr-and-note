@@ -9,8 +9,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-data class InkPoint(val x: Float, val y: Float, val pressure: Float = .5f, val dt: Int = 0)
-data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50, val style: LineStyle = LineStyle.SOLID, val band: Boolean = false) {
+data class InkPoint(val x: Float, val y: Float, val pressure: Float = .5f, val dt: Int = 0, val tilt: Float = 0f)
+data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50, val style: LineStyle = LineStyle.SOLID, val band: Boolean = false,
+    val nib: Nib? = null, val smoothing: Int = 20) {
     // Compute once when the immutable stroke is loaded or committed. Most eraser
     // moves are far from most strokes, even on a densely written page.
     private val bounds: PaperBox
@@ -40,7 +41,9 @@ data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50, val
 fun encodeInk(ink: InkPoints): ByteArray {
     val bytes = ByteArrayOutputStream()
     DataOutputStream(DeflaterOutputStream(bytes)).use { out ->
-        out.writeByte(2)
+        out.writeByte(3)
+        out.writeUTF(ink.nib?.name.orEmpty())
+        out.writeByte(ink.smoothing)
         out.writeUTF(ink.style.name)
         out.writeBoolean(ink.band)
         out.writeByte(ink.sensitivity)
@@ -50,6 +53,7 @@ fun encodeInk(ink: InkPoints): ByteArray {
             out.writeFloat(p.y)
             out.writeFloat(p.pressure)
             out.writeInt(p.dt)
+            out.writeFloat(p.tilt)
         }
     }
     return bytes.toByteArray()
@@ -58,20 +62,24 @@ fun encodeInk(ink: InkPoints): ByteArray {
 fun decodeInk(bytes: ByteArray): InkPoints =
     DataInputStream(InflaterInputStream(bytes.inputStream())).use { input ->
         val version = input.readUnsignedByte()
-        require(version in 1..2)
-        val style = if (version == 2) LineStyle.valueOf(input.readUTF()) else LineStyle.SOLID
-        val band = version == 2 && input.readBoolean()
+        require(version in 1..3)
+        val nib = if (version >= 3) input.readUTF().takeIf { it.isNotEmpty() }?.let(Nib::valueOf) else null
+        val smoothing = if (version >= 3) input.readUnsignedByte() else 20
+        require(smoothing <= 100)
+        val style = if (version >= 2) LineStyle.valueOf(input.readUTF()) else LineStyle.SOLID
+        val band = version >= 2 && input.readBoolean()
         val sensitivity = input.readUnsignedByte()
         require(sensitivity <= 100)
         val count = input.readInt()
         require(count >= 0)
         val points = buildList {
             repeat(count) {
-                add(InkPoint(input.readFloat(), input.readFloat(), input.readFloat(), input.readInt()))
+                add(InkPoint(input.readFloat(), input.readFloat(), input.readFloat(), input.readInt(),
+                    if (version >= 3) input.readFloat() else 0f))
             }
         }
         require(input.read() == -1)
-        InkPoints(points, sensitivity, style, band)
+        InkPoints(points, sensitivity, style, band, nib, smoothing)
     }
 
 fun pressureWidth(width: Float, pressure: Float, sensitivity: Int): Float =
@@ -150,17 +158,21 @@ private fun intersection(a: InkPoint, b: InkPoint, from: InkPoint, to: InkPoint,
 // null means unchanged, an empty list means deleted.
 fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius: Float, whole: Boolean): List<InkPoints>? {
     val pts = ink.samples
-    if (pts.isEmpty() || !ink.near(from, to, radius + width)) return null
+    if (pts.isEmpty() || !ink.near(from, to, radius + width * 2)) return null
     val parts = mutableListOf<InkPoints>()
     var part = mutableListOf<InkPoint>()
     var start = 0
     for (i in 0 until maxOf(1, pts.lastIndex)) {
         val a = pts[i]
         val b = pts.getOrElse(i + 1) { a }
-        val hit = intersection(a, b, from, to, radius + segmentWidth(width, ink.sensitivity, a, b) / 2) ?: continue
+        val diameter = ink.nib?.let { nib ->
+            width * nib.scale * nib.response((a.pressure + b.pressure) / 2, ink.sensitivity) *
+                nib.spread((a.tilt + b.tilt) / 2)
+        } ?: segmentWidth(width, ink.sensitivity, a, b)
+        val hit = intersection(a, b, from, to, radius + diameter / 2) ?: continue
         if (whole || pts.size == 1) return emptyList()
         fun at(t: Float) = InkPoint(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
-            a.pressure + (b.pressure - a.pressure) * t, (b.dt * t).roundToInt())
+            a.pressure + (b.pressure - a.pressure) * t, (b.dt * t).roundToInt(), a.tilt + (b.tilt - a.tilt) * t)
         if (start <= i) part.addAll(pts.subList(start, i + 1))
         if (hit.start > 0f) part.add(at(hit.start))
         if (part.size >= 2) parts.add(ink.copy(samples = part))

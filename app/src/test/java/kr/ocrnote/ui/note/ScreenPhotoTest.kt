@@ -390,7 +390,10 @@ class ScreenPhotoTest {
                     screenWidthDp = config.screenHeightDp
                     screenHeightDp = config.screenWidthDp
                 }
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides screen) {
+                // Ink schedules continuous vsync on SurfaceView, which never idles on Robolectric.
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalConfiguration provides screen, LocalFrontBuffer provides false
+                ) {
                     Surface { NotesScreen(model) }
                 }
             }
@@ -727,6 +730,7 @@ class ScreenPhotoTest {
             text.centerRight - Offset(72f, 25f))
         ui.runOnIdle {
             check(strokes().size == 5 && strokes()[2].points.samples.map { it.pressure }.distinct().size > 1)
+            check(strokes()[2].points.nib == kr.ocrnote.core.note.Nib.FOUNTAIN)
             check(strokes().first().tool == InkTool.HIGHLIGHTER)
         }
         photos("ink", note.title)
@@ -738,6 +742,8 @@ class ScreenPhotoTest {
         ui.runOnIdle { check(strokes().size == 3) }
         click("실행 취소")
         click("펜")
+        ui.onNodeWithText("붓펜").performClick()
+        ui.runOnIdle { check(InkSettings(host.context).brush.nib == kr.ocrnote.core.note.Nib.BRUSH) }
         click("파랑")
         click("굵기 4단계")
         click("즐겨찾기 추가")
