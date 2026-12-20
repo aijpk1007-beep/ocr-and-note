@@ -12,7 +12,8 @@
 
 ## 2. 누가 무엇을 하나
 역할(총괄·코딩·검수·조사)은 **`docs/ROLES.md`** 에 적힌 대로 따른다. 소유자가 언제든 바꾼다. 자기 역할이 아닌 일은 하지 않는다.
-흐름과 명령(`codex`·`gemini` 라벨, `/codex`·`/gemini` 댓글)은 `docs/AGENT_WORKFLOW.md`.
+흐름과 명령(`요청`·`codex`·`gemini`·`claude` 라벨, `/요청`·`/codex`·`/gemini`·`/claude` 댓글, 대타)은 `docs/AGENT_WORKFLOW.md`.
+**대타로 맡은 작업**(보고·PR에 "대타" 표시)도 규칙은 같다. 원래 담당이 아니라는 이유로 범위를 넓히거나 줄이지 않는다.
 
 ## 3. 작업 전에 읽을 문서 (필요한 것만)
 1. 이 파일 → 2. `docs/ROLES.md` → 3. `docs/STATUS.md` → 4. 맡은 작업 카드 `docs/tasks/NNN-*.md` 또는 이슈

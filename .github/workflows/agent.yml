@@ -1,0 +1,244 @@
+name: 에이전트 작업
+
+# 소유자가 단 라벨·댓글로 에이전트를 부른다. 담당과 대타 순서는 docs/ROLES.md 표에서 읽는다.
+# - `요청` 라벨 또는 `/요청 …` 댓글: 접수 담당이 대충 쓴 요청을 작업 카드로 바꾸고 종류를 정해 알맞은 담당에게 넘긴다
+# - `codex`·`gemini`·`claude` 라벨 또는 `/codex …`·`/gemini …`·`/claude …` 댓글: 그 담당이 먼저 맡는다
+# 담당이 한도 초과·연결 안 됨이면 대타 순서대로 다음 담당이 이어받는다(최대 3명). 모두 안 되면 `대기` 라벨.
+# 머지는 자동으로 하지 않는다. 저장소 소유자가 단 라벨·댓글에만 반응한다.
+
+on:
+  issues:
+    types: [opened, labeled]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  plan:
+    if: >-
+      github.event.sender.login == github.repository_owner && (
+        (github.event_name == 'issues' && github.event.action == 'opened' &&
+          join(github.event.issue.labels.*.name, ',') == '' &&
+          !startsWith(github.event.issue.title, '[메모]') &&
+          !contains(github.event.issue.body, '종류:')) ||
+        (github.event_name == 'issues' && github.event.action == 'labeled' && contains(fromJSON('["요청","codex","gemini","claude"]'), github.event.label.name)) ||
+        (github.event_name == 'issue_comment' && (
+          startsWith(github.event.comment.body, '/요청') || startsWith(github.event.comment.body, '/codex') ||
+          startsWith(github.event.comment.body, '/gemini') || startsWith(github.event.comment.body, '/claude')))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      first: ${{ steps.plan.outputs.first }}
+      t1: ${{ steps.plan.outputs.t1 }}
+      t2: ${{ steps.plan.outputs.t2 }}
+      request: ${{ steps.plan.outputs.request }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            docs
+            tools
+          persist-credentials: false
+      - name: Decide
+        id: plan
+        env:
+          LABEL: ${{ github.event.label.name }}
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          if [ "${{ github.event.action }}" = "opened" ]; then cmd="요청"; request=""
+          elif [ -n "$LABEL" ]; then cmd="$LABEL"; request=""
+          else
+            cmd=$(printf '%s' "$COMMENT" | head -n1 | awk '{print $1}' | sed 's#^/##')
+            request="${COMMENT#/"$cmd"}"
+          fi
+          if [ "$cmd" = "요청" ]; then
+            echo "mode=triage" >> "$GITHUB_OUTPUT"
+            IFS=, read -r t1 t2 _ <<<"$(python3 tools/agent_plan.py chain 접수)"
+            echo "t1=$t1" >> "$GITHUB_OUTPUT"; echo "t2=$t2" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=direct" >> "$GITHUB_OUTPUT"
+            echo "first=$cmd" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "request<<REQUEST_EOF_7f3a"
+            printf '%s\n' "$request"
+            echo "REQUEST_EOF_7f3a"
+          } >> "$GITHUB_OUTPUT"
+
+  triage1:
+    needs: plan
+    if: needs.plan.outputs.mode == 'triage'
+    uses: ./.github/workflows/agent-run.yml
+    secrets: inherit
+    with:
+      agent: ${{ needs.plan.outputs.t1 }}
+      mode: triage
+      number: ${{ github.event.issue.number }}
+      is_pr: ${{ github.event.issue.pull_request != null }}
+      request: ${{ needs.plan.outputs.request }}
+
+  triage2:
+    needs: [plan, triage1]
+    if: always() && needs.plan.outputs.mode == 'triage' && needs.triage1.outputs.status == 'unavailable' && needs.plan.outputs.t2 != ''
+    uses: ./.github/workflows/agent-run.yml
+    secrets: inherit
+    with:
+      agent: ${{ needs.plan.outputs.t2 }}
+      mode: triage
+      number: ${{ github.event.issue.number }}
+      is_pr: ${{ github.event.issue.pull_request != null }}
+      request: ${{ needs.plan.outputs.request }}
+      stand_in: true
+
+  route:
+    needs: [plan, triage1, triage2]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.route.outputs.go }}
+      w1: ${{ steps.route.outputs.w1 }}
+      w2: ${{ steps.route.outputs.w2 }}
+      w3: ${{ steps.route.outputs.w3 }}
+      card: ${{ steps.route.outputs.card }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            docs
+            tools
+          persist-credentials: false
+      - name: Route
+        id: route
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          FIRST: ${{ needs.plan.outputs.first }}
+          T1: ${{ needs.triage1.outputs.status }}
+          T2: ${{ needs.triage2.outputs.status }}
+          TRIAGE_B64: ${{ needs.triage1.outputs.triage_b64 || needs.triage2.outputs.triage_b64 }}
+        run: |
+          stop() {
+            printf '%s\n' "$1" > "$RUNNER_TEMP/c.md"
+            gh api "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/c.md" > /dev/null
+            [ -n "$2" ] && gh api "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$2" > /dev/null
+            echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          }
+          card=""
+          if [ "$MODE" = "triage" ]; then
+            if [ -z "$TRIAGE_B64" ]; then
+              if [ "$T1" = unavailable ] && { [ "$T2" = unavailable ] || [ -z "$T2" ]; }; then
+                stop "접수 담당이 모두 한도 초과·연결 안 됨이라 멈췄습니다. 나중에 \`요청\` 라벨을 다시 붙이거나 \`/요청\` 댓글을 달아 주세요." "대기"
+              fi
+              echo "go=false" >> "$GITHUB_OUTPUT"; exit 0   # 접수 실패는 agent-run이 이미 이슈에 알렸다
+            fi
+            echo "$TRIAGE_B64" | base64 -d > "$RUNNER_TEMP/t.json"
+            kind=$(jq -r .kind "$RUNNER_TEMP/t.json")
+            summary=$(jq -r '.summary // ""' "$RUNNER_TEMP/t.json")
+            jq -r '.card // ""' "$RUNNER_TEMP/t.json" > "$RUNNER_TEMP/card.md"
+            card=$(base64 -w0 "$RUNNER_TEMP/card.md")
+            if [ "$(jq -r '.needs_owner // false' "$RUNNER_TEMP/t.json")" = "true" ]; then
+              q=$(jq -r '.question // ""' "$RUNNER_TEMP/t.json")
+              stop "$(printf '접수: 이렇게 이해했어요 — %s\n\n**먼저 확인이 필요해요:** %s\n\n답은 \`/요청 답변 내용\` 댓글로 달아 주세요. 그러면 다시 접수합니다.\n\n<details><summary>작업 카드 초안</summary>\n\n%s\n</details>' "$summary" "$q" "$(cat "$RUNNER_TEMP/card.md")")" "대기"
+            fi
+            if [ "$kind" = "질문" ]; then
+              answer=$(jq -r '.answer // ""' "$RUNNER_TEMP/t.json")
+              stop "$(printf '%s\n\n<sub>질문으로 보고 답만 했습니다. 작업이 필요하면 `/요청 이걸 고쳐줘`처럼 댓글을 달아 주세요.</sub>' "$answer")" ""
+            fi
+            if [ "$kind" = "총괄" ]; then
+              stop "$(printf '접수: 이렇게 이해했어요 — %s\n\n총괄이 정할 일이라 자동으로 진행하지 않았습니다. Claude 대화에서 "이슈 #%s 봐줘"라고 해 주세요.\n\n<details><summary>작업 카드 초안</summary>\n\n%s\n</details>' "$summary" "$NUMBER" "$(cat "$RUNNER_TEMP/card.md")")" "대기"
+            fi
+            chain=$(python3 tools/agent_plan.py chain "$kind")
+          else
+            gh api "repos/$REPO/issues/$NUMBER" --jq '.body // ""' > "$RUNNER_TEMP/body.md"
+            kind=$(python3 tools/agent_plan.py kind "$RUNNER_TEMP/body.md")
+            chain=$(python3 tools/agent_plan.py chain "${kind:-코딩}" "$FIRST")
+          fi
+          IFS=, read -r w1 w2 w3 <<<"$chain"
+          if [ -z "$w1" ]; then stop "docs/ROLES.md 표에서 '${kind}' 담당을 찾지 못했습니다." "대기"; fi
+          if [ "$MODE" = "triage" ]; then
+            order=$(echo "$chain" | sed 's/,/ → /g')
+            printf '접수: 이렇게 이해했어요 — %s\n\n종류: **%s** · 맡을 순서: %s\n틀렸으면 `/요청 아니고 …` 댓글로 고쳐 주세요.\n\n<details><summary>작업 카드</summary>\n\n%s\n</details>\n' \
+              "$summary" "$kind" "$order" "$(cat "$RUNNER_TEMP/card.md")" > "$RUNNER_TEMP/c.md"
+            gh api "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/c.md" > /dev/null
+          fi
+          { echo "go=true"; echo "w1=$w1"; echo "w2=$w2"; echo "w3=$w3"; echo "card=$card"; } >> "$GITHUB_OUTPUT"
+
+  work1:
+    needs: [plan, route]
+    if: always() && needs.route.outputs.go == 'true'
+    uses: ./.github/workflows/agent-run.yml
+    secrets: inherit
+    with:
+      agent: ${{ needs.route.outputs.w1 }}
+      mode: work
+      number: ${{ github.event.issue.number }}
+      is_pr: ${{ github.event.issue.pull_request != null }}
+      request: ${{ needs.plan.outputs.mode == 'direct' && needs.plan.outputs.request || '' }}
+      card_b64: ${{ needs.route.outputs.card }}
+
+  work2:
+    needs: [plan, route, work1]
+    if: always() && needs.route.outputs.go == 'true' && needs.work1.outputs.status == 'unavailable' && needs.route.outputs.w2 != ''
+    uses: ./.github/workflows/agent-run.yml
+    secrets: inherit
+    with:
+      agent: ${{ needs.route.outputs.w2 }}
+      mode: work
+      number: ${{ github.event.issue.number }}
+      is_pr: ${{ github.event.issue.pull_request != null }}
+      request: ${{ needs.plan.outputs.mode == 'direct' && needs.plan.outputs.request || '' }}
+      card_b64: ${{ needs.route.outputs.card }}
+      stand_in: true
+
+  work3:
+    needs: [plan, route, work2]
+    if: always() && needs.route.outputs.go == 'true' && needs.work2.outputs.status == 'unavailable' && needs.route.outputs.w3 != ''
+    uses: ./.github/workflows/agent-run.yml
+    secrets: inherit
+    with:
+      agent: ${{ needs.route.outputs.w3 }}
+      mode: work
+      number: ${{ github.event.issue.number }}
+      is_pr: ${{ github.event.issue.pull_request != null }}
+      request: ${{ needs.plan.outputs.mode == 'direct' && needs.plan.outputs.request || '' }}
+      card_b64: ${{ needs.route.outputs.card }}
+      stand_in: true
+
+  nobody:
+    needs: [route, work1, work2, work3]
+    if: always() && needs.route.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.issue.number }}
+      S1: ${{ needs.work1.outputs.status }}
+      S2: ${{ needs.work2.outputs.status }}
+      S3: ${{ needs.work3.outputs.status }}
+      W2: ${{ needs.route.outputs.w2 }}
+      W3: ${{ needs.route.outputs.w3 }}
+    steps:
+      - name: Everyone unavailable?
+        run: |
+          last="$S1"
+          [ -n "$W2" ] && [ "$S1" = unavailable ] && last="$S2"
+          [ -n "$W3" ] && [ "$S2" = unavailable ] && last="$S3"
+          if [ "$last" = unavailable ]; then
+            gh api "repos/$REPO/issues/$NUMBER/comments" \
+              -f body="담당과 대타가 모두 한도 초과·연결 안 됨이라 멈췄습니다. 한도가 풀리면 라벨을 다시 붙이거나 \`/요청\` 댓글을 달아 주세요." > /dev/null
+            gh api "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=대기" > /dev/null
+          fi

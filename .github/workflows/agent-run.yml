@@ -1,0 +1,338 @@
+name: 에이전트 실행 (공통)
+
+# agent.yml이 부르는 공통 실행기. Codex·Gemini·Claude 중 하나를 GitHub Actions에서 돌린다.
+# - mode=work: 작업 카드대로 일하고 task/issue-N-<담당> 브랜치에 커밋, PR을 연다
+# - mode=triage: 소유자의 요청을 해석해 .agent/triage.json만 만든다(커밋 없음)
+# 결과(status): done(커밋함) | nochange(바꾼 파일 없음) | unavailable(한도 초과·로그인/키 없음 → 대타에게) | failed
+# 로그인·키
+# - Codex: ChatGPT 구독 로그인(codex-auth.yml이 Actions 캐시에 저장)
+# - Gemini: Secret GEMINI_API_KEY (Google AI Studio 무료 키)
+# - Claude: Secret CLAUDE_CODE_OAUTH_TOKEN (Claude 구독 토큰)
+
+on:
+  workflow_call:
+    inputs:
+      agent: { type: string, required: true }
+      mode: { type: string, required: true }
+      number: { type: string, required: true }
+      is_pr: { type: boolean, required: true }
+      request: { type: string, required: false, default: "" }
+      card_b64: { type: string, required: false, default: "" }
+      stand_in: { type: boolean, required: false, default: false }
+    outputs:
+      status:
+        value: ${{ jobs.run.outputs.status }}
+      triage_b64:
+        value: ${{ jobs.run.outputs.triage_b64 }}
+
+env:
+  CODEX_VERSION: "0.177.4"
+  GEMINI_CLI_VERSION: "latest"
+  CLAUDE_CODE_VERSION: "latest"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Codex 로그인 파일을 codex-auth.yml과 동시에 쓰지 않게 한 줄로 세운다
+    concurrency:
+      group: ${{ inputs.agent == 'codex' && 'codex-auth' || format('agent-{0}-{1}-{2}', inputs.agent, github.run_id, inputs.mode) }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.final.outputs.status }}
+      triage_b64: ${{ steps.result.outputs.triage_b64 }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      NUMBER: ${{ inputs.number }}
+      IS_PR: ${{ inputs.is_pr }}
+      AGENT: ${{ inputs.agent }}
+      MODE: ${{ inputs.mode }}
+      STAND_IN: ${{ inputs.stand_in }}
+    steps:
+      - name: Name
+        id: name
+        run: |
+          case "$AGENT" in codex) n=Codex;; gemini) n=Gemini;; claude) n=Claude;; *) echo "::error::모르는 담당 $AGENT"; exit 1;; esac
+          echo "display=$n" >> "$GITHUB_OUTPUT"
+          tag=""; [ "$STAND_IN" = "true" ] && tag=" (대타)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check login or key
+        id: cred
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          ok=true
+          case "$AGENT" in
+            gemini) [ -n "$GEMINI_API_KEY" ] || ok=false ;;
+            claude) [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || ok=false ;;
+          esac
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+
+      - name: Pick branch
+        id: branch
+        if: inputs.mode == 'work'
+        run: |
+          if [ "$IS_PR" = "true" ]; then
+            pr=$(gh api "repos/$REPO/pulls/$NUMBER")
+            if [ "$(jq -r .head.repo.full_name <<<"$pr")" != "$REPO" ]; then
+              echo "::error::다른 저장소에서 온 PR에는 쓸 수 없습니다."; exit 1
+            fi
+            echo "name=$(jq -r .head.ref <<<"$pr")" >> "$GITHUB_OUTPUT"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            name="task/issue-$NUMBER-$AGENT"
+            if gh api "repos/$REPO/branches/$name" > /dev/null 2>&1; then
+              echo "new=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "new=true" >> "$GITHUB_OUTPUT"
+            fi
+            echo "name=$name" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ (inputs.mode != 'work' || steps.branch.outputs.new == 'true') && github.event.repository.default_branch || steps.branch.outputs.name }}
+          fetch-depth: 0
+          # 에이전트가 쓰는 셸에 저장소 쓰기 토큰이 남지 않게 한다. push는 아래 단계에서 따로 한다
+          persist-credentials: false
+
+      # 일하는 모드에서만 ./gradlew check 를 돌릴 수 있게 CI와 같은 도구를 준비한다
+      - uses: actions/setup-java@v5
+        if: inputs.mode == 'work'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: inputs.mode == 'work'
+        with:
+          # 이슈·댓글로 시작된 실행은 Actions 캐시에 쓸 수 없다. 읽기만 한다
+          cache-read-only: true
+      - name: Restore Robolectric runtime jar
+        if: inputs.mode == 'work'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-android-all-instrumented-14-robolectric-10818077-i7
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install agent CLI
+        if: steps.cred.outputs.ok == 'true'
+        run: |
+          case "$AGENT" in
+            codex) npm install -g "@openai/codex@${CODEX_VERSION}" ;;
+            gemini) npm install -g "@google/gemini-cli@${GEMINI_CLI_VERSION}" ;;
+            claude) npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" ;;
+          esac
+
+      - name: Prepare CODEX_HOME
+        if: inputs.agent == 'codex'
+        run: |
+          echo "CODEX_HOME=$RUNNER_TEMP/codex-home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/codex-home" && chmod 700 "$RUNNER_TEMP/codex-home"
+          printf 'cli_auth_credentials_store = "file"\n' > "$RUNNER_TEMP/codex-home/config.toml"
+      - name: Restore Codex login
+        if: inputs.agent == 'codex'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/codex-home/auth.json
+          key: codex-auth-none
+          restore-keys: codex-auth-
+      - name: Check Codex login
+        id: codexlogin
+        if: inputs.agent == 'codex'
+        run: |
+          if [ -f "$CODEX_HOME/auth.json" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Acknowledge
+        run: |
+          gh api "repos/$REPO/issues/$NUMBER/comments" \
+            -f body="${{ steps.name.outputs.display }}${{ steps.name.outputs.tag }} $([ "$MODE" = triage ] && echo 접수를 || echo 작업을) 시작했습니다: ${{ github.server_url }}/$REPO/actions/runs/${{ github.run_id }}" > /dev/null
+
+      - name: Write prompt
+        env:
+          REQUEST: ${{ inputs.request }}
+          CARD_B64: ${{ inputs.card_b64 }}
+        run: |
+          p="$RUNNER_TEMP/prompt.md"
+          issue=$(gh api "repos/$REPO/issues/$NUMBER")
+          name="${{ steps.name.outputs.display }}"
+          {
+            echo "너는 이 저장소의 에이전트($name)다. 먼저 AGENTS.md와 docs/ROLES.md를 읽고 그 규칙을 지켜라."
+            if [ "$MODE" = "triage" ]; then
+              echo "너는 지금 **접수 담당**이다. 소유자(비개발자)가 대충 쓴 요청을 해석해 작업 카드로 바꾼다."
+              echo "docs/STATUS.md와 필요한 docs/ 문서만 읽어라. 코드는 필요할 때 파일 위치만 확인한다."
+              echo "결과는 .agent/triage.json 파일 하나에만 쓴다. 다른 파일은 만들거나 고치지 마라. 커밋하지 마라."
+              echo 'JSON 형식: {"kind": "질문|코딩|조사|검수|총괄", "needs_owner": true|false, "question": "", "summary": "", "card": "", "answer": ""}'
+              echo "- summary: 이렇게 이해했다는 쉬운 한국어 한 문장"
+              echo "- kind 질문: 무엇을 만들거나 고쳐 달라는 게 아니라 궁금해서 묻는 것. answer에 쉬운 한국어 답을 쓴다(필요하면 저장소를 읽고 웹 검색도 한다). card는 비운다"
+              echo "- kind 총괄: 계획·우선순위·역할 변경·머지처럼 총괄이 정할 일"
+              echo "- needs_owner=true: 해석이 두 가지 이상 가능하거나, AGENTS.md에서 승인이 필요한 일(디자인 변경, 기존 기능 삭제·동작 변경, 외부 서버 전송, 저장 구조 변경)일 때. question에 소유자에게 물을 쉬운 질문 한 줄"
+              echo "- card: 마크다운 작업 카드. 첫 줄 '종류: <kind>', 그 다음 목표, 바꿀 파일, 완료 조건, 테스트 방법. 작게 쪼갤 수 있으면 첫 단계만 카드로 만들고 나머지는 카드 끝 '다음 단계'에 적는다"
+              echo
+              echo "## 소유자 요청 (이슈 #$NUMBER): $(jq -r .title <<<"$issue")"
+              echo; jq -r '.body // ""' <<<"$issue"
+              echo; echo "## 이 이슈의 댓글 (최근 20개, 소유자의 답이 있으면 반영)"
+              gh api "repos/$REPO/issues/$NUMBER/comments?per_page=100" --jq '.[-20:][] | "- " + .user.login + ": " + (.body | gsub("\n"; " ") | .[0:600])'
+            else
+              echo "작업 카드의 '종류'(코딩/검수/조사)에 맞게 일하라. 검수·조사 카드는 코드를 고치지 말고 docs/ 아래 보고서만 쓴다."
+              echo "조사 카드는 웹 검색 도구가 있으면 꼭 써서 최신 정보를 찾고, 보고서의 주장마다 출처 링크를 붙여라. 추측은 추측이라고 적어라."
+              echo "커밋, push, PR 생성은 하지 마라. 파일만 고치면 워크플로가 커밋하고 PR을 연다."
+              [ "$STAND_IN" = "true" ] && echo "너는 원래 담당이 한도 초과·연결 안 됨이라 임시로 맡은 대타다. 보고 첫 줄에 '대타 작업'이라고 적어라."
+              echo "끝나면 마지막 답변에 한국어로 보고하라: 바꾼 파일, 자동 테스트 통과 / 실행하지 못함 / 실기기 확인 필요."
+              echo
+              if [ "$IS_PR" = "true" ]; then
+                echo "## 수정할 PR #$NUMBER: $(jq -r .title <<<"$issue")"
+                echo; jq -r '.body // ""' <<<"$issue"
+              else
+                echo "## 작업 카드 (이슈 #$NUMBER): $(jq -r .title <<<"$issue")"
+                echo; jq -r '.body // ""' <<<"$issue"
+              fi
+              if [ -n "$CARD_B64" ]; then
+                echo; echo "## 접수 담당이 정리한 작업 카드 (이것을 기준으로 한다)"
+                echo "$CARD_B64" | base64 -d
+              fi
+            fi
+            if [ -n "$REQUEST" ]; then echo; echo "## 이번 요청"; printf '%s\n' "$REQUEST"; fi
+          } > "$p"
+          mkdir -p .agent
+
+      - name: Run agent
+        id: agent
+        if: steps.cred.outputs.ok == 'true' && (inputs.agent != 'codex' || steps.codexlogin.outputs.ok == 'true')
+        # GitHub가 매번 새로 만드는 일회용 가상 머신 안이므로 각 도구의 승인 묻기·샌드박스를 끈다.
+        # 이 단계에는 GitHub 토큰을 넘기지 않는다
+        env:
+          GH_TOKEN: ""
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # 새 Gemini CLI는 처음 보는 폴더에서 작업을 거부한다
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
+        run: |
+          set +e
+          out="$RUNNER_TEMP/agent-report.md"; err="$RUNNER_TEMP/agent-stderr.log"; prompt="$RUNNER_TEMP/prompt.md"
+          case "$AGENT" in
+            codex) codex exec --dangerously-bypass-approvals-and-sandbox -o "$out" - < "$prompt" > "$RUNNER_TEMP/agent-stdout.log" 2> "$err" ;;
+            gemini) gemini --yolo -p "$(cat "$prompt")" > "$out" 2> "$err" ;;
+            claude) claude -p --dangerously-skip-permissions --output-format text < "$prompt" > "$out" 2> "$err" ;;
+          esac
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "--- 보고"; cat "$out" 2>/dev/null; echo "--- 오류 출력(마지막 40줄)"; tail -n 40 "$err"
+          exit 0
+
+      - name: Result
+        id: result
+        run: |
+          out="$RUNNER_TEMP/agent-report.md"
+          logs=$(cat "$RUNNER_TEMP/agent-stderr.log" "$RUNNER_TEMP/agent-stdout.log" "$out" 2>/dev/null | tail -n 200)
+          limit='usage limit|rate.?limit|quota|resource_exhausted|too many requests|\b429\b|limit reached|insufficient_quota|hit your limit|credit balance|try again (later|in)'
+          if [ "${{ steps.cred.outputs.ok }}" != "true" ] || [ "${{ steps.codexlogin.outputs.ok }}" = "false" ]; then
+            status=unavailable; reason="로그인·키 없음"
+          elif [ "${{ steps.agent.outputs.code }}" != "0" ] || [ ! -s "$out" ]; then
+            if grep -qiE "$limit" <<<"$logs"; then status=unavailable; reason="한도 초과"; else status=failed; reason="오류"; fi
+          else
+            status=ok; reason=""
+          fi
+          if [ "$status" = ok ] && [ "$MODE" = triage ]; then
+            if python3 - <<'EOF'
+          import json, sys
+          d = json.load(open(".agent/triage.json", encoding="utf-8"))
+          assert d.get("kind") in ("질문", "코딩", "조사", "검수", "총괄")
+          assert isinstance(d.get("card", ""), str) and isinstance(d.get("summary", ""), str)
+          EOF
+            then
+              echo "triage_b64=$(base64 -w0 .agent/triage.json)" >> "$GITHUB_OUTPUT"; status=done
+            else
+              status=failed; reason="접수 결과(.agent/triage.json)가 없거나 형식이 틀림"
+            fi
+          fi
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "결과: $status $reason"
+
+      - name: Report unavailable
+        if: steps.result.outputs.status == 'unavailable'
+        run: |
+          gh api "repos/$REPO/issues/$NUMBER/comments" \
+            -f body="${{ steps.name.outputs.display }}: ${{ steps.result.outputs.reason }}. 대타 순서(docs/ROLES.md)에 따라 다음 담당에게 넘깁니다." > /dev/null
+
+      - name: Commit, push and open PR
+        id: commit
+        if: inputs.mode == 'work' && steps.result.outputs.status == 'ok'
+        env:
+          BRANCH: ${{ steps.branch.outputs.name }}
+          DISPLAY: ${{ steps.name.outputs.display }}
+          TAG: ${{ steps.name.outputs.tag }}
+        run: |
+          report="$RUNNER_TEMP/agent-report.md"
+          title=$(gh api "repos/$REPO/issues/$NUMBER" --jq .title)
+          prefix=""; [ "$STAND_IN" = "true" ] && prefix="[대타 $DISPLAY] "
+          rm -rf .agent
+          git config user.name "$DISPLAY (GitHub Actions)"
+          git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add -A
+          if git diff --cached --quiet; then
+            { echo "$DISPLAY$TAG가 바꾼 파일이 없습니다."; echo; cat "$report"; } > "$RUNNER_TEMP/body.md"
+            gh api "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/body.md" > /dev/null
+            echo "status=nochange" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$IS_PR" = "true" ]; then msg="$DISPLAY$TAG 수정: PR #$NUMBER 요청 반영"; else msg="$prefix$title (#$NUMBER)"; fi
+          git commit -q -m "$msg"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/$REPO.git" "HEAD:refs/heads/$BRANCH"
+
+          target=$NUMBER
+          if [ "$IS_PR" != "true" ]; then
+            existing=$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:$BRANCH&state=open" --jq '.[0].number // empty')
+            if [ -z "$existing" ]; then
+              { echo "Closes #$NUMBER"; echo; echo "$DISPLAY$TAG가 작업 카드대로 작업했습니다."; echo; echo "## $DISPLAY 보고"; cat "$report"; } > "$RUNNER_TEMP/body.md"
+              if ! target=$(gh api "repos/$REPO/pulls" -f title="$prefix$title" -f head="$BRANCH" \
+                -f base="${{ github.event.repository.default_branch }}" -F body=@"$RUNNER_TEMP/body.md" --jq .number); then
+                # 저장소 설정상 Actions가 PR을 못 열면 브랜치만 알리고 총괄이 연다
+                { echo "$DISPLAY$TAG가 \`$BRANCH\`에 올렸습니다. Actions가 PR을 열 수 없는 설정이라 PR은 따로 열어야 합니다."; echo; cat "$report"; } > "$RUNNER_TEMP/body.md"
+                gh api "repos/$REPO/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/body.md" > /dev/null
+                echo "status=done" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              [ "$STAND_IN" = "true" ] && gh api "repos/$REPO/issues/$target/labels" -f "labels[]=대타" > /dev/null || true
+            else
+              target=$existing
+            fi
+          fi
+          { echo "$DISPLAY$TAG가 \`$BRANCH\`에 커밋을 올렸습니다."; echo; cat "$report"; } > "$RUNNER_TEMP/body.md"
+          gh api "repos/$REPO/issues/$target/comments" -F body=@"$RUNNER_TEMP/body.md" > /dev/null
+          # 워크플로 토큰으로 올린 커밋은 pull_request CI를 깨우지 않으므로 CI를 직접 실행한다
+          gh workflow run ci.yml --ref "$BRANCH" || gh api -X POST "repos/$REPO/actions/workflows/ci.yml/dispatches" -f ref="$BRANCH"
+          echo "status=done" >> "$GITHUB_OUTPUT"
+
+      # 토큰이 갱신됐을 수 있으니 저장을 시도한다. 이슈·댓글로 시작된 실행은 캐시 쓰기가 거부될 수 있다
+      # (2026-12-14 gongmu-hub에서 확인). 토큰 갱신은 3일마다 도는 codex-auth.yml이 맡는다
+      - name: Save Codex login
+        if: always() && inputs.agent == 'codex' && steps.codexlogin.outputs.ok == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/codex-home/auth.json
+          key: codex-auth-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.mode }}
+
+      - name: Final status
+        id: final
+        if: always()
+        run: |
+          s="${{ steps.commit.outputs.status || steps.result.outputs.status }}"
+          [ "$s" = ok ] && s=done
+          [ -z "$s" ] && s=failed
+          echo "status=$s" >> "$GITHUB_OUTPUT"
+          echo "최종: $s"
+          if [ "$s" = failed ]; then
+            gh api "repos/$REPO/issues/$NUMBER/comments" \
+              -f body="${{ steps.name.outputs.display }}${{ steps.name.outputs.tag }} 작업이 실패했습니다(${{ steps.result.outputs.reason || '워크플로 오류' }}): ${{ github.server_url }}/$REPO/actions/runs/${{ github.run_id }}" > /dev/null || true
+            exit 1
+          fi
