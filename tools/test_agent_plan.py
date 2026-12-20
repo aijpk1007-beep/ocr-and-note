@@ -9,7 +9,7 @@ class AgentPlanTest(unittest.TestCase):
         roles = p.parse_roles(p.ROLES.read_text(encoding="utf-8"))
         self.assertEqual(["codex", "claude"], roles["코딩"])
         self.assertEqual(["gemini", "codex"], roles["접수"])
-        self.assertEqual(["gemini", "codex", "claude"], roles["조사"])
+        self.assertEqual(["codex", "gemini", "claude"], roles["조사"])
         self.assertEqual(["claude", "codex"], roles["검수"])
         self.assertEqual(["claude"], roles["총괄"])
 
