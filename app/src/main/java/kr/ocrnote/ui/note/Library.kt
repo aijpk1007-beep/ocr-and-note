@@ -17,8 +17,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,7 +86,7 @@ private fun BookTile(note: Note, model: NotesModel, shelf: StudyShelf, preview: 
     Column(modifier.combinedClickable(onLongClick = menu, onClick = open)) {
         if (preview) {
             val first by produceState<Sheet?>(null, note.id, note.updatedAt) {
-                value = withContext(Dispatchers.IO) { model.store.firstSheet(note.id) }
+                value = model.firstSheet(note.id)
             }
             BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(.71f), contentAlignment = Alignment.Center) {
                 first?.let { sheet ->

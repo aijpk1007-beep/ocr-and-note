@@ -13,6 +13,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.room.Room
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kr.ocrnote.core.note.*
@@ -38,29 +42,45 @@ internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
 }
 
 class NotesModel private constructor(app: Application, private val state: SavedStateHandle,
-    private val parent: NotesModel?) : AndroidViewModel(app) {
-    constructor(app: Application, state: SavedStateHandle) : this(app, state, null)
-    private val db: NoteDatabase = parent?.db ?: Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration).build()
-    val books = db.notes().books()
-    val folders = db.notes().folders()
+    private val db: NoteDatabase, private val parent: NotesModel?) : AndroidViewModel(app) {
+    constructor(app: Application, state: SavedStateHandle) : this(
+        app, state, Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db")
+            .addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration)
+            .build()
+    )
+    internal constructor(app: Application, state: SavedStateHandle, db: NoteDatabase) : this(app, state, db, null)
+
+    private val modelJob = viewModelScope.coroutineContext.job
+    internal lateinit var cleanup: Job
+        private set
+
+    // 화면 수집이 끝나면 emitAll이 채널을 취소한다. 먼저 모델이 끝나도 Room 조회는
+    // viewModelScope의 자식이므로 DB를 닫기 전에 진행 중인 쿼리까지 기다릴 수 있다.
+    private fun <T> Flow<T>.inModel() = flow {
+        emitAll(this@inModel.produceIn(viewModelScope))
+    }
+
+    val books = db.notes().books().inModel()
+    val folders = db.notes().folders().inModel()
     var folder by mutableStateOf(state.get<String>("folder"))
         private set
 
-    internal val studyPages = db.notes().studyPages()
-    internal val linkedPages = db.notes().linkedPages()
-    internal fun backlinks(id: String) = db.notes().backlinks(id)
+    internal val studyPages = db.notes().studyPages().inModel()
+    internal val linkedPages = db.notes().linkedPages().inModel()
+    internal fun backlinks(id: String) = db.notes().backlinks(id).inModel()
     internal var jump by mutableStateOf<Backlink?>(null)
-    internal val tabs = db.notes().tabs()
-    internal val bundles = db.notes().bundles()
+    internal val tabs = db.notes().tabs().inModel()
+    internal val bundles = db.notes().bundles().inModel()
     internal var paired by mutableStateOf(false)
     internal val links = LinkSession(this)
     private val children = androidx.lifecycle.ViewModelStore()
-    internal val partner by lazy {
+    private val partnerModel = lazy {
         val factory = androidx.lifecycle.viewmodel.viewModelFactory {
-            initializer { NotesModel(getApplication(), SavedStateHandle(), this@NotesModel) }
+            initializer { NotesModel(getApplication(), SavedStateHandle(), db, this@NotesModel) }
         }
         androidx.lifecycle.ViewModelProvider(children, factory)[NotesModel::class.java]
     }
+    internal val partner by partnerModel
 
     internal fun manage(member: Member? = null, remove: Boolean = false, new: Note? = null) =
         perform("묶음을 저장할 수 없습니다.") {
@@ -89,9 +109,16 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         if (parent == null) state["noteId"] = id
     }
 
+    private suspend fun <T> readFromScreen(query: () -> T): T {
+        val read = viewModelScope.async(Dispatchers.IO) { query() }
+        return try { read.await() } finally { read.cancel() }
+    }
+
+    internal suspend fun firstSheet(id: String) = readFromScreen { store.firstSheet(id) }
+
     internal suspend fun source(link: SourceLink): Sheet? {
         document?.sheets?.find { it.page.id == link.pageId }?.let { return it }
-        return withContext(Dispatchers.IO) {
+        return readFromScreen {
             db.runInTransaction<Sheet?> { db.notes().page(link.pageId)?.let(store::readSheet) }
         }
     }
@@ -276,7 +303,9 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     private fun releasePdf() {
         val pages = pdf ?: return
         pdf = null
-        viewModelScope.launch(Dispatchers.IO + NonCancellable) { pages.close() }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(Dispatchers.IO + NonCancellable) { pages.close() }
+        }
     }
 
     private fun runImport(message: String, action: suspend () -> Unit) {
@@ -745,11 +774,22 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     }
 
     override fun onCleared() {
-        viewModelScope.launch(NonCancellable + renderer.worker) { renderer.release() }
-        releasePdf()
         children.clear()
-        if (parent != null) return
-        store.clearUndoImages()
-        db.close()
+        val partnerCleanup = if (partnerModel.isInitialized()) partner.cleanup else null
+        // ViewModelStore.clear()가 이미 각 viewModelScope를 취소했다.
+        // 메인 스레드는 취소된 작업의 복귀에 필요하므로 여기서 차단하지 않는다.
+        cleanup = CoroutineScope(Dispatchers.IO).launch {
+            modelJob.join()
+            partnerCleanup?.join()
+            try {
+                withContext(renderer.worker) { renderer.release() }
+                pdf?.close()
+            } finally {
+                if (parent == null) {
+                    store.clearUndoImages()
+                    db.close()
+                }
+            }
+        }
     }
 }

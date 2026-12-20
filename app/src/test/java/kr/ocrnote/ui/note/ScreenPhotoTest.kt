@@ -11,22 +11,37 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.room.Room
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kr.ocrnote.data.*
 import kr.ocrnote.pdf.openBookPdf
 import kr.ocrnote.pdf.cacheText
 import kr.ocrnote.pdf.cachedRows
 import kr.ocrnote.core.note.LineStyle
 import kr.ocrnote.ui.theme.OcrNoteTheme
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -427,8 +442,11 @@ class ScreenPhotoTest {
         ui.waitUntil(10000) { ui.onAllNodesWithText("5/9").fetchSemanticsNodes().isNotEmpty() }
     }
     @get:Rule val ui = createComposeRule()
+    private val models = ViewModelStore()
+    private val mounted = mutableStateOf(true)
     private val rotate = mutableStateOf(false)
     private val dark = mutableStateOf(false)
+    private lateinit var db: NoteDatabase
     private lateinit var model: NotesModel
     private lateinit var host: android.view.View
 
@@ -447,9 +465,19 @@ class ScreenPhotoTest {
     }
 
     private fun start() {
+        val app = RuntimeEnvironment.getApplication()
+        // Robolectric은 테스트 메서드마다 새 임시 폴더에 앱 데이터를 만든다.
+        val root = RuntimeEnvironment.getTempDirectory().basePath
+        val database = "photo-${java.util.UUID.randomUUID()}.db"
+        check(listOf(app.filesDir, app.cacheDir, app.getDatabasePath(database)).all { it.toPath().startsWith(root) })
+        db = Room.databaseBuilder(app, NoteDatabase::class.java, database).build()
+        val factory = viewModelFactory {
+            initializer { NotesModel(app, SavedStateHandle(), db) }
+        }
+        model = ViewModelProvider(models, factory)[NotesModel::class.java]
         ui.setContent {
+            if (!mounted.value) return@setContent
             OcrNoteTheme(dark.value) {
-                model = viewModel()
                 host = androidx.compose.ui.platform.LocalView.current
                 val config = androidx.compose.ui.platform.LocalConfiguration.current
                 val screen = if (!rotate.value) config else android.content.res.Configuration(config).apply {
@@ -462,6 +490,52 @@ class ScreenPhotoTest {
                 }
             }
         }
+    }
+
+    @After
+    fun tearDown() {
+        if (!::model.isInitialized) return
+        try {
+            mounted.value = false
+            ui.waitForIdle()
+        } finally {
+            models.clear()
+            // 취소된 IO 작업도 메인 루퍼에서 마무리될 수 있으므로 runBlocking으로 막지 않는다.
+            val mainLooper = shadowOf(android.os.Looper.getMainLooper())
+            ui.waitUntil("모델 및 연결 공책 종료와 DB 닫기", 10000) {
+                mainLooper.idle()
+                model.cleanup.isCompleted
+            }
+            check(!model.cleanup.isCancelled && !db.isOpen)
+        }
+    }
+
+    @Test
+    fun roomQueriesStopWithScreenAndDatabaseWaitsForPartner() {
+        start()
+        val rootJob = model.viewModelScope.coroutineContext.job
+        ui.waitUntil(10000) { db.isOpen && rootJob.children.any() }
+        mounted.value = false
+        ui.waitForIdle()
+        ui.waitUntil("서재 화면의 Room 구독 종료", 10000) { rootJob.children.none() }
+
+        // 연결 공책에 취소 후에도 마무리해야 하는 저장 작업이 남은 상황을 재현한다.
+        val release = CompletableDeferred<Unit>()
+        val pending = model.partner.viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { release.await() }
+            }
+        }
+        try {
+            models.clear()
+            check(rootJob.isCancelled && pending.isCancelled && !pending.isCompleted)
+            check(db.isOpen && !model.cleanup.isCompleted)
+        } finally {
+            release.complete(Unit)
+        }
+        // @After에서 공책 작업과 DB 종료가 모두 끝났는지 검사한다.
     }
 
     @Test
