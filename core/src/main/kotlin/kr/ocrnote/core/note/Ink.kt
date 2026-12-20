@@ -177,3 +177,9 @@ fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius:
     if (part.size >= 2) parts.add(ink.copy(samples = part))
     return parts
 }
+
+fun InkPoints.hitsTape(point: InkPoint, width: Float): Boolean =
+    eraseInk(this, width, point, point, 0.1f, whole = true) != null
+
+fun marginStep(total: Float, margin: Float): Float =
+    minOf((total - margin) / 4, (total - margin * 2).coerceAtLeast(0f))

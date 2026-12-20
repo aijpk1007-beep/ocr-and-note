@@ -20,7 +20,7 @@ import java.io.File
 import java.io.OutputStream
 import kotlin.math.hypot
 
-internal data class PdfOptions(val hidden: Boolean = false, val paper: Boolean = true)
+internal data class PdfOptions(val hidden: Boolean = false, val paper: Boolean = true, val tape: Boolean = true)
 
 internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOptions,
     image: (String) -> File, output: OutputStream, checkpoint: (Int) -> Unit = {}) {
@@ -51,7 +51,10 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
                                 source = context.openBookPdf(pdfFile(context.filesDir, id))
                                 last = id
                             }
+                            saveGraphicsState()
+                            transform(Matrix(1f, 0f, 0f, 1f, 0f, page.bottomMargin))
                             background(checkNotNull(source), checkNotNull(page.pdfPage), importer)
+                            restoreGraphicsState()
                         }
                         // Match the editor's top-left origin. Flip text and pictures back locally.
                         transform(Matrix(1f, 0f, 0f, -1f, 0f, page.height))
@@ -78,6 +81,7 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
                                 }
                             }
                         }
+                        if (options.tape) sheet.tapes(options.hidden).forEach(::draw)
                     }
                 }
             }

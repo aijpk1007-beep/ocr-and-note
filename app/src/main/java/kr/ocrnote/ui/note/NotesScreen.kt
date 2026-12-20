@@ -167,7 +167,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 model.picked = null
                 if (model.writable()) model.importing = ImportStep.Sources
             }
-            ToolChoice(Icons.Default.Layers, "층", enabled) {
+            ToolChoice(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null) {
                 focus.clearFocus()
                 model.ink.exitSpecial()
                 model.picked = null
@@ -179,6 +179,15 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 model.addPage()
             }
             ToolChoice(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled) { book() }
+            ToolChoice(Icons.Default.VisibilityOff, "가리개", enabled,
+                selected == null && !ink.erasing && !ink.shapes && !ink.lasso && ink.brush.tool == InkTool.TAPE) {
+                focus.clearFocus()
+                model.clearSelection()
+                ink.shapePanel = false
+                ink.selectionOption = null
+                ink.choose(InkTool.TAPE)
+            }
+            PracticeTools(model, doc.sheets[model.current])
         }
     }
     val header: @Composable RowScope.(Boolean) -> Unit = { wide ->
@@ -402,7 +411,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
             val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
             val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else
                 sheet.elements.find { it.id == model.selected }?.let { Picked(elements = listOf(it)) }
-            ink.Content(this, sheet, scale, picked ?: single) { e ->
+            ink.Content(this, model, sheet, scale, picked ?: single) { e ->
                 PaperElement(e, page, scale, model, preview, ink)
             }
         }

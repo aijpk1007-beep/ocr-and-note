@@ -45,7 +45,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     private val db: NoteDatabase, private val parent: NotesModel?) : AndroidViewModel(app) {
     constructor(app: Application, state: SavedStateHandle) : this(
         app, state, Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db")
-            .addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration)
+            .addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration, PracticeMigration)
             .build()
     )
     internal constructor(app: Application, state: SavedStateHandle, db: NoteDatabase) : this(app, state, db, null)
@@ -206,8 +206,16 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     internal var editing by mutableStateOf<TextEdit?>(null)
     var selected by mutableStateOf<String?>(null)
     internal val views = app.getSharedPreferences("pageViews", 0)
+    // Practice state belongs to the page, even after switching notebooks.
+    internal val openedTapes = mutableStateMapOf<String, Boolean>()
+    internal var tapeMenu by mutableStateOf<Pair<String, Stroke>?>(null)
+    internal val comparing = mutableStateMapOf<String, Boolean>()
+
     var wholePage by mutableStateOf(false)
     private fun restoreView(doc: Document?, target: String? = null) {
+        openedTapes.clear()
+        comparing.clear()
+        tapeMenu = null
         val id = doc?.note?.id
         val page = target ?: views.getString("$id.page", null)
         current = doc?.sheets?.indexOfFirst { it.page.id == page }?.coerceAtLeast(0) ?: 0
@@ -379,6 +387,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     internal fun replaceElement(pageId: String, before: Element, after: Element?, cut: Boolean = false) {
         val doc = document ?: return
         val sheet = doc.sheets.find { it.page.id == pageId } ?: return
+        if (sheet.page.retryFrom != null && (before.layerId != sheet.activeId || (after != null && after.layerId != sheet.activeId))) return
         if (before !in sheet.elements || before == after) return
         val source = Picked(elements = listOf(before))
         if (cut) clipboard = source
@@ -410,6 +419,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         val doc = checkNotNull(document)
         val index = doc.sheets.indexOfFirst { image in it.elements }
         val sheet = doc.sheets[index]
+        if (sheet.page.retryFrom != null && image.layerId != sheet.activeId) return@runImport
         val text = result.texts.joinToString("\n")
         val box = image.box.textBelow(text)
         if (box.y + box.h <= sheet.page.height) {
@@ -659,6 +669,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         val sheet = if (paste) doc.sheets[current] else selectionSheet() ?: return
         if (!writable(sheet)) return
         val layer = destination ?: sheet.activeId
+        if (sheet.page.retryFrom != null && layer != sheet.activeId) return
         val before = if (paste) Picked() else picked?.items ?: return
         if (before == items || sheet.layers.none { it.id == layer }) return
         val edit = Edit.Group(sheet.page.id, sheet.activeId, before, items, layer)
@@ -679,7 +690,70 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         replaceSelection(copy.transfer(sheet, sheet.activeId, true), paste = true)
     }
 
+    internal fun changeTape(pageId: String, tape: Stroke, color: Int?) {
+        val doc = document ?: return
+        val sheet = doc.sheets.find { it.page.id == pageId } ?: return
+        if (busy || tape !in sheet.strokes || (sheet.page.retryFrom != null && tape.layerId != sheet.activeId)) return
+        val edit = Edit.Ink(pageId, tape.layerId, listOf(tape), listOfNotNull(color?.let { tape.copy(color = it) }))
+        history.record(edit)
+        openedTapes.remove(tape.id)
+        replaceSheet(doc, edit.apply(sheet, false))
+    }
+
+    internal fun retry(hide: Set<String>) {
+        val doc = document ?: return
+        val sheet = doc.sheets[current]
+        if (busy || sheet.page.retryFrom != null) return
+        val temporary = Layer(pageId = sheet.page.id, position = sheet.layers.size, name = "임시 풀이")
+        clearSelection()
+        replaceSheet(doc, sheet.copy(page = sheet.page.copy(retryFrom = sheet.activeId),
+            layers = sheet.layers.map {
+                if (it.visible && it.id in hide) it.copy(visible = false, hiddenForRetry = true) else it
+            } + temporary, activeId = temporary.id))
+    }
+
+    internal fun finishRetry(keep: Boolean) {
+        val doc = document ?: return
+        val sheet = doc.sheets[current]
+        val original = sheet.page.retryFrom ?: return
+        if (busy) return
+        comparing.remove(sheet.page.id)
+        val next = if (keep) sheet else sheet.removeLayer(sheet.activeId, false)
+        val restored = next.layers.map {
+            when {
+                it.hiddenForRetry -> it.copy(visible = true, hiddenForRetry = false)
+                it.id == sheet.activeId -> it.copy(name = "새 풀이")
+                else -> it
+            }
+        }
+        clearSelection()
+        if (!keep) history.forget { it.layerId == sheet.activeId }
+        replaceSheet(doc, next.copy(page = sheet.page.copy(retryFrom = null), layers = restored,
+            activeId = if (keep) sheet.activeId else original))
+    }
+
+    internal fun insertBlank(after: Int, paper: Paper) {
+        val doc = document ?: return
+        val p = doc.sheets[after].page
+        val blank = Sheet(Page(noteId = doc.note.id, position = after + 1, paper = paper,
+            width = p.width - p.rightMargin, height = p.height - p.bottomMargin))
+        updatePages(doc, doc.sheets.toMutableList().apply { add(after + 1, blank) })
+        scrollTo = after + 1
+    }
+
+    internal fun extend(right: Boolean) {
+        val doc = document ?: return
+        val sheet = doc.sheets[current]
+        val p = sheet.page
+        if (p.pdfId == null || busy) return
+        val dx = if (right) marginStep(p.width, p.rightMargin) else 0f
+        val dy = if (right) 0f else marginStep(p.height, p.bottomMargin)
+        replaceSheet(doc, sheet.copy(page = p.copy(width = p.width + dx, height = p.height + dy,
+            rightMargin = p.rightMargin + dx, bottomMargin = p.bottomMargin + dy)))
+    }
+
     internal fun layers(next: Sheet) {
+        if (next.page.retryFrom != null) return
         val doc = document ?: return
         val old = doc.sheets.first { it.page.id == next.page.id }
         val removed = old.layers.map { it.id } - next.layers.map { it.id }.toSet()
@@ -707,9 +781,13 @@ class NotesModel private constructor(app: Application, private val state: SavedS
 
     internal fun replay(undo: Boolean) {
         val doc = document ?: return
-        val step = history.take(undo) ?: return
+        val step = history.peek(undo) ?: return
         val index = doc.sheets.indexOfFirst { it.page.id == step.pageId }
-        if (index < 0) return
+        val target = doc.sheets.getOrNull(index) ?: return
+        val active = doc.sheets[current]
+        if (active.page.retryFrom != null && step.layerId != active.activeId) return
+        if (target.page.retryFrom != null && step.layerId != target.activeId) return
+        history.take(undo)
         clearSelection()
         if (current != index) scrollTo = index
         replaceSheet(doc, step.apply(doc.sheets[index], undo))
@@ -726,6 +804,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         if (busy || importing != null) return
         val sheet = doc.sheets.find { page -> page.elements.any { it.id == id } } ?: return
         val old = sheet.elements.first { it.id == id }
+        if (sheet.page.retryFrom != null && old.layerId != sheet.activeId) return
         if (sheet.layers.none { it.id == old.layerId && it.visible }) return
         val next = transform(old)
         if (next == null && old.link != null) return replaceElement(sheet.page.id, old, null)

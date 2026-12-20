@@ -21,15 +21,17 @@ internal data class Brush(
 }
 
 private fun SharedPreferences.readBrush(key: String, default: Brush): Brush = Brush(
+    if (getBoolean("$key.tape", default.tool == InkTool.TAPE)) InkTool.TAPE else
     if (getBoolean("$key.marker", default.tool == InkTool.HIGHLIGHTER)) InkTool.HIGHLIGHTER else InkTool.PEN,
     getInt("$key.color", default.color), getInt("$key.size", default.size).coerceIn(0, 4),
-    getInt("$key.pressure", 50), getInt("$key.smoothing", 20),
+    getInt("$key.pressure", default.sensitivity), getInt("$key.smoothing", 20),
     LineStyle.entries.firstOrNull { it.name == getString("$key.style", null) } ?: LineStyle.SOLID,
     MarkerMode.entries.firstOrNull { it.name == getString("$key.mode", null) } ?: MarkerMode.FIT,
 )
 
 private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
     putBoolean("$key.marker", brush.tool == InkTool.HIGHLIGHTER)
+        .putBoolean("$key.tape", brush.tool == InkTool.TAPE)
         .putInt("$key.color", brush.color).putInt("$key.size", brush.size)
         .putString("$key.style", brush.style.name).putString("$key.mode", brush.mode.name)
         .putInt("$key.pressure", brush.sensitivity).putInt("$key.smoothing", brush.smoothing)
@@ -80,7 +82,11 @@ internal class InkSettings(context: Context) {
         shapes = false
         lasso = false
         erasing = false
-        if (tool != brush.tool) applyBrush(prefs.readBrush(tool.name, if (tool == InkTool.PEN) Brush() else marker))
+        if (tool != brush.tool) applyBrush(prefs.readBrush(tool.name, when (tool) {
+            InkTool.PEN -> Brush()
+            InkTool.TAPE -> marker.copy(tool = tool, sensitivity = 0)
+            else -> marker
+        }))
     }
 
     fun applyBrush(next: Brush) {

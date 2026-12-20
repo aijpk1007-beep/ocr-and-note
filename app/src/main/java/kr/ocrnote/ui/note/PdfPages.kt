@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import android.graphics.Bitmap
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Add
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -111,7 +112,13 @@ internal fun BoxScope.PdfBackground(page: Page, width: Dp, preview: Boolean, mod
             failed = true
         }
     }
-    bitmap?.let { Image(it.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds) }
+    val originalWidth = page.width - page.rightMargin
+    val originalHeight = page.height - page.bottomMargin
+    bitmap?.let {
+        Image(it.asImageBitmap(), null, Modifier.size(
+            width * (originalWidth / page.width), width * (originalHeight / page.width)),
+            contentScale = ContentScale.FillBounds)
+    }
         ?: Muted(if (failed) "PDF를 열 수 없어요" else "불러오는 중")
     if (!preview) {
         val fitting = model.ink.needsRows
@@ -127,7 +134,7 @@ internal fun BoxScope.PdfBackground(page: Page, width: Dp, preview: Boolean, mod
             value = rows.isNotEmpty()
         }
         if (text == false && fitting) {
-            ImageRows(model, ink, page.id, "pdf:${page.pdfId}:${page.pdfPage}", 0f, 0f, page.width, page.height) {
+            ImageRows(model, ink, page.id, "pdf:${page.pdfId}:${page.pdfPage}", 0f, 0f, originalWidth, originalHeight) {
                 withContext(renderer.worker) {
                     renderer.render(pdfFile(context.filesDir, page.pdfId!!), page.pdfPage!!, 1920)
                 }
@@ -219,6 +226,8 @@ internal fun PageBrowser(doc: Document, model: NotesModel, dismiss: () -> Unit) 
 @Composable
 private fun PageGrid(doc: Document, model: NotesModel, columns: Int, previewHeight: Dp, jump: (Int) -> Unit) {
     val grid = rememberLazyGridState(model.current)
+    var after by remember { mutableStateOf<Int?>(null) }
+    after?.let { index -> BlankDialog(model, index, { after = null }) { jump(index + 1) } }
     var deleting by remember { mutableStateOf<Page?>(null) }
     deleting?.let { page ->
         ConfirmDelete("${page.position + 1}쪽과 이 쪽의 필기를 삭제할까요?", { deleting = null }) {
@@ -262,10 +271,22 @@ private fun PageGrid(doc: Document, model: NotesModel, columns: Int, previewHeig
                         val width = minOf(maxWidth, previewHeight * (page.width / page.height))
                         PaperSheet(doc.sheets[i], model, width, preview = true)
                     }
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Muted("${i+1}쪽", Modifier.weight(1f))
-                        ToolIcon(androidx.compose.material.icons.Icons.Default.Delete, "${i+1}쪽 삭제",
-                            doc.sheets.size > 1 && !model.busy) { deleting = doc.sheets[i].page }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val compact = maxWidth < 132.dp
+                        val stack = maxWidth < 96.dp
+                        val actions: @Composable () -> Unit = {
+                            ToolIcon(androidx.compose.material.icons.Icons.Default.Add,
+                                "${i+1}쪽 뒤에 빈 쪽 끼우기", !model.busy) { after = i }
+                            ToolIcon(androidx.compose.material.icons.Icons.Default.Delete, "${i+1}쪽 삭제",
+                                doc.sheets.size > 1 && !model.busy) { deleting = doc.sheets[i].page }
+                        }
+                        if (compact) Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                            Muted("${i+1}쪽")
+                            if (stack) actions() else Row { actions() }
+                        } else Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Muted("${i+1}쪽", Modifier.weight(1f))
+                            actions()
+                        }
                     }
                 }
             }
@@ -273,7 +294,7 @@ private fun PageGrid(doc: Document, model: NotesModel, columns: Int, previewHeig
     }
 }
 
-internal val InkSettings.needsRows get() = brush.tool == InkTool.HIGHLIGHTER &&
+internal val InkSettings.needsRows get() = brush.tool != InkTool.PEN &&
     (brush.mode == MarkerMode.FIT || brush.mode == MarkerMode.UNDERLINE)
 
 @Composable
