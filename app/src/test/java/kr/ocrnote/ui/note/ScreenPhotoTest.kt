@@ -42,6 +42,75 @@ class ScreenPhotoTest {
     @Test @Config(sdk=[35])
     fun linksPhone() = links("phone")
 
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-xhdpi")
+    fun a4Landscape() = a4("land")
+
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-xhdpi")
+    fun a4Portrait() = a4("port")
+
+    @Test fun a4Phone() = a4("phone")
+
+    private fun a4(device: String) {
+        start()
+        val note = Note(title = "A4 공책", paper = Paper.LINED)
+        val sheet = note.sheet(0)
+        val page = ui.onNodeWithTag(sheet.page.id)
+        ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet))) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && page.isDisplayed() }
+        val bounds = page.fetchSemanticsNode().boundsInRoot
+        check(bounds.width >= ui.onRoot().fetchSemanticsNode().boundsInRoot.width * .97f)
+        photos("a4-$device", note.title)
+        if (device == "land") {
+            val pen = ui.onNodeWithContentDescription("펜")
+            pen.performClick()
+            photos("a4-panel", "손떨림 보정 20%")
+            val point = bounds.centerRight - Offset(100f, 0f)
+            stylus(point, point - Offset(90f, 0f))
+            fun empty() = ui.runOnIdle {
+                check(!model.ink.panel && !model.history.canUndo && model.document!!.sheets.single().strokes.isEmpty())
+            }
+            empty()
+            ui.runOnIdle { model.ink.useFinger(true) }
+            pen.performClick()
+            ui.onRoot().performTouchInput { swipe(point, point - Offset(120f, 0f)) }
+            empty()
+            stylus(point)
+            ui.runOnIdle { check(model.document!!.sheets.single().strokes.size == 1 && model.history.canUndo) }
+            ui.onNodeWithContentDescription("더보기").performClick()
+            ui.onNodeWithText("쪽 전체 보기").performClick()
+            ui.waitUntil(10000) { page.fetchSemanticsNode().boundsInRoot.width < bounds.width * .6f }
+            photos("a4-whole", note.title)
+            ui.runOnIdle { model.close() }
+            ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.document == null }
+            ui.runOnIdle { model.open(note.id) }
+            ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && page.isDisplayed() }
+            check(model.wholePage && page.fetchSemanticsNode().boundsInRoot.width < bounds.width * .6f)
+            ui.onNodeWithContentDescription("더보기").performClick()
+            ui.onNodeWithText("너비 맞춤").performClick()
+            ui.waitUntil(10000) { page.fetchSemanticsNode().boundsInRoot.width == bounds.width }
+        }
+    }
+
+    @Test fun reopenZoomedNotebook() {
+        start()
+        val note = Note(title = "읽던 위치")
+        val sheets = List(3) { note.sheet(it) }
+        val page = ui.onNodeWithTag(sheets[1].page.id)
+        ui.runOnIdle { model.open(newBook = Document(note, sheets)) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.document != null }
+        ui.runOnIdle { model.zoom = 2f; model.scrollTo = 1 }
+        ui.waitUntil(15000) { ui.waitForIdle(); model.current == 1 && model.scrollTo == null && page.isDisplayed() }
+        ui.onRoot().performTouchInput { swipe(center, center - Offset(0f, 460f), durationMillis = 1000) }
+        ui.waitForIdle()
+        val before = page.fetchSemanticsNode().positionInRoot
+        check(before.y < 0f)
+        ui.runOnIdle { model.close() }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.document == null }
+        ui.runOnIdle { model.open(note.id) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.current == 1 && page.isDisplayed() }
+        check(model.zoom == 2f && page.fetchSemanticsNode().positionInRoot == before)
+    }
+
     private fun links(device: String) {
         openTextbook()
         val page = model.document!!.sheets.first().page
@@ -428,7 +497,7 @@ class ScreenPhotoTest {
         ui.runOnIdle { check(model.zoom > 1f) }
         photos("zoom", "저장됨")
         ui.onNodeWithContentDescription("더보기").performClick()
-        ui.onNodeWithText("쪽 너비에 맞추기").performClick()
+        ui.onNodeWithText("너비 맞춤").performClick()
         ui.waitForIdle()
         fun picture() = checkNotNull(model.document).sheets.first().elements.last()
         val before = ui.runOnIdle { picture() }
@@ -722,13 +791,20 @@ class ScreenPhotoTest {
             val o = origin()
             stylus(o + Offset(x.toFloat(), y.toFloat()), o + Offset(x2.toFloat(), y2.toFloat()))
         }
+        stylus(origin() + Offset(50f, 80f))
         drag(10, 100, 202, 230)
+        icon("도형")
         choose("화살표")
+        stylus(origin() + Offset(50f, 80f))
         drag(235, 165, 344, 165)
+        icon("도형")
         choose("타원")
         ui.onNode(isToggleable()).performClick()
+        stylus(origin() + Offset(50f, 80f))
         drag(375, 91, 525, 241)
+        icon("도형")
         choose("삼각형")
+        stylus(origin() + Offset(50f, 80f))
         drag(125, 320, 340, 480)
         ui.runOnIdle { check(current().strokes.size == 4 && current().strokes.all { it.tool == InkTool.SHAPE }) }
         icon("펜")

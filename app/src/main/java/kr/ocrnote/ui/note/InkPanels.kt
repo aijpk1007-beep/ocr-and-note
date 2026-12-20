@@ -27,6 +27,8 @@ internal fun InkTools(model: NotesModel, enabled: Boolean) {
     val settings = model.ink
     val focus = LocalFocusManager.current
     fun select(tool: InkTool?) {
+        settings.shapePanel = false
+        settings.selectionOption = null
         focus.clearFocus()
         model.clearSelection()
         if (tool == null) {
@@ -57,6 +59,7 @@ internal fun InkTools(model: NotesModel, enabled: Boolean) {
         select(InkTool.PEN)
         settings.panel = false
         settings.shapes = true
+        settings.shapePanel = true
     }
 }
 

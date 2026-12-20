@@ -3,6 +3,7 @@ package kr.ocrnote.ui.note
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.activity.compose.BackHandler
@@ -203,9 +204,27 @@ private fun Pane(model: NotesModel, note: Boolean, session: LinkSession) {
     Box(Modifier.fillMaxSize().pointerInput(model) {
         awaitEachGesture {
             awaitFirstDown(false,PointerEventPass.Initial)
-            session.activeNote = note
+            if (!model.ink.panel && !model.ink.shapePanel && model.ink.selectionOption == null) session.activeNote = note
         }
-    }) { Pages(doc,model) }
+    }) {
+        key(doc.note.id) { Pages(doc, model) }
+        val ink = model.ink
+        // A sibling intercepts the entire hit path, including pen handlers on the Initial pass.
+        if (ink.panel || ink.shapePanel || ink.selectionOption != null) {
+            Box(Modifier.matchParentSize().pointerInput(ink) {
+                awaitEachGesture {
+                    awaitFirstDown(false, PointerEventPass.Initial).consume()
+                    ink.panel = false
+                    ink.shapePanel = false
+                    ink.selectionOption = null
+                }
+            })
+        }
+        if (ink.panel && session.activeNote == note) {
+            BrushPanel(ink, Modifier.align(Alignment.TopCenter).shadow(4.dp)
+                .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(false) } })
+        }
+    }
 }
 
 @Composable

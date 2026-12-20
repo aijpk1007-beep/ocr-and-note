@@ -78,9 +78,8 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         val next = withContext(Dispatchers.IO) { id?.let(store::load) }
         clearSelection()
         editing = null
-        zoom = 1f
-        current = next?.sheets?.indexOfFirst { it.page.id == page }?.coerceAtLeast(0) ?: 0
-        scrollTo = current
+        restoreView(next, page)
+        scrollTo = current.takeIf { page != null }
         saved = next
         document = next
         if (parent == null) state["noteId"] = id
@@ -175,6 +174,16 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     internal class TextEdit(val id: String, val position: androidx.compose.ui.geometry.Offset? = null)
     internal var editing by mutableStateOf<TextEdit?>(null)
     var selected by mutableStateOf<String?>(null)
+    internal val views = app.getSharedPreferences("pageViews", 0)
+    var wholePage by mutableStateOf(false)
+    private fun restoreView(doc: Document?, target: String? = null) {
+        val id = doc?.note?.id
+        val page = target ?: views.getString("$id.page", null)
+        current = doc?.sheets?.indexOfFirst { it.page.id == page }?.coerceAtLeast(0) ?: 0
+        zoom = views.getFloat("$id.zoom", 1f)
+        wholePage = views.getBoolean("$id.whole", false)
+    }
+
     var zoom by mutableFloatStateOf(1f)
     var scrollTo by mutableStateOf<Int?>(null)
     internal var importing by mutableStateOf<ImportStep?>(null)
@@ -463,6 +472,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
             else store.load(id)
         } ?: return@perform
         state["noteId"] = loaded.note.id
+        restoreView(loaded)
         saved = loaded
         document = saved
     }
@@ -690,6 +700,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         viewModelScope.launch(renderer.worker) { renderer.release() }
         current = 0
         selected = null
+        wholePage = false
         zoom = 1f
         scrollTo = null
         saved = null

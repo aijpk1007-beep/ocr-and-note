@@ -41,7 +41,7 @@ internal fun ShapeTools(settings: InkSettings) {
     }
 }
 
-private enum class Option { COLOR, WIDTH, LAYER }
+internal enum class SelectionOption { COLOR, WIDTH, LAYER }
 
 @Composable
 internal fun SelectionTools(model: NotesModel) {
@@ -49,25 +49,26 @@ internal fun SelectionTools(model: NotesModel) {
     val sheet = model.selectionSheet()
     val items = selection?.items
     val ink = items?.strokes.orEmpty()
-    var option by remember(selection?.pageId) { mutableStateOf<Option?>(null) }
+    var option by model.ink::selectionOption
+    LaunchedEffect(selection?.pageId) { option = null }
     var deleting by remember { mutableStateOf(false) }
     if (deleting) ConfirmDelete("선택한 항목을 삭제할까요?", { deleting = false }) {
         deleting = false
         model.replaceSelection(Picked())
     }
-    fun toggle(value: Option) { option = if (option == value) null else value }
+    fun toggle(value: SelectionOption) { option = if (option == value) null else value }
     Panel(Modifier.fillMaxWidth()) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     if (items != null && sheet != null) {
-                        SmallAction("색", ink.isNotEmpty()) { toggle(Option.COLOR) }
-                        SmallAction("굵기", ink.isNotEmpty()) { toggle(Option.WIDTH) }
+                        SmallAction("색", ink.isNotEmpty()) { toggle(SelectionOption.COLOR) }
+                        SmallAction("굵기", ink.isNotEmpty()) { toggle(SelectionOption.WIDTH) }
                         SmallAction("복사") { model.copyPicked(false) }
                         SmallAction("잘라내기") { model.copyPicked(true) }
                         SmallAction("붙여넣기", model.clipboard != null, model::paste)
                         SmallAction("삭제") { deleting = true }
-                        SmallAction("다른 층으로 옮기기", sheet.layers.size > 1) { toggle(Option.LAYER) }
+                        SmallAction("다른 층으로 옮기기", sheet.layers.size > 1) { toggle(SelectionOption.LAYER) }
                     } else {
                         Muted("현재 층에서 둘러서 선택", Modifier.padding(horizontal = 12.dp))
                         SmallAction("붙여넣기", model.clipboard != null, model::paste)
@@ -79,10 +80,10 @@ internal fun SelectionTools(model: NotesModel) {
                 }
             }
             if (items != null && sheet != null) when (option) {
-                Option.COLOR -> Colors(model.ink, PaperColors.palette, ink.map { it.color }.distinct().singleOrNull()) { color ->
+                SelectionOption.COLOR -> Colors(model.ink, PaperColors.palette, ink.map { it.color }.distinct().singleOrNull()) { color ->
                     model.replaceSelection(items.copy(strokes = ink.map { it.copy(color = color) }))
                 }
-                Option.WIDTH -> Row(Modifier.horizontalScroll(rememberScrollState())) {
+                SelectionOption.WIDTH -> Row(Modifier.horizontalScroll(rememberScrollState())) {
                     repeat(5) { size ->
                         SmallAction("${size + 1}단계") {
                             model.replaceSelection(items.copy(strokes = ink.map {
@@ -92,7 +93,7 @@ internal fun SelectionTools(model: NotesModel) {
                         }
                     }
                 }
-                Option.LAYER -> Row(Modifier.horizontalScroll(rememberScrollState())) {
+                SelectionOption.LAYER -> Row(Modifier.horizontalScroll(rememberScrollState())) {
                     for (layer in sheet.layers.filter { it.id != sheet.activeId }) {
                         SmallAction(layer.name + if (layer.visible) "" else " (숨김)") {
                             model.replaceSelection(items.transfer(sheet, layer.id, false), layer.id)

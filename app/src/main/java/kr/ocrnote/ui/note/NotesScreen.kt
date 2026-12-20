@@ -141,7 +141,12 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, men
                         root.links.pair(root, !root.paired)
                     }, enabled = enabled)
                 }
-                DropdownMenuItem({ Text("쪽 너비에 맞추기") }, { model.scrollTo = model.current; model.zoom = 1f; more = false })
+                DropdownMenuItem({ Text(if (model.wholePage || model.zoom != 1f) "너비 맞춤" else "쪽 전체 보기") }, {
+                    model.wholePage = !model.wholePage && model.zoom == 1f
+                    model.scrollTo = model.current
+                    model.zoom = 1f
+                    more = false
+                })
                 for (label in listOf(EXPORT, PRINT)) DropdownMenuItem({ Text(label) }, {
                     more = false
                     model.export.open(doc.note.id, label == PRINT, doc, model.current)
@@ -201,14 +206,33 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, men
         }
         Muted("${model.current + 1}/${doc.sheets.size}", Modifier.clickable { showPages = true }.padding(horizontal = 8.dp))
     }
-    if (model.ink.shapes) ShapeTools(model.ink)
+    if (model.ink.shapePanel) ShapeTools(model.ink)
     if (model.ink.lasso) SelectionTools(model)
 }
 
 @Composable
 internal fun Pages(doc: Document, model: NotesModel) {
-    val list = androidx.compose.foundation.lazy.rememberLazyListState(model.current)
-    val horizontal = rememberScrollState()
+    val id = doc.note.id
+    val prefs = model.views
+    // A split layout can recreate both panes before the old panes are disposed.
+    // Use the live page in that case, applying saved offsets only to their own page.
+    val restoreOffset = remember {
+        model.scrollTo == null && doc.sheets[model.current].page.id == prefs.getString("$id.page", null)
+    }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState(
+        model.current, if (restoreOffset) prefs.getInt("$id.y", 0) else 0)
+    val horizontal = rememberScrollState(if (restoreOffset) prefs.getInt("$id.x", 0) else 0)
+    val zoom by rememberUpdatedState(model.zoom)
+    val whole by rememberUpdatedState(model.wholePage)
+    val sheets by rememberUpdatedState(doc.sheets)
+    fun saveView() {
+        val page = sheets.getOrNull(list.firstVisibleItemIndex)?.page ?: return
+        prefs.edit().putString("$id.page", page.id).putInt("$id.y", list.firstVisibleItemScrollOffset)
+            .putInt("$id.x", horizontal.value).putFloat("$id.zoom", zoom).putBoolean("$id.whole", whole).apply()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { saveView() }
+    DisposableEffect(id) { onDispose { saveView() } }
+    val fit = remember { mutableFloatStateOf(1f) }
     LaunchedEffect(model.scrollTo) {
         model.scrollTo?.let { list.scrollToItem(it) }
         model.scrollTo = null
@@ -230,8 +254,9 @@ internal fun Pages(doc: Document, model: NotesModel) {
                     if (event.changes.any { it.isPen() }) {
                         event.changes.filterNot { it.isPen() }.forEach { it.consume() }
                     } else if (event.changes.count { it.pressed } >= 2) {
-                        val old = model.zoom
-                        model.zoom = (old * event.calculateZoom()).coerceIn(1f, 5f)
+                        val old = if (model.wholePage) fit.floatValue else model.zoom
+                        model.wholePage = false
+                        model.zoom = (old * event.calculateZoom()).coerceIn(if (old < 1f) minOf(old, fit.floatValue) else 1f, 5f)
                         val center = event.calculateCentroid(useCurrent = true)
                         val pan = event.calculatePan()
                         val factor = model.zoom / old - 1
@@ -242,9 +267,14 @@ internal fun Pages(doc: Document, model: NotesModel) {
                 } while (event.changes.any { it.pressed })
             }
         }) {
-        val width = (maxWidth - 24.dp) * model.zoom
+        val page = doc.sheets[model.current].page
+        val layout = pageFit(maxWidth.value, maxHeight.value, page.width, page.height)
+        SideEffect { fit.floatValue = layout.wholeZoom }
+        val width = layout.width.dp * (if (model.wholePage) layout.wholeZoom else model.zoom)
+        val margin = maxOf(3.dp, (maxWidth - width) / 2)
         Box(Modifier.horizontalScroll(horizontal)) {
-            LazyColumn(Modifier.width(width + 24.dp), state = list, contentPadding = PaddingValues(12.dp),
+            LazyColumn(Modifier.width(width + margin * 2), state = list,
+                horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(vertical = 3.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(doc.sheets, key = { it.page.id }) { sheet -> PaperSheet(sheet, model, width) }
             }
@@ -257,7 +287,7 @@ internal fun Pages(doc: Document, model: NotesModel) {
                 val factor = width / sheet.page.width
                 val top = with(LocalDensity.current) { (item.offset - info.viewportStartOffset).toDp() } + factor * e.y
                 val bottom = top + factor * e.h
-                val left = 12.dp + factor * e.x - with(LocalDensity.current) { horizontal.value.toDp() }
+                val left = margin + factor * e.x - with(LocalDensity.current) { horizontal.value.toDp() }
                 if (bottom < 0.dp || top > maxHeight || left > maxWidth || left + factor * e.w < 0.dp) continue
                 key(e.id) {
                     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -274,7 +304,6 @@ internal fun Pages(doc: Document, model: NotesModel) {
                 }
             }
         }
-        if (model.ink.panel && (LocalStudy.current?.activeNote == (LocalStudy.current?.root != model))) BrushPanel(model.ink, Modifier.align(Alignment.TopCenter).shadow(4.dp))
     }
 }
 
