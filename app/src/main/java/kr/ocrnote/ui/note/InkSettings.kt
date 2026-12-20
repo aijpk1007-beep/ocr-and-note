@@ -52,6 +52,8 @@ internal class InkSettings(context: Context) {
     val radius get() = listOf(5f, 12f, 24f)[eraserSize]
     var erasing by mutableStateOf(false)
     var panel by mutableStateOf(false)
+    var shapePanel by mutableStateOf(false)
+    var selectionOption by mutableStateOf<SelectionOption?>(null)
 
     var lasso by mutableStateOf(false)
     var shapes by mutableStateOf(false)
@@ -66,6 +68,8 @@ internal class InkSettings(context: Context) {
     }
 
     fun exitSpecial() {
+        shapePanel = false
+        selectionOption = null
         lasso = false
         shapes = false
         panel = false

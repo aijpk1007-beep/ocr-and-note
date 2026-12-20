@@ -1,8 +1,10 @@
 package kr.ocrnote.ui.note
 
+import android.view.MotionEvent
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.activity.compose.BackHandler
@@ -89,6 +91,54 @@ internal class LinkSession(val root: NotesModel) {
     }
 }
 
+internal fun InkSettings.closePanel() {
+    panel = false
+    shapePanel = false
+    selectionOption = null
+}
+
+// Track the pen over the toolbar and brush controls as well as both pages.
+internal class PanelInput(private val palmSize: Float, private val slop: Float) {
+    private var origin = Offset.Zero
+    private var penNear = false
+    private var lastPen = -1000L
+    var rejectFinger = false
+        private set
+
+    // A dialog can disappear before the pen-up or hover-exit event.
+    fun resetProximity() { penNear = false }
+
+    fun observe(event: MotionEvent) {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            rejectFinger = false
+            origin = Offset(event.x, event.y)
+        }
+        for (i in 0 until event.pointerCount) {
+            when (event.getToolType(i)) {
+                MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> {
+                    lastPen = event.eventTime
+                    penNear = action != MotionEvent.ACTION_HOVER_EXIT && action != MotionEvent.ACTION_CANCEL &&
+                        action != MotionEvent.ACTION_UP &&
+                        !(action == MotionEvent.ACTION_POINTER_UP && i == event.actionIndex)
+                    rejectFinger = true
+                }
+                MotionEvent.TOOL_TYPE_FINGER -> {
+                    // Android may send a hover exit just before switching input devices.
+                    if (penNear || event.eventTime - lastPen in 0..150L ||
+                        event.eventTime - event.downTime > 250L ||
+                        (Offset(event.getX(i), event.getY(i)) - origin).getDistance() > slop ||
+                        event.getTouchMajor(i) >= palmSize ||
+                        (0 until event.historySize).any { event.getHistoricalTouchMajor(i, it) >= palmSize }
+                    ) rejectFinger = true
+                }
+            }
+        }
+        if (action == MotionEvent.ACTION_CANCEL || event.pointerCount > 1) rejectFinger = true
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun StudyEditor(doc: Document, root: NotesModel) {
     val session = root.links
@@ -118,17 +168,20 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
         BackHandler { if (!root.busy && !partner.busy) root.close() }
     }
     val active = if (session.activeNote && other != null) partner else root
-    Box(Modifier.fillMaxSize()) {
+    val palmSize = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
+    val slop = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
+    val input = remember(palmSize, slop) { PanelInput(palmSize, slop) }
+    Box(Modifier.fillMaxSize().motionEventSpy(input::observe)) {
         Column {
             key(active) {
-                EditorTools(active.document!!,active,root) {
+                EditorTools(active.document!!, active, root, input) {
                     if (!session.exists) root.manage()
                     manage = true
                 }
             }
             CompositionLocalProvider(LocalStudy provides session) {
                 BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { session.origin = it.positionInRoot() }) {
-                    val book = @Composable { Pane(root, false, session) }
+                    val book = @Composable { Pane(root, false, session, input) }
                     val notes = @Composable {
                         Column {
                             Row(Modifier.horizontalScroll(rememberScrollState()).height(48.dp),
@@ -155,7 +208,7 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
                                     }
                                 }
                             }
-                            if (other != null) key(other.note.id) { Pane(partner,true,session) }
+                            if (other != null) key(other.note.id) { Pane(partner, true, session, input) }
                         }
                     }
                     if (!root.paired) book()
@@ -198,14 +251,37 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
 }
 
 @Composable
-private fun Pane(model: NotesModel, note: Boolean, session: LinkSession) {
+private fun Pane(model: NotesModel, note: Boolean, session: LinkSession, input: PanelInput) {
     val doc = model.document ?: return
     Box(Modifier.fillMaxSize().pointerInput(model) {
         awaitEachGesture {
             awaitFirstDown(false,PointerEventPass.Initial)
-            session.activeNote = note
+            if (!model.ink.panel && !model.ink.shapePanel && model.ink.selectionOption == null) session.activeNote = note
         }
-    }) { Pages(doc,model) }
+    }) {
+        key(doc.note.id) { Pages(doc, model) }
+        val ink = model.ink
+        // A sibling intercepts the entire hit path, including pen handlers on the Initial pass.
+        if (ink.panel || ink.shapePanel || ink.selectionOption != null) {
+            Box(Modifier.matchParentSize().pointerInput(ink, input) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val penDown = event.changes.any { it.isPen() && it.changedToDownIgnoreConsumed() }
+                        val fingerTap = event.changes.singleOrNull()?.let {
+                            it.type == PointerType.Touch && it.changedToUp() && !input.rejectFinger
+                        } == true
+                        event.changes.forEach { it.consume() }
+                        if (penDown || fingerTap) ink.closePanel()
+                    }
+                }
+            })
+        }
+        if (ink.panel && session.activeNote == note) {
+            BrushPanel(ink, Modifier.align(Alignment.TopCenter).shadow(4.dp)
+                .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(false) } })
+        }
+    }
 }
 
 @Composable

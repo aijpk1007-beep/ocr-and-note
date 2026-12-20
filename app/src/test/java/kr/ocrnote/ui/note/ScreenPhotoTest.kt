@@ -26,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -41,6 +42,85 @@ class ScreenPhotoTest {
 
     @Test @Config(sdk=[35])
     fun linksPhone() = links("phone")
+
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-xhdpi")
+    fun a4Landscape() = a4("land")
+
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-xhdpi")
+    fun a4Portrait() = a4("port")
+
+    @Test fun a4Phone() = a4("phone")
+
+    private fun a4(device: String) {
+        start()
+        val note = Note(title = "A4 공책", paper = Paper.LINED)
+        val sheet = note.sheet(0)
+        val page = ui.onNodeWithTag(sheet.page.id)
+        ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet))) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && page.isDisplayed() }
+        val bounds = page.fetchSemanticsNode().boundsInRoot
+        check(bounds.width >= ui.onRoot().fetchSemanticsNode().boundsInRoot.width * .97f)
+        photos("a4-$device", note.title)
+        if (device == "land") {
+            val pen = ui.onNodeWithContentDescription("펜")
+            pen.performClick()
+            photos("a4-panel", "손떨림 보정 20%")
+            val point = bounds.centerRight - Offset(100f, 0f)
+            stylus(point, point - Offset(90f, 0f))
+            fun empty(open: Boolean = false) = ui.runOnIdle {
+                check(model.ink.panel == open && !model.history.canUndo && model.document!!.sheets.single().strokes.isEmpty())
+            }
+            empty()
+            ui.runOnIdle { model.ink.useFinger(true) }
+            pen.performClick()
+            ui.onRoot().performTouchInput { swipe(point, point - Offset(120f, 0f)) }
+            empty(open = true)
+            ui.onRoot().performTouchInput { longClick(point) }
+            empty(open = true)
+            ui.mainClock.advanceTimeBy(500)
+            panelTouch(point, major = 180f)
+            empty(open = true)
+            panelTouch(point, hover = true)
+            empty(open = true)
+            ui.mainClock.advanceTimeBy(500)
+            ui.onRoot().performTouchInput { click(point) }
+            empty()
+            stylus(point)
+            ui.runOnIdle { check(model.document!!.sheets.single().strokes.size == 1 && model.history.canUndo) }
+            ui.onNodeWithContentDescription("더보기").performClick()
+            ui.onNodeWithText("쪽 전체 보기").performClick()
+            ui.waitUntil(10000) { page.fetchSemanticsNode().boundsInRoot.width < bounds.width * .6f }
+            photos("a4-whole", note.title)
+            ui.runOnIdle { model.close() }
+            ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.document == null }
+            ui.runOnIdle { model.open(note.id) }
+            ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && page.isDisplayed() }
+            check(model.wholePage && page.fetchSemanticsNode().boundsInRoot.width < bounds.width * .6f)
+            ui.onNodeWithContentDescription("더보기").performClick()
+            ui.onNodeWithText("너비 맞춤").performClick()
+            ui.waitUntil(10000) { page.fetchSemanticsNode().boundsInRoot.width == bounds.width }
+        }
+    }
+
+    @Test fun reopenZoomedNotebook() {
+        start()
+        val note = Note(title = "읽던 위치")
+        val sheets = List(3) { note.sheet(it) }
+        val page = ui.onNodeWithTag(sheets[1].page.id)
+        ui.runOnIdle { model.open(newBook = Document(note, sheets)) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.document != null }
+        ui.runOnIdle { model.zoom = 2f; model.scrollTo = 1 }
+        ui.waitUntil(15000) { ui.waitForIdle(); model.current == 1 && model.scrollTo == null && page.isDisplayed() }
+        ui.onRoot().performTouchInput { swipe(center, center - Offset(0f, 460f), durationMillis = 1000) }
+        ui.waitForIdle()
+        val before = page.fetchSemanticsNode().positionInRoot
+        check(before.y < 0f)
+        ui.runOnIdle { model.close() }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.document == null }
+        ui.runOnIdle { model.open(note.id) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.current == 1 && page.isDisplayed() }
+        check(model.zoom == 2f && page.fetchSemanticsNode().positionInRoot == before)
+    }
 
     private fun links(device: String) {
         openTextbook()
@@ -386,7 +466,16 @@ class ScreenPhotoTest {
             ui.onNodeWithText(label).performClick()
         }
         view("첫 쪽으로 보기")
-        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
+        // 최근과 모든 공책에서 첫 쪽 조회와 그림 디코딩이 각각 끝나야 한다.
+        val previews = ui.onAllNodes(hasText(note.title) and hasContentDescription("사진"))
+        val mainLooper = shadowOf(android.os.Looper.getMainLooper())
+        ui.waitUntil(10000) {
+            // IO 결과를 메인 스레드에 반영하고 다음 프레임에서 재구성한다.
+            mainLooper.idle()
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            previews.fetchSemanticsNodes().size == 2
+        }
         photos("pages", "최근")
         view("목록")
         photos("list", "모든 공책")
@@ -428,7 +517,7 @@ class ScreenPhotoTest {
         ui.runOnIdle { check(model.zoom > 1f) }
         photos("zoom", "저장됨")
         ui.onNodeWithContentDescription("더보기").performClick()
-        ui.onNodeWithText("쪽 너비에 맞추기").performClick()
+        ui.onNodeWithText("너비 맞춤").performClick()
         ui.waitForIdle()
         fun picture() = checkNotNull(model.document).sheets.first().elements.last()
         val before = ui.runOnIdle { picture() }
@@ -453,6 +542,32 @@ class ScreenPhotoTest {
         ui.onNodeWithContentDescription("글상자").performClick()
         ui.onNode(isFocused() and hasSetTextAction()).performTextInput("새 쪽")
         ui.runOnIdle { check(model.document!!.sheets.last().elements.single().text == "새 쪽") }
+    }
+
+    private fun panelTouch(point: Offset, major: Float = 20f, hover: Boolean = false, target: android.view.View = host) {
+        ui.runOnIdle {
+            val start = android.os.SystemClock.uptimeMillis()
+            fun send(action: Int, pen: Boolean, delay: Long) {
+                val properties = MotionEvent.PointerProperties().apply {
+                    id = 0
+                    toolType = if (pen) MotionEvent.TOOL_TYPE_STYLUS else MotionEvent.TOOL_TYPE_FINGER
+                }
+                val coords = MotionEvent.PointerCoords().apply {
+                    x = point.x
+                    y = point.y
+                    touchMajor = major
+                }
+                val source = if (pen) android.view.InputDevice.SOURCE_STYLUS else android.view.InputDevice.SOURCE_TOUCHSCREEN
+                val event = MotionEvent.obtain(start, start + delay, action, 1, arrayOf(properties),
+                    arrayOf(coords), 0, 0, 1f, 1f, 0, 0, source, 0)
+                if (pen) target.dispatchGenericMotionEvent(event) else target.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            if (hover) send(MotionEvent.ACTION_HOVER_ENTER, true, 0)
+            send(MotionEvent.ACTION_DOWN, false, 10)
+            send(MotionEvent.ACTION_UP, false, 60)
+            if (hover) send(MotionEvent.ACTION_HOVER_EXIT, true, 70)
+        }
     }
 
     private fun stylus(a: Offset, b: Offset? = null, c: Offset? = null, button: Boolean = false, cancel: Boolean = false) {
@@ -639,7 +754,16 @@ class ScreenPhotoTest {
         click("층 2 숨기기")
         click("층 추가")
         photos("layers", "현재 층")
-        click("층 닫기")
+        val dialog = ui.runOnIdle { org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView }
+        val outside = Offset(100f, 100f)
+        ui.onNodeWithContentDescription("층 닫기").assertIsDisplayed()
+        panelTouch(outside, major = 180f, target = dialog)
+        ui.onNodeWithContentDescription("층 닫기").assertIsDisplayed()
+        panelTouch(outside, hover = true, target = dialog)
+        ui.onNodeWithContentDescription("층 닫기").assertIsDisplayed()
+        ui.mainClock.advanceTimeBy(500)
+        panelTouch(outside, target = dialog)
+        ui.onNodeWithContentDescription("층 닫기").assertDoesNotExist()
         // The eraser must leave the visible ink on the base layer alone.
         stylus(center)
         ui.runOnIdle { check(strokes().size == 5) }
@@ -722,13 +846,20 @@ class ScreenPhotoTest {
             val o = origin()
             stylus(o + Offset(x.toFloat(), y.toFloat()), o + Offset(x2.toFloat(), y2.toFloat()))
         }
+        stylus(origin() + Offset(50f, 80f))
         drag(10, 100, 202, 230)
+        icon("도형")
         choose("화살표")
+        stylus(origin() + Offset(50f, 80f))
         drag(235, 165, 344, 165)
+        icon("도형")
         choose("타원")
         ui.onNode(isToggleable()).performClick()
+        stylus(origin() + Offset(50f, 80f))
         drag(375, 91, 525, 241)
+        icon("도형")
         choose("삼각형")
+        stylus(origin() + Offset(50f, 80f))
         drag(125, 320, 340, 480)
         ui.runOnIdle { check(current().strokes.size == 4 && current().strokes.all { it.tool == InkTool.SHAPE }) }
         icon("펜")

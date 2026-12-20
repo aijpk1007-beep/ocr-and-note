@@ -225,7 +225,6 @@ internal class PageInk {
                             live = null
                             moving = null
                             gesture = null
-                            model.ink.panel = false
                             val sheet = model.document?.sheets?.find { it.page.id == pageId }
                             if (sheet != null && !model.busy && model.importing == null) {
                                 val erase = model.ink.erasing || start.type == PointerType.Eraser || sideButton
@@ -237,6 +236,13 @@ internal class PageInk {
                                         e.id == model.selected && visible.any { it.id == e.layerId }
                                     }
                                     val grip = selected?.box?.elementHandle(point, transform, density)
+                                    if (model.selected != null && grip == null) {
+                                        model.clearSelection()
+                                        focus.clearFocus()
+                                        start.consume()
+                                        writing = null
+                                        continue
+                                    }
                                     val target = if (grip != null) selected else if (erase && draw) null else
                                         visible.asReversed().firstNotNullOfOrNull { layer ->
                                             sheet.elements.filter { it.layerId == layer.id && it.box.containsPoint(point) }
@@ -244,7 +250,6 @@ internal class PageInk {
                                         }
                                     gesture = ElementGesture(start, sheet.page, target, grip, draw || grip != null,
                                         selected != null, density)
-                                    if (grip == null && draw) model.selected = null
                                 } else model.selected = null
                                 focus.clearFocus()
                                 model.editing = null
