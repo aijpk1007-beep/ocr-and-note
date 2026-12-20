@@ -59,9 +59,30 @@ internal class LinkSession(val root: NotesModel) {
     var peek by mutableStateOf<Peek?>(null)
     var flash by mutableStateOf<SourceLink?>(null)
     val surfaces = mutableMapOf<String,LayoutCoordinates>()
-    var origin = Offset.Zero
+    var origin by mutableStateOf(Offset.Zero)
+    var threads by mutableStateOf<Boolean?>(null)
+    val visible get() = threads ?: !phone
+    var chosen by mutableStateOf<String?>(null)
+    var finger by mutableStateOf(Offset.Zero)
+    var marker by mutableStateOf<Area?>(null)
+    var pending by mutableStateOf<Proposal?>(null)
+    var reverse by mutableStateOf<List<Backlink>>(emptyList())
+    val chips = mutableStateMapOf<String,Rect>()
+    val pages = mutableStateMapOf<String,Rect>()
+    var bookBounds by mutableStateOf(Rect.Zero)
+
+    fun offer(page: Page, text: String?, item: String, at: Point) {
+        val source = root.document?.sheets?.getOrNull(root.current)?.page ?: return
+        if (!root.paired || source.pdfId == null) return
+        val mark = marker?.takeIf { it.page.id == source.id }
+        pending = Proposal(source,page,item,text,at,mark?.region)
+    }
 
     fun reset() {
+        chosen = null
+        marker = null
+        pending = null
+        reverse = emptyList()
         area = null
         drag = null
         drop = null
@@ -191,7 +212,11 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
                                     val selected = member.noteId == other?.note?.id
                                     val color = Color(member.color)
                                     Row(Modifier.fillMaxHeight().selectable(selected, enabled = !partner.busy, role = Role.Tab) {
-                                            if (!selected) partner.switchTo(member.noteId)
+                                            if (!selected) {
+                                                session.pending = null
+                                                session.chosen = null
+                                                partner.switchTo(member.noteId)
+                                            }
                                             session.activeNote = true
                                             if (session.ratio == 1f) session.ratio = .5f
                                         }.drawBehind {
@@ -239,6 +264,7 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
                             notes()
                         }
                     }
+                    if (session.exists) StudyMap(session,doc,other,landscape)
                     session.drag?.let { rect ->
                         Canvas(Modifier.matchParentSize()) { dashed(rect.translate(-session.origin)) }
                     }
@@ -259,7 +285,14 @@ private fun Pane(model: NotesModel, note: Boolean, session: LinkSession, input: 
             if (!model.ink.panel && !model.ink.shapePanel && model.ink.selectionOption == null) session.activeNote = note
         }
     }) {
-        key(doc.note.id) { Pages(doc, model) }
+        val inset = if (note && session.visible) Modifier.padding(start = 12.dp) else Modifier
+        Box(inset.fillMaxSize().onGloballyPositioned {
+            if (!note) session.bookBounds = it.boundsInRoot()
+        }) {
+            val margin = if (!note && session.exists && (model.paired || session.members.any { it.total > 0 }))
+                66.dp else 0.dp
+            Box(Modifier.padding(end=margin)) { key(doc.note.id) { Pages(doc, model) } }
+        }
         val ink = model.ink
         // A sibling intercepts the entire hit path, including pen handlers on the Initial pass.
         if (ink.panel || ink.shapePanel || ink.selectionOption != null) {

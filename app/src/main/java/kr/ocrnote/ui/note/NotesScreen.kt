@@ -41,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
@@ -173,6 +175,9 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                     root.links.selecting = !root.links.selecting
                     root.links.area = null
                 }
+                SmallAction(if (root.links.visible) "실 보기 ✓" else "실 보기") {
+                    root.links.threads = !root.links.visible
+                }
                 if (root.links.selecting) SmallAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
                 if (root.links.phone) SmallAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
             }
@@ -273,6 +278,21 @@ internal fun Pages(doc: Document, model: NotesModel) {
         SideEffect { fit.floatValue = layout.wholeZoom }
         val width = layout.width.dp * (if (model.wholePage) layout.wholeZoom else model.zoom)
         val margin = maxOf(3.dp, (maxWidth - width) / 2)
+        val density = LocalDensity.current
+        val jump = model.jump
+        LaunchedEffect(jump, model.scrollTo, width) {
+            if (jump != null && model.scrollTo == null) {
+                val index = doc.sheets.indexOfFirst { it.page.id == jump.destination }
+                if (index >= 0) {
+                    val factor = with(density) { width.toPx() } / doc.sheets[index].page.width
+                    val target = linkScroll(Point(jump.x,jump.y + jump.h),factor,
+                        constraints.maxWidth,constraints.maxHeight)
+                    list.scrollToItem(index,target.y.toInt())
+                    horizontal.scrollTo(target.x.toInt())
+                    model.jump = null
+                }
+            }
+        }
         Box(Modifier.horizontalScroll(horizontal)) {
             LazyColumn(Modifier.width(width + margin * 2), state = list,
                 horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(vertical = 3.dp),
@@ -344,6 +364,12 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
             }
         }
         if (!preview && session != null) {
+            if (session.root == model && page.pdfId != null) {
+                DisposableEffect(page.id) { onDispose { session.pages.remove(page.id) } }
+                Box(Modifier.matchParentSize().onGloballyPositioned {
+                    session.pages[page.id] = androidx.compose.ui.geometry.Rect(it.positionInRoot(),it.size.toSize())
+                })
+            }
             if (source) RegionOverlay(sheet, session)
             if (session.root != model) DropSurface(page, session)
             LinkChips(sheet, model, session, scale)

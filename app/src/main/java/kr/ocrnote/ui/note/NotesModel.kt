@@ -46,6 +46,10 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     var folder by mutableStateOf(state.get<String>("folder"))
         private set
 
+    internal val studyPages = db.notes().studyPages()
+    internal val linkedPages = db.notes().linkedPages()
+    internal fun backlinks(id: String) = db.notes().backlinks(id)
+    internal var jump by mutableStateOf<Backlink?>(null)
     internal val tabs = db.notes().tabs()
     internal val bundles = db.notes().bundles()
     internal var paired by mutableStateOf(false)
@@ -562,6 +566,13 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         if (busy || importing != null || (removed.isEmpty() && added.isEmpty())) return
         val sheet = doc.sheets.find { it.page.id == pageId } ?: return
         if (sheet.activeId != layerId || !writable(sheet)) return
+        if (removed.isEmpty()) added.lastOrNull()?.let { stroke ->
+            val region = stroke.sourceBounds(sheet.page)
+            if (parent == null && paired && stroke.tool == InkTool.HIGHLIGHTER)
+                links.marker = Area(sheet.page, region)
+            if (stroke.tool == InkTool.PEN) parent?.links?.offer(sheet.page, null, stroke.id,
+                Point(region.left,region.bottom))
+        }
         val edit = Edit.Ink(pageId, layerId, removed, added)
         history.record(edit)
         replaceSheet(doc, edit.apply(sheet, false))
@@ -594,6 +605,8 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         if (next == null) history.forget {
             it is Edit.Move && it.before.id == id || it is Edit.Group && (id in it.before.ids || id in it.after.ids)
         }
+        if (next != null && next.text != old.text && next.link == null)
+            parent?.links?.offer(sheet.page, next.text, id, Point(next.x/sheet.page.width,next.y/sheet.page.height))
         val front = next?.z == Int.MAX_VALUE
         val back = next?.z == -1
         val elements = sheet.elements.mapNotNull {

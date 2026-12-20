@@ -67,7 +67,10 @@ internal fun BoxScope.RegionOverlay(sheet: Sheet, session: LinkSession) {
                     val delta = pos - start
                     if (delta.getDistance() > viewConfiguration.touchSlop) moved = true
                     if (!moved) continue
-                    if (box != null) session.drag = box.rect(size.toSize()).translate(origin + delta)
+                    if (box != null) {
+                        session.finger = origin + pos
+                        session.drag = box.rect(size.toSize()).translate(origin + delta)
+                    }
                     else {
                         if (session.freehand) {
                             loop = loop + pos
@@ -104,7 +107,7 @@ internal fun BoxScope.RegionOverlay(sheet: Sheet, session: LinkSession) {
     }
 }
 
-private fun kr.ocrnote.data.Stroke.sourceBounds(page: Page): Region {
+internal fun kr.ocrnote.data.Stroke.sourceBounds(page: Page): Region {
     val b = inkBounds(points.samples,width/2)
     return Region.between(Point(b.x/page.width,b.y/page.height),Point((b.x+b.w)/page.width,(b.y+b.h)/page.height))
 }
@@ -126,6 +129,8 @@ internal fun BoxScope.LinkChips(sheet: Sheet, model: NotesModel, session: LinkSe
             val index = current?.sheets?.indexOfFirst { it.page.id == link.pageId } ?: -1
             val number = if (index < 0) link.number else index + 1
             var measured by remember { mutableStateOf(IntSize.Zero) }
+            val partner = session.root != model
+            DisposableEffect(element.id) { onDispose { if (partner) session.chips.remove(element.id) } }
             var chip by remember { mutableStateOf(Rect.Zero) }
             Text("교재 p.$number · ${link.label}", color = PaperColors.ink, maxLines=1,
                 style=MaterialTheme.typography.labelMedium,
@@ -133,10 +138,12 @@ internal fun BoxScope.LinkChips(sheet: Sheet, model: NotesModel, session: LinkSe
                     val y = if (element.text.isEmpty() && element.imagePath == null) element.y else element.y+element.h
                     IntOffset(minOf(scale.screen(element.x).roundToInt(),(scale.screen(sheet.page.width).toInt()-measured.width).coerceAtLeast(0)),
                         minOf(scale.screen(y).roundToInt(),(scale.screen(sheet.page.height).toInt()-measured.height).coerceAtLeast(0)))
-                }.onGloballyPositioned { chip = it.boundsInRoot() }.background(PaperColors.sheet,MaterialTheme.shapes.small)
+                }.onGloballyPositioned { chip = it.boundsInRoot()
+                    if (partner) session.chips[element.id] = chip }.background(PaperColors.sheet,MaterialTheme.shapes.small)
                     .background(color.copy(alpha=.26f),MaterialTheme.shapes.small)
                     .border(1.dp,color,MaterialTheme.shapes.small)
                     .combinedClickable(onLongClick={ rename=true }) {
+                        session.chosen = element.id
                         if (session.root.paired && session.root.current == index) session.flash = link
                         else session.peek = Peek(link, number, color, chip)
                     }.padding(horizontal=8.dp,vertical=6.dp))
