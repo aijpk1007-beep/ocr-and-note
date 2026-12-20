@@ -66,7 +66,7 @@ class ScreenPhotoTest {
         choices.forEach { ui.onNodeWithText(it).performClick() }
         ui.onNodeWithText("만들기").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("쪽 추가").performClick()
+        ui.onNodeWithContentDescription("쪽 추가").performScrollTo().performClick()
         val bookId = ui.runOnIdle {
             val doc = checkNotNull(model.document)
             check(doc.note.title.isEmpty() && doc.note.cover == "rose")
@@ -158,7 +158,7 @@ class ScreenPhotoTest {
         ui.onAllNodesWithText(note.title)[0].performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("글상자").assertIsDisplayed()
-        ui.onNodeWithContentDescription("쪽 추가").assertIsDisplayed()
+        ui.onNodeWithContentDescription("쪽 추가").performScrollTo().assertIsDisplayed()
         ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진").fetchSemanticsNodes().size == 2 }
         photos("toolbar", "1/2")
         ui.onNode(hasContentDescription("사진") and !hasClickAction()).performTouchInput { click() }
@@ -188,7 +188,7 @@ class ScreenPhotoTest {
         photo.performTouchInput { longClick() }
         ui.onNodeWithText("복사").performClick()
         ui.runOnIdle { check(picture().id != before.id) }
-        ui.onNodeWithContentDescription("쪽 추가").performClick()
+        ui.onNodeWithContentDescription("쪽 추가").performScrollTo().performClick()
         ui.waitForIdle()
         ui.waitUntil(10000) { ui.onAllNodesWithText("3/3").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("글상자").performClick()
@@ -197,7 +197,10 @@ class ScreenPhotoTest {
     }
 
     private fun stylus(a: Offset, b: Offset? = null, c: Offset? = null, button: Boolean = false, cancel: Boolean = false) {
-        val points = listOfNotNull(a, b, c)
+        stylusPath(listOfNotNull(a, b, c), button, cancel)
+    }
+
+    private fun stylusPath(points: List<Offset>, button: Boolean = false, cancel: Boolean = false) {
         ui.runOnIdle {
             val start = android.os.SystemClock.uptimeMillis()
             val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
@@ -322,5 +325,114 @@ class ScreenPhotoTest {
         photos("ink-zoom", note.title)
         photo.performTouchInput { swipe(topLeft + Offset(60f, 60f), topLeft + Offset(200f, 80f)) }
         ui.runOnIdle { check(strokes().size == 8) }
+    }
+
+    @Test fun penHoldRespectsSetting() {
+        start()
+        val book = Note(title = "선")
+        val page = book.sheet(0)
+        ui.runOnIdle {
+            model.ink.useFinger(true)
+            model.open(newBook = Document(book, listOf(page)))
+        }
+        ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
+        fun hold(): Stroke {
+            ui.onRoot().performTouchInput {
+                down(center - Offset(100f, 40f))
+                moveTo(center + Offset(1f, 3f))
+                moveTo(center + Offset(100f, 40f))
+            }
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(720)
+            ui.onRoot().performTouchInput { up() }
+            return ui.runOnIdle { model.document!!.sheets.single().strokes.last() }
+        }
+        check(hold().tool == InkTool.SHAPE)
+        ui.runOnIdle { model.ink.autoShape(false) }
+        check(hold().tool == InkTool.PEN)
+        ui.runOnIdle { check(!InkSettings(model.getApplication()).straighten) }
+    }
+
+    @Test fun vectorToolsAndExport() {
+        start()
+        val book = Note(title = "도형 그리기", paper = Paper.DOT)
+        val sheet = book.sheet(0)
+        val other = Layer(pageId = sheet.page.id, position = 1, name = "정리")
+        val label = Element(layerId = sheet.activeId, z = 0, type = BlockType.TEXT, text = "도형의 이동",
+            x = 48f, y = 52f, w = 240f, h = 28f)
+        val page = sheet.copy(layers = sheet.layers + other, elements = listOf(label))
+        ui.runOnIdle { model.open(newBook = Document(book, listOf(page))) }
+        ui.waitUntil(10000) { ui.onAllNodesWithText(label.text).fetchSemanticsNodes().isNotEmpty() }
+        fun icon(name: String) = ui.onNodeWithContentDescription(name).performClick()
+        fun choose(name: String) = ui.onNodeWithText(name).performClick()
+        fun origin() = ui.onNodeWithText(label.text).fetchSemanticsNode().boundsInRoot.topLeft
+        fun current() = model.document!!.sheets.single()
+        icon("도형")
+        choose("사각형")
+        photos("shape-tools", "비율 고정 · 정사각형")
+        fun drag(x: Int, y: Int, x2: Int, y2: Int) {
+            val o = origin()
+            stylus(o + Offset(x.toFloat(), y.toFloat()), o + Offset(x2.toFloat(), y2.toFloat()))
+        }
+        drag(10, 100, 202, 230)
+        choose("화살표")
+        drag(235, 165, 344, 165)
+        choose("타원")
+        ui.onNode(isToggleable()).performClick()
+        drag(375, 91, 525, 241)
+        choose("삼각형")
+        drag(125, 320, 340, 480)
+        ui.runOnIdle { check(current().strokes.size == 4 && current().strokes.all { it.tool == InkTool.SHAPE }) }
+        icon("펜")
+        photos("shapes", label.text)
+        icon("올가미")
+        val o = origin()
+        stylusPath(listOf(Offset(-24f,-25f),Offset(300f,-15f),Offset(265f,50f),Offset(220f,270f),
+            Offset(-22f,280f),Offset(-24f,-25f)).map { o + it })
+        ui.runOnIdle { check(model.picked?.items?.elements == listOf(label) && model.picked?.items?.strokes?.size == 1) }
+        photos("lasso", "잘라내기")
+        drag(80, 90, 135, 140)
+        val moved = ui.runOnIdle { current().elements.single().also { check(it.x > label.x && it.y > label.y) } }
+        val corner = origin() + Offset(0f, 230f)
+        stylus(corner, corner + Offset(-40f,55f))
+        ui.runOnIdle { check(current().elements.single().textScale > 1f) }
+        icon("실행 취소")
+        ui.runOnIdle { check(current().elements.single() == moved) }
+        icon("다시 실행")
+        val start = origin()
+        stylusPath(listOf(Offset(-32f,-26f), Offset(257f,-25f), Offset(248f,200f),
+            Offset(-20f,200f), Offset(-32f,-26f)).map { start + it })
+        choose("색")
+        photos("lasso-menu", "복사")
+        icon("파랑")
+        ui.runOnIdle { check(current().strokes.first().color == kr.ocrnote.ui.PaperColors.palette[1]) }
+        choose("굵기")
+        choose("4단계")
+        ui.runOnIdle { check(current().strokes.first().width == 5f) }
+        choose("복사")
+        choose("붙여넣기")
+        ui.runOnIdle { check(current().elements.size == 2 && current().strokes.size == 5) }
+        choose("잘라내기")
+        ui.runOnIdle { check(current().elements.size == 1) }
+        choose("붙여넣기")
+        ui.onNodeWithText("다른 층으로 옮기기").performScrollTo().performClick()
+        choose("정리")
+        ui.runOnIdle { check(current().strokes.count { it.layerId == other.id } == 1) }
+        icon("실행 취소")
+        ui.runOnIdle { check(current().elements.all { it.layerId == sheet.activeId }) }
+        icon("올가미 닫기")
+        icon("더보기")
+        choose("PDF로 내보내기")
+        choose("쪽 범위")
+        ui.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("1")
+        photos("note-pdf", "속지 포함")
+        choose("취소")
+        icon("뒤로")
+        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.onAllNodesWithText(book.title)[0].performTouchInput { longClick() }
+        choose("인쇄")
+        ui.waitUntil(10000) { ui.onAllNodesWithText("숨긴 층 포함").fetchSemanticsNodes().isNotEmpty() }
+        choose("지금 쪽")
+        choose("취소")
     }
 }

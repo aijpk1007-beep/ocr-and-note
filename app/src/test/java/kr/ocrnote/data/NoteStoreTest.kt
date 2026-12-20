@@ -21,6 +21,55 @@ class NoteStoreTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
+    @Test fun scaleMigrationAndVectorRoundTrip() {
+        val points = InkPoints(listOf(InkPoint(3f, 4f), InkPoint(33f, 44f)))
+        helper.createDatabase("scale", 4).apply {
+            execSQL("INSERT INTO Note VALUES ('n','기록',1,2,'plain','GRID',NULL)")
+            execSQL("INSERT INTO Page VALUES ('p','n',0,'GRID',709,499)")
+            execSQL("INSERT INTO Layer VALUES ('l','p',0,'필기',1)")
+            execSQL("INSERT INTO Element VALUES ('e','l',0,'TEXT',10,20,100,28,'본문',NULL)")
+            execSQL("INSERT INTO Element VALUES ('i','l',1,'IMAGE',50,70,100,90,'','note-images/i')")
+            execSQL("INSERT INTO Stroke VALUES ('s','l',2,'PEN',-1,3,?,1)", arrayOf(encodeInk(points)))
+            close()
+        }
+        helper.runMigrationsAndValidate("scale", 5, true, TextScaleMigration).close()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "scale").allowMainThreadQueries().build()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val doc = store.load("n")!!
+            val sheet = doc.sheets.single()
+            assertEquals(Element("e","l",0,BlockType.TEXT,10f,20f,100f,28f,"본문"), sheet.elements.first())
+            assertEquals("note-images/i", sheet.elements.last().imagePath)
+            assertEquals(points, sheet.strokes.single().points)
+            val resized = sheet.copy(elements = sheet.elements.map { it.copy(textScale = 1.5f) },
+                strokes = sheet.strokes.map { it.copy(tool = InkTool.SHAPE) })
+            val updated = doc.copy(sheets = listOf(resized))
+            store.save(updated)
+            assertEquals(updated, store.load("n"))
+        } finally { db.close() }
+    }
+
+    @Test fun cutImageSurvivesAutosaveAndUndo() {
+        val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            var keep = true
+            val store = NoteStore(db, context.filesDir, context.cacheDir) { keep }
+            val bytes = byteArrayOf(1, 2, 3)
+            val path = bytes.inputStream().use(store::copyImage)
+            val blank = Document(Note(title = "공책"))
+            val picture = blank.insert(0, listOf(Content(path = path))).first
+            store.save(picture)
+            store.save(blank, previous = picture)
+            assertTrue(store.image(path).parentFile == context.cacheDir)
+            assertArrayEquals(bytes, store.image(path).readBytes())
+            store.save(picture, previous = blank)
+            assertArrayEquals(bytes, NoteStore(db, context.filesDir).image(path).readBytes())
+            keep = false
+            store.save(blank)
+            assertFalse(store.image(path).exists())
+        } finally { db.close() }
+    }
+
     @Test fun photoCoverLifetime() {
         val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java).allowMainThreadQueries().build()
         try {
@@ -58,7 +107,7 @@ class NoteStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("books", 3, true, FolderMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "books").addMigrations(StrokeMigration).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "books").addMigrations(StrokeMigration, TextScaleMigration).allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
             val expected = Document(Note("n", "기록", 1, 2, paper = Paper.DOT), listOf(
@@ -84,7 +133,7 @@ class NoteStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("ink", 4, true, StrokeMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "ink").allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "ink").addMigrations(TextScaleMigration).allowMainThreadQueries().build()
         try {
             val expected = Document(Note("n", "기록", 1, 2, "moss", Paper.GRID, "f"), listOf(
                 Sheet(Page("p", "n", 0, Paper.GRID, 709f, 499f), Layer("l", "p", name = "문제"),
@@ -147,7 +196,7 @@ class NoteStoreTest {
         }
         helper.runMigrationsAndValidate("old", 2, true, PaperMigration(context.filesDir)).close()
         helper.runMigrationsAndValidate("old", 3, true, FolderMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "old").addMigrations(StrokeMigration).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "old").addMigrations(StrokeMigration, TextScaleMigration).allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
             val doc = store.load("a")!!

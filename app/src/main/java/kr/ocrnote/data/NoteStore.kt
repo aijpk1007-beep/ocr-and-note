@@ -6,7 +6,38 @@ import java.io.File
 import java.io.InputStream
 import java.util.UUID
 
-class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
+class NoteStore(private val db: NoteDatabase, private val filesDir: File,
+    private val cacheDir: File? = null, private val keep: (String) -> Boolean = { false }) {
+    private val undoImages = java.util.concurrent.ConcurrentHashMap<String, File>()
+
+    fun clearUndoImages() {
+        undoImages.values.forEach { it.delete() }
+        undoImages.clear()
+    }
+
+    // A cut may outlive the last database reference. Retain the original bytes
+    // only while a clipboard or undo entry can restore the image.
+    private fun retire(path: String) {
+        val file = image(path)
+        if (cacheDir != null && keep(path) && file.exists()) {
+            val backup = File(cacheDir, "undo-" + UUID.randomUUID())
+            if (file.renameTo(backup)) undoImages[path] = backup
+        } else file.delete()
+    }
+
+    private fun restoreImages(sheets: List<Sheet>) {
+        if (undoImages.isEmpty()) return
+        for (sheet in sheets) for (element in sheet.elements) {
+            val path = element.imagePath ?: continue
+            val backup = undoImages[path] ?: continue
+            check(backup.renameTo(File(filesDir, path)))
+            undoImages.remove(path)
+        }
+        for ((path, file) in undoImages) {
+            if (!keep(path) && undoImages.remove(path, file)) file.delete()
+        }
+    }
+
     private val dao = db.notes()
     val summaries = dao.summaries()
 
@@ -54,10 +85,11 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
     fun image(path: String): File {
         require(path.startsWith("note-images/") && path.substringAfter('/') == File(path).name)
         require(File(path).name !in listOf(".", "..", ""))
-        return File(filesDir, path)
+        return undoImages[path] ?: File(filesDir, path)
     }
 
     fun save(document: Document, discardEmpty: Boolean = false, previous: Document? = null) {
+        restoreImages(document.sheets)
         val note = document.note
         val sheets = document.sheets.map { sheet ->
             val kept = sheet.elements.filter { it.type == BlockType.IMAGE || it.text.isNotEmpty() }
@@ -107,7 +139,7 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File) {
             write()
             old.filterNot { dao.used(it) || dao.coverUsed(it) }
         }
-        removed.forEach { image(it).delete() }
+        removed.forEach(::retire)
     }
 }
 
@@ -212,11 +244,12 @@ fun imageRatio(file: File): Float {
     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     runCatching { file.inputStream().use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) } }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return 4f / 3
-    val orientation = runCatching {
-        file.inputStream().use {
-            android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)
-        }
-    }.getOrDefault(1)
-    return if (orientation in 5..8) bounds.outHeight.toFloat() / bounds.outWidth
+    return if (imageOrientation(file) in 5..8) bounds.outHeight.toFloat() / bounds.outWidth
         else bounds.outWidth.toFloat() / bounds.outHeight
 }
+
+internal fun imageOrientation(file: File): Int = runCatching {
+    file.inputStream().use {
+        android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)
+    }
+}.getOrDefault(1)

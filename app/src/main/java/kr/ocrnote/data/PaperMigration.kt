@@ -67,3 +67,9 @@ object StrokeMigration : Migration(3, 4) {
         db.execSQL("CREATE INDEX index_Stroke_layerId_z ON Stroke(layerId,z)")
     }
 }
+
+object TextScaleMigration : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Element ADD COLUMN textScale REAL NOT NULL DEFAULT 1.0")
+    }
+}

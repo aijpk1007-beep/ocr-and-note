@@ -38,7 +38,7 @@ internal fun NameDialog(label: String, initial: String, cancel: () -> Unit, save
 }
 
 private enum class Action(val label: String) {
-    MENU("공책"), NAME("이름 바꾸기"), COVER("표지 바꾸기"), MOVE("폴더로 옮기기"), DELETE("삭제")
+    MENU("공책"), NAME("이름 바꾸기"), COVER("표지 바꾸기"), MOVE("폴더로 옮기기"), DELETE("삭제"), PDF(EXPORT), PRINTER(PRINT)
 }
 
 @Composable
@@ -57,7 +57,12 @@ private fun BookActions(note: Note, folders: List<Folder>, model: NotesModel, ca
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     when (action) {
                         Action.MENU -> Action.entries.drop(1).forEach { option ->
-                            SmallAction(option.label) { action = option }
+                            SmallAction(option.label) {
+                                if (option == Action.PDF || option == Action.PRINTER) {
+                                    cancel()
+                                    model.export.open(note.id, option == Action.PRINTER)
+                                } else action = option
+                            }
                         }
                         Action.COVER -> Covers(note.title, note.cover) { update(note.copy(cover = it)) }
                         Action.MOVE -> {

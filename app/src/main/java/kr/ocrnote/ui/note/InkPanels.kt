@@ -25,13 +25,15 @@ internal fun InkTools(model: NotesModel, enabled: Boolean) {
     val focus = LocalFocusManager.current
     fun select(tool: InkTool?) {
         focus.clearFocus()
-        model.selected = null
+        model.clearSelection()
         if (tool == null) {
+            settings.lasso = false
+            settings.shapes = false
             settings.panel = !settings.erasing || !settings.panel
             settings.erasing = true
         } else settings.choose(tool)
     }
-    val drawing = model.selected == null && !settings.erasing
+    val drawing = model.selected == null && !settings.erasing && !settings.shapes && !settings.lasso
     ToolChoice(Icons.Default.Edit, "펜", enabled, drawing && settings.brush.tool == InkTool.PEN) {
         select(InkTool.PEN)
     }
@@ -41,6 +43,18 @@ internal fun InkTools(model: NotesModel, enabled: Boolean) {
     ToolChoice(EraserIcon, "지우개", enabled, settings.erasing && model.selected == null) {
         select(null)
     }
+    ToolChoice(Icons.Default.Gesture, "올가미", enabled, settings.lasso) {
+        focus.clearFocus()
+        model.clearSelection()
+        settings.exitSpecial()
+        settings.erasing = false
+        settings.lasso = true
+    }
+    ToolChoice(Icons.Default.Category, "도형", enabled, settings.shapes) {
+        select(InkTool.PEN)
+        settings.panel = false
+        settings.shapes = true
+    }
 }
 
 @Composable
@@ -49,11 +63,12 @@ private fun Sample(brush: Brush) {
 }
 
 @Composable
-private fun Colors(settings: InkSettings, colors: List<Int>) {
+internal fun Colors(settings: InkSettings, colors: List<Int>, selected: Int? = settings.brush.color,
+    choose: (Int) -> Unit = { settings.applyBrush(settings.brush.copy(color = it)) }) {
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         colors.forEach { color ->
             val name = listOf("먹색", "파랑", "빨강", "초록", "보라", "분홍", "주황", "노랑")[PaperColors.palette.indexOf(color)]
-            SampleChoice(name, color == settings.brush.color, { settings.applyBrush(settings.brush.copy(color = color)) }) {
+            SampleChoice(name, color == selected, { choose(color) }) {
                 Box(Modifier.size(24.dp).background(Color(color), CircleShape)
                     .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
             }
@@ -117,6 +132,10 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                 }
                 Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
                 Adjustment("손떨림 보정", brush.smoothing) { settings.applyBrush(brush.copy(smoothing = it)) }
+                if (brush.tool == InkTool.PEN) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Muted("멈추면 도형 고치기", Modifier.weight(1f))
+                    Switch(settings.straighten, settings::autoShape)
+                }
             }
         }
     }

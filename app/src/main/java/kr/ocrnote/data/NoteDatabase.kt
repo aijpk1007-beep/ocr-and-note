@@ -52,9 +52,10 @@ data class Element(
     val layerId: String, val z: Int, val type: BlockType,
     val x: Float, val y: Float, val w: Float, val h: Float,
     val text: String = "", val imagePath: String? = null,
+    @ColumnInfo(defaultValue = "1.0") val textScale: Float = 1f,
 )
 
-enum class InkTool { PEN, HIGHLIGHTER }
+enum class InkTool { PEN, HIGHLIGHTER, SHAPE }
 
 class InkConverter {
     @TypeConverter fun encode(value: InkPoints) = encodeInk(value)
@@ -110,7 +111,7 @@ interface NoteDao {
 }
 
 @TypeConverters(InkConverter::class)
-@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class], version = 4, exportSchema = true)
+@Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class], version = 5, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
 }

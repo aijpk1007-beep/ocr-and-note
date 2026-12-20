@@ -36,7 +36,7 @@ internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
 }
 
 class NotesModel(app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
-    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration).build()
+    private val db = Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db").addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration).build()
     val books = db.notes().books()
     val folders = db.notes().folders()
     var folder by mutableStateOf(state.get<String>("folder"))
@@ -66,7 +66,10 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         withContext(Dispatchers.IO) { withCover(note) { store.update(it.copy(updatedAt = System.currentTimeMillis())) } }
     }
 
-    val store = NoteStore(db, app.filesDir)
+    val store = NoteStore(db, app.filesDir, app.cacheDir) { path ->
+        clipboard?.elements?.any { it.imagePath == path } == true || histories.values.any { it.keeps(path) }
+    }
+    internal val export = NoteExport(app, viewModelScope, store, state)
     var document by mutableStateOf<Document?>(null)
         private set
     var busy by mutableStateOf(false)
@@ -74,7 +77,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
     var error by mutableStateOf<String?>(null)
         private set
     internal val ink = InkSettings(app)
-    private val histories = mutableMapOf<String, EditHistory>()
+    private val histories = java.util.concurrent.ConcurrentHashMap<String, EditHistory>()
     internal val history get() = histories.getOrPut(checkNotNull(document).note.id) { EditHistory() }
     private var timer: Job? = null
     private val writes = Mutex()
@@ -267,12 +270,49 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         change(doc.copy(sheets = doc.sheets.map { if (it.page.id == sheet.page.id) sheet else it }))
     }
 
+    internal var picked by mutableStateOf<LassoSelection?>(null)
+    internal var clipboard by mutableStateOf<Picked?>(null)
+        private set
+
+    internal fun clearSelection() {
+        selected = null
+        picked = null
+    }
+
+    internal fun selectionSheet() = document?.sheets?.find { it.page.id == picked?.pageId }
+
+    internal fun replaceSelection(items: Picked, destination: String? = null, paste: Boolean = false) {
+        val doc = document ?: return
+        if (busy || importing != null) return
+        val sheet = if (paste) doc.sheets[current] else selectionSheet() ?: return
+        if (!writable(sheet)) return
+        val layer = destination ?: sheet.activeId
+        val before = if (paste) Picked() else picked?.items ?: return
+        if (before == items || sheet.layers.none { it.id == layer }) return
+        val edit = Edit.Group(sheet.page.id, sheet.activeId, before, items, layer)
+        history.record(edit)
+        replaceSheet(doc, edit.apply(sheet, false))
+        picked = if (items.empty || layer != sheet.activeId) null else LassoSelection(sheet.page.id, layer, items)
+    }
+
+    internal fun copyPicked(cut: Boolean) {
+        clipboard = picked?.items ?: return
+        if (cut) replaceSelection(Picked())
+    }
+
+    internal fun paste() {
+        val sheet = document?.sheets?.get(current) ?: return
+        val source = clipboard ?: return
+        val copy = source.transform(source.bounds.paste(sheet.page.width, sheet.page.height))
+        replaceSelection(copy.transfer(sheet, sheet.activeId, true), paste = true)
+    }
+
     internal fun layers(next: Sheet) {
         val doc = document ?: return
         val old = doc.sheets.first { it.page.id == next.page.id }
         val removed = old.layers.map { it.id } - next.layers.map { it.id }.toSet()
-        if (removed.isNotEmpty()) history.forget { it.layerId in removed }
-        selected = null
+        if (removed.isNotEmpty()) history.forget { it.layerId in removed || it is Edit.Group && it.destination in removed }
+        clearSelection()
         replaceSheet(doc, next)
     }
 
@@ -291,7 +331,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         val step = history.take(undo) ?: return
         val index = doc.sheets.indexOfFirst { it.page.id == step.pageId }
         if (index < 0) return
-        selected = null
+        clearSelection()
         if (current != index) scrollTo = index
         replaceSheet(doc, step.apply(doc.sheets[index], undo))
     }
@@ -309,7 +349,9 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         val old = sheet.elements.first { it.id == id }
         if (sheet.layers.none { it.id == old.layerId && it.visible }) return
         val next = transform(old)
-        if (next == null) history.forget { it is Edit.Move && it.before.id == id }
+        if (next == null) history.forget {
+            it is Edit.Move && it.before.id == id || it is Edit.Group && (id in it.before.ids || id in it.after.ids)
+        }
         val front = next?.z == Int.MAX_VALUE
         val back = next?.z == -1
         val elements = sheet.elements.mapNotNull {
@@ -398,7 +440,8 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
         timer?.cancel()
         persist(discardEmpty = true)
         state.remove<String>("noteId")
-        ink.panel = false
+        ink.exitSpecial()
+        picked = null
         document = null
         current = 0
         selected = null
@@ -409,6 +452,7 @@ class NotesModel(app: Application, private val state: SavedStateHandle) : Androi
 
     override fun onCleared() {
         releasePdf()
+        store.clearUndoImages()
         db.close()
     }
 }

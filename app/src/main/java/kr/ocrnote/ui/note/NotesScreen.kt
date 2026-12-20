@@ -56,6 +56,7 @@ fun NotesScreen(model: NotesModel = viewModel()) {
         return
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.flush() }
+    ExportDialog(model.export, model.store)
     val doc = model.document
     BackHandler(enabled = doc != null || model.busy) { model.close() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -136,6 +137,10 @@ private fun Editor(doc: Document, model: NotesModel) {
             ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
             DropdownMenu(more, { more = false }) {
                 DropdownMenuItem({ Text("쪽 너비에 맞추기") }, { model.scrollTo = model.current; model.zoom = 1f; more = false })
+                for (label in listOf(EXPORT, PRINT)) DropdownMenuItem({ Text(label) }, {
+                    more = false
+                    model.export.open(doc.note.id, label == PRINT, doc, model.current)
+                }, enabled = enabled)
             }
         }
     }
@@ -146,29 +151,36 @@ private fun Editor(doc: Document, model: NotesModel) {
             }
             InkTools(model, enabled)
             ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
-                model.ink.panel = false
+                model.ink.exitSpecial()
+                model.picked = null
                 model.addText()
             }
             ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
-                model.ink.panel = false
+                model.ink.exitSpecial()
+                model.picked = null
                 if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
             }
             ToolChoice(Icons.Default.FileOpen, "가져오기", enabled) {
-                model.ink.panel = false
+                model.ink.exitSpecial()
+                model.picked = null
                 if (model.writable()) model.importing = ImportStep.Sources
             }
             ToolChoice(Icons.Default.Layers, "층", enabled) {
                 focus.clearFocus()
-                model.ink.panel = false
+                model.ink.exitSpecial()
+                model.picked = null
                 layers = true
             }
             ToolChoice(Icons.AutoMirrored.Filled.NoteAdd, "쪽 추가", enabled) {
-                model.ink.panel = false
+                model.ink.exitSpecial()
+                model.picked = null
                 model.addPage()
             }
         }
         Muted("${model.current + 1}/${doc.sheets.size}", Modifier.padding(horizontal = 8.dp))
     }
+    if (model.ink.shapes) ShapeTools(model.ink)
+    if (model.ink.lasso) SelectionTools(model)
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -229,13 +241,17 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
                 }
             }
         }
-        ink.Content(this, sheet, scale) { e -> PaperElement(e, page, scale, model, preview) }
+        val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
+        ink.Content(this, sheet, scale, picked) { e ->
+            PaperElement(e, page, scale, model, preview)
+        }
     }
 }
 
 @Composable
 private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesModel, preview: Boolean) {
-    val active = !preview && model.selected == e.id
+    val readOnly = preview || model.ink.lasso || model.ink.shapes
+    val active = !readOnly && model.selected == e.id
     var menu by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val focus = LocalFocusManager.current
@@ -276,7 +292,10 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
                         val box = PaperBox(it.x, it.y, it.w, it.h)
                         val dx = currentScale.points(delta.x)
                         val next = if (resize) {
-                            box.resize(dx, if (it.type == BlockType.TEXT) it.text else null, page.width, page.height)
+                            if (it.type == BlockType.TEXT) {
+                                val resized = box.resize(dx, it.text, page.width, page.height)
+                                resized.copy(h = textHeight(it.text, resized.w / it.textScale) * it.textScale)
+                            } else box.resize(dx, null, page.width, page.height)
                         } else box.move(dx, currentScale.points(delta.y), page.width, page.height)
                         it.copy(x = next.x, y = next.y, w = next.w, h = next.h)
                     }
@@ -290,18 +309,18 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
         }
     }
     Box(Modifier.offset { IntOffset(scale.screen(e.x).roundToInt(), scale.screen(e.y).roundToInt()) }
-        .width(dp(e.w)).heightIn(min = dp(minOf(e.h, page.height - e.y)), max = dp(page.height - e.y)).then(border).then(if (preview) Modifier else gestures)) {
+        .width(dp(e.w)).heightIn(min = dp(minOf(e.h, page.height - e.y)), max = dp(page.height - e.y)).then(border).then(if (readOnly) Modifier else gestures)) {
         if (e.type == BlockType.TEXT) {
             val style = TextStyle(color = PaperColors.ink,
-                fontSize = with(density) { dp(20f).toSp() }, lineHeight = with(density) { dp(LINE).toSp() })
-            if (preview) {
+                fontSize = with(density) { dp(20f * e.textScale).toSp() }, lineHeight = with(density) { dp(LINE * e.textScale).toSp() })
+            if (readOnly) {
                 Text(e.text, style = style)
                 return@Box
             }
             val requester = remember { FocusRequester() }
             LaunchedEffect(active) { if (active && e.text.isEmpty()) requester.requestFocus() }
             BasicTextField(e.text, { value ->
-                model.edit(e.id) { it.copy(text = value, h = textHeight(value, it.w)) }
+                model.edit(e.id) { it.copy(text = value, h = textHeight(value, it.w / it.textScale) * it.textScale) }
             }, Modifier.fillMaxWidth().focusRequester(requester).onFocusChanged {
                 if (it.isFocused) model.selected = e.id
             }, enabled = !model.busy, textStyle = style)

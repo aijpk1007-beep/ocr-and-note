@@ -1,0 +1,56 @@
+package kr.ocrnote.ui.note
+
+import kr.ocrnote.core.note.*
+import kr.ocrnote.data.*
+import java.util.UUID
+
+internal val Element.box get() = PaperBox(x, y, w, h)
+
+internal data class Picked(val strokes: List<Stroke> = emptyList(), val elements: List<Element> = emptyList()) {
+    val empty get() = strokes.isEmpty() && elements.isEmpty()
+    val bounds by lazy { boundsOf(elements.map { it.box } + strokes.map { inkBounds(it.points.samples, it.width / 2) }) }
+    val ids by lazy { (strokes.map { it.id } + elements.map { it.id }).toSet() }
+
+    fun transform(change: SelectionTransform) = Picked(
+        strokes.map { it.copy(points = change.apply(it.points), width = it.width * change.scale) },
+        elements.map {
+            val box = change.apply(it.box)
+            it.copy(x = box.x, y = box.y, w = box.w, h = box.h,
+                textScale = if (it.type == BlockType.TEXT) it.textScale * change.scale else it.textScale)
+        },
+    )
+
+    fun transfer(sheet: Sheet, layer: String, duplicate: Boolean): Picked {
+        val start = sheet.nextZ(layer)
+        val order = (strokes.map { it.z } + elements.map { it.z }).distinct().sorted().withIndex()
+            .associate { it.value to start + it.index }
+        fun id(original: String) = if (duplicate) UUID.randomUUID().toString() else original
+        return Picked(
+            strokes.map { it.copy(id = id(it.id), layerId = layer, z = order.getValue(it.z)) },
+            elements.map { it.copy(id = id(it.id), layerId = layer, z = order.getValue(it.z)) },
+        )
+    }
+}
+
+internal data class LassoSelection(val pageId: String, val layerId: String, val items: Picked)
+
+internal fun Sheet.pick(loop: List<InkPoint>): LassoSelection? {
+    if (!layer.visible) return null
+    val lasso = Lasso(loop)
+    val items = Picked(strokes.filter { it.layerId == activeId && lasso.selects(it.points) },
+        elements.filter { it.layerId == activeId && lasso.selects(it.box) })
+    return if (items.empty) null else LassoSelection(page.id, activeId, items)
+}
+
+internal fun Sheet.replacePicked(source: Picked, target: Picked): Sheet {
+    val current = elements.associateBy { it.id }
+    val restored = target.elements.map { old ->
+        val latest = current[old.id]
+        if (latest == null || latest.text == old.text) old else old.copy(text = latest.text,
+            h = textHeight(latest.text, old.w / old.textScale) * old.textScale)
+    }
+    return copy(
+        elements = (elements.filterNot { it.id in source.ids } + restored).sortedBy { it.z },
+        strokes = (strokes.filterNot { it.id in source.ids } + target.strokes).sortedBy { it.z },
+    )
+}
