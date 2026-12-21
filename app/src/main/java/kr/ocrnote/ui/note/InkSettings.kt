@@ -16,32 +16,54 @@ internal data class Brush(
     val style: LineStyle = LineStyle.SOLID,
     val mode: MarkerMode = MarkerMode.FIT,
     val nib: Nib = Nib.FOUNTAIN,
+    val tenths: Int = 0,
 ) {
     val activeNib get() = if (tool == InkTool.HIGHLIGHTER) Nib.HIGHLIGHT else nib
-    val width get() = if (tool == InkTool.PEN) listOf(1f, 2f, 3f, 5f, 8f)[size]
-        else listOf(8f, 12f, 18f, 24f, 32f)[size]
+    val widths get() = if (tool == InkTool.PEN) penWidths else broadWidths
+    val width get() = if (tenths == 0) widths[size] else tenths / 10f
+    fun preset(index: Int) = copy(size = index, tenths = 0)
 }
 
 private fun SharedPreferences.readBrush(key: String, default: Brush): Brush = Brush(
     if (getBoolean("$key.tape", default.tool == InkTool.TAPE)) InkTool.TAPE else
     if (getBoolean("$key.marker", default.tool == InkTool.HIGHLIGHTER)) InkTool.HIGHLIGHTER else InkTool.PEN,
-    getInt("$key.color", default.color), getInt("$key.size", default.size).coerceIn(0, 4),
+    getInt("$key.color", default.color), getInt("$key.size", default.size).coerceIn(0, 6),
     getInt("$key.pressure", default.sensitivity), getInt("$key.smoothing", 20),
     LineStyle.entries.firstOrNull { it.name == getString("$key.style", null) } ?: LineStyle.SOLID,
     MarkerMode.entries.firstOrNull { it.name == getString("$key.mode", null) } ?: MarkerMode.FIT,
     Nib.pens.firstOrNull { it.name == getString("$key.nib", null) } ?: default.nib,
+    getInt("$key.tenths", 0),
 )
 
 private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
     putBoolean("$key.marker", brush.tool == InkTool.HIGHLIGHTER)
         .putBoolean("$key.tape", brush.tool == InkTool.TAPE)
         .putInt("$key.color", brush.color).putInt("$key.size", brush.size)
+        .putInt("$key.tenths", brush.tenths)
         .putString("$key.nib", brush.nib.name)
         .putString("$key.style", brush.style.name).putString("$key.mode", brush.mode.name)
         .putInt("$key.pressure", brush.sensitivity).putInt("$key.smoothing", brush.smoothing)
 
 internal class InkSettings(context: Context) {
     private val prefs = context.getSharedPreferences("ink", Context.MODE_PRIVATE)
+    var bar by mutableStateOf(BarPosition(
+        Dock.entries.firstOrNull { it.name == prefs.getString("dock", null) } ?: Dock.TOP,
+        prefs.getFloat("x", 0f), prefs.getFloat("y", 0f)))
+        private set
+    var custom by mutableStateOf(prefs.getString("custom", "")!!.split(',').mapNotNull { it.toIntOrNull() })
+        private set
+
+    fun moveBar(position: BarPosition) {
+        bar = position
+        prefs.edit { putString("dock", bar.dock.name).putFloat("x", bar.x).putFloat("y", bar.y) }
+    }
+
+    fun addColor(color: Int) {
+        custom = (listOf(color) + custom).distinct()
+        prefs.edit { putString("custom", custom.joinToString(",")) }
+        applyBrush(brush.copy(color = color))
+    }
+
     private val marker = Brush(InkTool.HIGHLIGHTER, 0xffffdc31.toInt())
     var brush by mutableStateOf(prefs.readBrush("last", Brush()))
         private set
@@ -94,7 +116,7 @@ internal class InkSettings(context: Context) {
     }
 
     fun applyBrush(next: Brush) {
-        if (next.color != brush.color) recent = (listOf(next.color, brush.color) + recent).distinct().take(5)
+        if (next.color != brush.color) recent = (listOf(next.color, brush.color) + recent).distinct().take(6)
         brush = next
         prefs.edit {
             writeBrush("last", next).writeBrush(next.tool.name, next)
