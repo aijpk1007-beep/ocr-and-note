@@ -79,11 +79,16 @@ internal fun DockLayout(settings: InkSettings, model: NotesModel, header: @Compo
             if (bar.dock == Dock.FLOAT) {
                 BoxWithConstraints(Modifier.matchParentSize()) {
                     val width = minOf(maxWidth, 336.dp)
-                    Surface(Modifier.width(width).offset {
-                        IntOffset((bar.x * constraints.maxWidth - 16.dp.toPx()).roundToInt()
-                            .coerceIn(0, constraints.maxWidth - width.roundToPx()),
-                            (bar.y * constraints.maxHeight - 24.dp.toPx()).roundToInt()
-                                .coerceIn(0, (constraints.maxHeight - 48.dp.roundToPx()).coerceAtLeast(0)))
+                    Surface(Modifier.width(width).layout { measurable, bounds ->
+                        val tools = measurable.measure(bounds)
+                        layout(tools.width, tools.height) {
+                            tools.place(
+                                (bar.x * constraints.maxWidth - 16.dp.toPx()).roundToInt()
+                                    .coerceIn(0, constraints.maxWidth - tools.width),
+                                (bar.y * constraints.maxHeight - 24.dp.toPx()).roundToInt()
+                                    .coerceIn(0, constraints.maxHeight - tools.height)
+                            )
+                        }
                     }, shape = MaterialTheme.shapes.medium, shadowElevation = 6.dp) { horizontal() }
                 }
             }

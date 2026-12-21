@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.Offset
@@ -148,35 +147,64 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
     var practice by remember(page.id) { mutableStateOf("") }
     val bar = root.ink.bar
     val vertical = bar.dock == Dock.LEFT || bar.dock == Dock.RIGHT
-    val extra: @Composable () -> Unit = {
+    val extra: @Composable ToolStrip.() -> Unit = {
         val selected = remember(doc, model.selected) {
             doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
         }
-        if (root.paired) {
-            SmallAction(if (root.links.selecting) "선택 끝" else "영역 선택") {
+        if (root.paired && (vertical || dismiss != null)) {
+            @Composable
+            fun linkAction(label: String, action: () -> Unit) {
+                if (dismiss == null) SmallAction(label, action = action)
+                else DropdownMenuItem({ Text(label) }, { dismiss?.invoke(); action() })
+            }
+            linkAction(if (root.links.selecting) "선택 끝" else "영역 선택") {
                 root.links.selecting = !root.links.selecting
                 root.links.area = null
             }
-            SmallAction(if (root.links.visible) "실 보기 ✓" else "실 보기") {
+            linkAction(if (root.links.visible) "실 보기 ✓" else "실 보기") {
                 root.links.threads = !root.links.visible
             }
-            if (root.links.selecting) SmallAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
-            if (root.links.phone) SmallAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
+            if (root.links.selecting) linkAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
+            if (root.links.phone) linkAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
         }
         ShapeTool(model, enabled)
-        ToolChoice(Icons.Default.VisibilityOff, "가리개", enabled, taping) {
+        Item(6, Icons.Default.VisibilityOff, "가리개", enabled, taping) {
             focus.clearFocus()
             model.clearSelection()
             ink.shapePanel = false
             ink.selectionOption = null
             ink.choose(InkTool.TAPE)
         }
-        ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
+        Item(5, Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
             model.ink.exitSpecial()
             model.picked = null
             model.addText()
         }
-        ToolChoice(if (live != null) Icons.Default.Stop else Icons.Default.Mic,
+        Item(7, Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
+            model.ink.exitSpecial()
+            model.picked = null
+            if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+        }
+        if (vertical) HorizontalDivider() else if (slots > 8) VerticalDivider(Modifier.padding(horizontal = 5.dp).height(24.dp))
+        Item(8, Icons.Default.FileOpen, "가져오기", enabled) {
+            model.ink.exitSpecial()
+            model.picked = null
+            if (model.writable()) model.importing = ImportStep.Sources
+        }
+    }
+    var overflow by remember { mutableStateOf(false) }
+    val secondary: @Composable (Boolean) -> Unit = { menuMode ->
+        @Composable
+        fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+                 available: Boolean, active: Boolean, action: () -> Unit) {
+            if (menuMode) DropdownMenuItem(
+                text = { Text(label) },
+                leadingIcon = { Icon(icon, null) },
+                enabled = available,
+                onClick = { overflow = false; action() }
+            ) else ToolChoice(icon, label, available, active, action)
+        }
+        item(if (live != null) Icons.Default.Stop else Icons.Default.Mic,
             if (live != null) "녹음 끝내기" else if (model.micDenied) "녹음 (마이크 권한 필요)" else "녹음",
             enabled && !model.micDenied && (live == null || live.noteId == doc.note.id), live != null) {
             model.ink.exitSpecial()
@@ -185,48 +213,49 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 android.content.pm.PackageManager.PERMISSION_GRANTED) record()
             else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
         }
-        ToolChoice(Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
+        item(Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
             model.ink.exitSpecial()
             model.player.open = !model.player.open
             if (!model.player.open) model.player.release()
         }
-        ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
-            model.ink.exitSpecial()
-            model.picked = null
-            if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-        }
-        if (vertical) HorizontalDivider() else VerticalDivider(Modifier.padding(horizontal = 5.dp).height(24.dp))
-        ToolChoice(Icons.Default.FileOpen, "가져오기", enabled) {
-            model.ink.exitSpecial()
-            model.picked = null
-            if (model.writable()) model.importing = ImportStep.Sources
-        }
-        ToolChoice(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null) {
+        item(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null, false) {
             focus.clearFocus()
             model.ink.exitSpecial()
             model.picked = null
             layers = true
         }
-        ToolChoice(Icons.Default.AddCircleOutline, "쪽 추가", enabled) {
+        item(Icons.Default.AddCircleOutline, "쪽 추가", enabled, false) {
             model.ink.exitSpecial()
             model.picked = null
             model.addPage()
         }
-        ToolChoice(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled) { book() }
+        item(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled, false) { book() }
+        if (menuMode) item(Icons.Default.PictureAsPdf, EXPORT, enabled, false) {
+            model.export.open(doc.note.id, false, doc, model.current)
+        }
     }
     val tools: @Composable RowScope.() -> Unit = {
-        BarHandle(root.ink, vertical = false)
-        InkTools(model, enabled)
-        val tools = rememberScrollState()
-        val surface = MaterialTheme.colorScheme.surface
-        Row(Modifier.weight(1f).drawWithContent {
-            drawContent()
-            val edge = 24.dp.toPx()
-            val clear = surface.copy(alpha = 0f)
-            if (tools.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(surface, clear), 0f, edge))
-            if (tools.canScrollForward) drawRect(Brush.horizontalGradient(listOf(clear, surface), size.width - edge, size.width))
-        }.horizontalScroll(tools).wrapContentWidth(Alignment.Start), verticalAlignment = Alignment.CenterVertically) {
-            extra()
+        BoxWithConstraints(Modifier.weight(1f)) {
+            // 손잡이 32dp와 더보기 40dp를 먼저 확보한다.
+            val compact = maxWidth < 680.dp || root.paired
+            val slots = if (compact) ((maxWidth - 72.dp) / 40.dp).toInt().coerceIn(0, 7) else Int.MAX_VALUE
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BarHandle(root.ink, vertical = false)
+                with(ToolStrip(slots)) {
+                    InkTools(model, enabled)
+                    extra()
+                }
+                if (compact) Box {
+                    ToolChoice(Icons.Default.MoreHoriz, "도구 더보기", true) { overflow = true }
+                    DropdownMenu(overflow, { overflow = false }) {
+                        with(ToolStrip(slots) { overflow = false }) {
+                            InkTools(model, enabled)
+                            extra()
+                        }
+                        secondary(true)
+                    }
+                } else secondary(false)
+            }
         }
     }
     val header: @Composable RowScope.(Boolean) -> Unit = { wide ->
@@ -315,12 +344,14 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
         if (model.player.open) PlaybackBar(model)
         if (model.finder.open) NoteFindBar(model, doc.note.id)
         if (model.ink.shapePanel) ShapeTools(model.ink)
-        else if (model.ink.shapes && model.ink.shapeMenu) doc.sheets.find { page -> page.strokes.any { it.id == model.ink.shapeId } }?.let { ShapeMenu(model, it) }
     }, horizontal = { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { tools() } },
         verticalTools = {
             BarHandle(root.ink, vertical = true)
-            InkTools(model, enabled)
-            extra()
+            with(ToolStrip()) {
+                InkTools(model, enabled)
+                extra()
+            }
+            secondary(false)
         }, pages = pages)
 }
 
@@ -423,14 +454,16 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
         shield()
         val lasso = model.ink.lasso
         val selection = model.picked.takeIf { lasso }
+        val shapeId = model.ink.shapeId.takeIf { model.ink.shapes && model.ink.shapeMenu && !model.ink.shapePanel }
         if (lasso && selection == null) {
             SelectionTools(model, Modifier.align(Alignment.TopCenter).padding(top = 6.dp).shadow(4.dp))
-        } else if (selection != null || (!lasso && model.selected != null && !model.ink.shapes)) {
+        } else if (shapeId != null || selection != null || (!lasso && model.selected != null && !model.ink.shapes)) {
             val info = list.layoutInfo
             for (item in info.visibleItemsInfo) {
                 val sheet = doc.sheets.getOrNull(item.index)?.takeIf { it.page.id == item.key } ?: continue
                 val element = sheet.elements.find { !lasso && it.id == model.selected }
-                val bounds = element?.box ?: selection?.takeIf { it.pageId == item.key }?.items?.bounds ?: continue
+                val shape = shapeId?.let { id -> sheet.strokes.find { it.id == id && it.layerId == sheet.activeId } }
+                val bounds = shape?.let { inkBounds(it.points.samples) } ?: element?.box ?: selection?.takeIf { it.pageId == item.key }?.items?.bounds ?: continue
                 val factor = width / sheet.page.width
                 val top = with(density) { (item.offset - info.viewportStartOffset).toDp() } + factor * bounds.y
                 val bottom = top + factor * bounds.h
@@ -442,14 +475,17 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
                         val menu = measurable.measure(limits.copy(minWidth = 0, minHeight = 0))
                         layout(limits.maxWidth, limits.maxHeight) {
                             val gap = 18.dp.roundToPx()
-                            val above = top.roundToPx() - menu.height - gap
+                            // 도형 위쪽의 회전 손잡이(32dp)를 가리지 않는다.
+                            val handle = if (shape != null) 32.dp.roundToPx() else 0
+                            val above = top.roundToPx() - menu.height - gap - handle
                             val y = if (above >= 0) above else bottom.roundToPx() + gap
                             val x = (left.roundToPx() + right.roundToPx() - menu.width) / 2
                             menu.place(x.coerceIn(0, limits.maxWidth - menu.width),
                                 y.coerceIn(0, limits.maxHeight - menu.height))
                         }
                     }.widthIn(max = 344.dp).shadow(4.dp)
-                    if (element != null) ElementTools(model, sheet, element, bubble)
+                    if (shape != null) ShapeMenu(model, sheet, bubble)
+                    else if (element != null) ElementTools(model, sheet, element, bubble)
                     else SelectionTools(model, bubble)
                 }
             }

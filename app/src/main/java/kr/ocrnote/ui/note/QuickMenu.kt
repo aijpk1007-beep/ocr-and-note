@@ -69,11 +69,27 @@ internal fun QuickMenu(model: NotesModel) {
         BackHandler { dismiss() }
         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
         val width = minOf(maxWidth, 328.dp)
-        var height by remember { mutableIntStateOf(0) }
-        Surface(Modifier.width(width).onSizeChanged { height = it.height }.offset {
-            IntOffset((point.x - width.toPx() / 2).roundToInt().coerceIn(0, constraints.maxWidth - width.roundToPx()),
-                (point.y - height / 2).roundToInt().coerceIn(0, (constraints.maxHeight - height).coerceAtLeast(0)))
-        }, shape = RoundedCornerShape(36.dp), shadowElevation = 8.dp) {
+        Surface(Modifier.layout { measurable, bounds ->
+            val menu = measurable.measure(bounds)
+            val gap = 12.dp.roundToPx()
+            val x = point.x.roundToInt()
+            val y = point.y.roundToInt()
+            val right = bounds.maxWidth - menu.width
+            val bottom = bounds.maxHeight - menu.height
+            val left = when {
+                x + gap <= right -> x + gap
+                x >= menu.width + gap -> x - menu.width - gap
+                else -> x - menu.width / 2
+            }
+            val top = when {
+                y + gap <= bottom -> y + gap
+                y >= menu.height + gap -> y - menu.height - gap
+                else -> y - menu.height / 2
+            }
+            layout(bounds.maxWidth, bounds.maxHeight) {
+                menu.place(left.coerceIn(0, right), top.coerceIn(0, bottom))
+            }
+        }.width(width), shape = RoundedCornerShape(36.dp), shadowElevation = 8.dp) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 val brush = settings.brush
