@@ -185,7 +185,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             model.picked = null
             if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
         }
-        if (vertical) HorizontalDivider() else if (slots > 8) VerticalDivider(Modifier.padding(horizontal = 5.dp).height(24.dp))
+        if (vertical) Spacer(Modifier.height(8.dp)) else if (slots > 8) Spacer(Modifier.width(10.dp))
         Item(8, Icons.Default.FileOpen, "가져오기", enabled) {
             model.ink.exitSpecial()
             model.picked = null
@@ -456,7 +456,7 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
         val selection = model.picked.takeIf { lasso }
         val shapeId = model.ink.shapeId.takeIf { model.ink.shapes && model.ink.shapeMenu && !model.ink.shapePanel }
         if (lasso && selection == null) {
-            SelectionTools(model, Modifier.align(Alignment.TopCenter).padding(top = 6.dp).shadow(4.dp))
+            SelectionTools(model, Modifier.align(Alignment.TopCenter).padding(top = 6.dp).softCard())
         } else if (shapeId != null || selection != null || (!lasso && model.selected != null && !model.ink.shapes)) {
             val info = list.layoutInfo
             for (item in info.visibleItemsInfo) {
@@ -483,7 +483,7 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
                             menu.place(x.coerceIn(0, limits.maxWidth - menu.width),
                                 y.coerceIn(0, limits.maxHeight - menu.height))
                         }
-                    }.widthIn(max = 344.dp).shadow(4.dp)
+                    }.widthIn(max = 344.dp).softCard()
                     if (shape != null) ShapeMenu(model, sheet, bubble)
                     else if (element != null) ElementTools(model, sheet, element, bubble)
                     else SelectionTools(model, bubble)
@@ -516,21 +516,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
                 if (page.bottomMargin > 0) drawLine(edge, Offset(0f, y), Offset(x, y), 1.dp.toPx(), pathEffect = dash)
             }
             if (page.pdfId != null) PdfBackground(page, width, preview, model, ink) else Canvas(Modifier.matchParentSize()) {
-                val step = scale.screen(LINE)
-                val color = PaperColors.rule
-                if (page.paper != Paper.BLANK) {
-                    var y = step
-                    while (y < size.height) {
-                        if (page.paper != Paper.DOT) drawLine(color, Offset(0f, y), Offset(size.width, y))
-                        var x = step
-                        while (x < size.width) {
-                            if (page.paper == Paper.DOT) drawCircle(color, scale.screen(1.4f), Offset(x, y))
-                            if (page.paper == Paper.GRID && y == step) drawLine(color, Offset(x, 0f), Offset(x, size.height))
-                            x += step
-                        }
-                        y += step
-                    }
-                }
+                drawPaper(page.paper, page.paperColor, page.width, page.height)
             }
             val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
             val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else

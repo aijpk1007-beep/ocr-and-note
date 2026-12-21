@@ -176,7 +176,7 @@ internal fun RecordingBadge() {
         }
     }
     Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).background(Color(0xFFD32F2F), CircleShape))
+        Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.error, CircleShape))
         Spacer(Modifier.width(4.dp))
         Text(clock(now - live.startedAt), style = MaterialTheme.typography.labelMedium)
     }
@@ -199,7 +199,7 @@ internal fun PlaybackBar(model: NotesModel) {
             model.deleteRecording(target)
         }
     }
-    Surface(tonalElevation = 2.dp) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ToolIcon(Icons.Default.Replay10, "10초 뒤로", player.current != null) { player.skip(-SKIP_MS) }

@@ -5,7 +5,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.*
 
-data class BackupInfo(val date: Long, val count: Int, val version: Int = 4)
+data class BackupInfo(val date: Long, val count: Int, val version: Int = 5)
 
 class BackupIds(private val occupied: (String, String) -> Boolean) {
     private val changes = mutableMapOf<Pair<String, String>, String>()
@@ -43,7 +43,7 @@ fun ZipFile.preview(): BackupInfo {
     return verified("format") { stream ->
         val input = DataInputStream(stream)
         val version = input.readInt()
-        require(version in 1..4)
+        require(version in 1..5)
         BackupInfo(input.readLong(), input.readInt(), version).also { require(it.count >= 0) }
     }
 }
@@ -72,7 +72,11 @@ fun InputStream.backupHash(tick: () -> Unit): String {
 }
 
 // 첫 형식은 Room 8에 해당한다. 2부터 여백과 다시 풀기 상태를, 3부터 녹음 시점을 함께 보관한다.
-fun BackupInfo.migrationDefaults(table: String): Map<String, Int?> = buildMap {
+fun BackupInfo.migrationDefaults(table: String): Map<String, Any?> = buildMap {
+    if (version < 5) when (table) {
+        "Note" -> putAll(mapOf("favorite" to 0, "trashed" to 0, "tagNames" to "", "language" to "한국어"))
+        "Page" -> put("paperColor", -1)
+    }
     if (version == 1) when (table) {
         "Page" -> putAll(mapOf("rightMargin" to 0, "bottomMargin" to 0, "retryFrom" to null))
         "Layer" -> put("hiddenForRetry", 0)

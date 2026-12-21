@@ -80,7 +80,7 @@ internal fun SearchScreen(model: NotesModel, back: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         EditField(query, "공책·글·그림 글자·교재 검색 (초성 가능)", true, true) { query = it }
     }
-    HorizontalDivider()
+    Spacer(Modifier.height(8.dp))
     val groups = remember(hits) { hits.groupBy { it.entry.noteId }.values.toList() }
     if (query.isNotBlank() && groups.isEmpty()) Muted("찾은 내용이 없습니다.", Modifier.padding(16.dp))
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -102,7 +102,7 @@ internal fun SearchScreen(model: NotesModel, back: () -> Unit) {
                         Muted((hit.pageNumber?.let { "${it}쪽 · " } ?: "") + hit.entry.kind.label())
                         Highlighted(hit, query)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
@@ -163,8 +163,8 @@ internal fun BoxScope.FlashMark(model: NotesModel, pageId: String, scale: kr.ocr
         Box(Modifier.offset(scale.screen(box.x - pad).toDp(), scale.screen(box.y - pad).toDp())
             .size(scale.screen(box.w + 2 * pad).toDp(), scale.screen(box.h + 2 * pad).toDp())
             .alpha(alpha.value)
-            .background(Color(0xFFFFC107).copy(alpha = .35f), MaterialTheme.shapes.small)
-            .border(BorderStroke(2.dp, Color(0xFFFF8F00)), MaterialTheme.shapes.small))
+            .background(kr.ocrnote.ui.theme.searchHighlight.copy(alpha = .35f), MaterialTheme.shapes.small)
+            .border(BorderStroke(2.dp, kr.ocrnote.ui.theme.searchBorder), MaterialTheme.shapes.small))
     }
 }
 

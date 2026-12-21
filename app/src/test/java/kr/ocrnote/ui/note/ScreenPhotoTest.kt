@@ -284,7 +284,8 @@ class ScreenPhotoTest {
         fun visible(text: String) = ui.waitUntil(15000) { ui.onNodeWithText(text).isDisplayed() }
         visible("오늘 복습 1")
         photos("review-library" + suffix, "오늘 복습 1")
-        ui.onNodeWithContentDescription("설정").performClick()
+        ui.onNodeWithContentDescription("서재 더보기").performClick()
+        ui.onNodeWithText("설정").performClick()
         photos("review-settings" + suffix, "복습 알림")
         ui.onNodeWithText("취소").performClick()
         ui.onNodeWithText("오늘 복습 1").performClick()
@@ -304,7 +305,8 @@ class ScreenPhotoTest {
 
     private fun backupPhotos(suffix: String) {
         start()
-        ui.onNodeWithContentDescription("설정").performClick()
+        ui.onNodeWithContentDescription("서재 더보기").performClick()
+        ui.onNodeWithText("설정").performClick()
         ui.onNodeWithText("백업").performClick()
         photos("backup-menu" + suffix, "전체 백업")
         fun show(page: BackupPage, message: String) {
@@ -1074,8 +1076,9 @@ class ScreenPhotoTest {
     @Test
     fun rememberBookChoicesAndAddPage() {
         start()
+        ui.onNodeWithContentDescription("추가").performClick()
         ui.onNodeWithText("새 공책").performClick()
-        val choices = listOf("장미", "모눈", "B5", "가로")
+        val choices = listOf("체리", "속지", "모눈", "B5", "가로")
         choices.forEach { ui.onNodeWithText(it).performClick() }
         ui.onNodeWithText("만들기").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
@@ -1089,15 +1092,40 @@ class ScreenPhotoTest {
             doc.note.id
         }
         ui.onNodeWithContentDescription("뒤로").performClick()
-        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil("저장된 공책이 서재에 표시됨", 10000) {
+            ui.waitForIdle()
+            ui.onNodeWithText("내 공책").isDisplayed() && ui.onAllNodesWithText("기록")[0].isDisplayed()
+        }
         val saved = runBlocking(Dispatchers.IO) { checkNotNull(model.store.load(bookId)) }
         check(saved.note.title == "기록" && saved.sheets.size == 2)
         check(saved.sheets.all { it.elements.isEmpty() })
-        // 같은 제목이 최근과 모든 공책에 함께 표시된다.
         ui.onAllNodesWithText("기록")[0].assertIsDisplayed()
         ui.onNodeWithContentDescription("추가").performClick()
         ui.onNode(hasText("새 공책") and hasAnyAncestor(isPopup())).performClick()
-        choices.forEach { ui.onNodeWithText(it).assertIsSelected() }
+        ui.onNodeWithText("체리").assertIsSelected()
+        ui.onNodeWithText("속지").performClick()
+        choices.drop(1).forEach { ui.onNodeWithText(it).assertIsSelected() }
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
+    fun libraryLandscape() = libraryPhoto("landscape")
+
+    @Test @Config(qualifiers = "ko-rKR-sw800dp-w800dp-h1200dp-port-mdpi")
+    fun libraryPortrait() = libraryPhoto("portrait")
+
+    private fun libraryPhoto(device: String) {
+        start()
+        runBlocking(Dispatchers.IO) {
+            val covers = listOf("plain", "moss", "rose", "sand", "stripe", "dot", "grid", "band",
+                "orange", "sunset", "leaves", "confetti")
+            val titles = listOf("독서", "수학", "일기", "과학", "영어", "아이디어", "여행 계획", "생물",
+                "요리", "하루 기록", "식물 관찰", "미술")
+            covers.forEachIndexed { i, key ->
+                model.store.save(Document(Note(title = titles[i], cover = key, createdAt = 1760000000000L - i * 86400000L)))
+            }
+        }
+        ui.waitUntil(10000) { ui.onAllNodesWithText("독서").fetchSemanticsNodes().isNotEmpty() }
+        photos("033-$device", "내 공책")
     }
 
     @Test
@@ -1134,13 +1162,13 @@ class ScreenPhotoTest {
             )).first)
         }
         ui.waitUntil(10000) { ui.onAllNodesWithText(note.title).fetchSemanticsNodes().isNotEmpty() }
-        photos("notes", "최근")
+        photos("notes", "내 공책")
         fun view(label: String) {
             ui.onNodeWithContentDescription("보기 방식").performClick()
             ui.onNodeWithText(label).performClick()
         }
         view("첫 쪽으로 보기")
-        // 최근과 모든 공책에서 첫 쪽 조회와 그림 디코딩이 각각 끝나야 한다.
+        // 첫 쪽 조회와 그림 디코딩이 끝나야 한다.
         val previews = ui.onAllNodes(hasText(note.title) and hasContentDescription("사진"))
         val mainLooper = shadowOf(android.os.Looper.getMainLooper())
         ui.waitUntil(10000) {
@@ -1148,12 +1176,12 @@ class ScreenPhotoTest {
             mainLooper.idle()
             ui.mainClock.advanceTimeByFrame()
             ui.waitForIdle()
-            previews.fetchSemanticsNodes().size == 2
+            previews.fetchSemanticsNodes().size == 1
         }
-        photos("pages", "최근")
+        photos("pages", "내 공책")
         view("목록")
-        photos("list", "모든 공책")
-        view("표지로 보기")
+        photos("list", "내 공책")
+        view("표지 크게")
         runBlocking(Dispatchers.IO) {
             val file = model.store.image("note-images/illustration")
             val app = model.getApplication<android.app.Application>()
@@ -1162,16 +1190,24 @@ class ScreenPhotoTest {
             val key = model.store.copyCover(cropped)
             model.store.save(Document(Note(title = "여행 일지", cover = key)))
         }
-        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진 표지").fetchSemanticsNodes().size == 2 }
-        photos("photo-covers", "최근")
+        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("사진 표지").fetchSemanticsNodes().size == 1 }
+        photos("photo-covers", "내 공책")
         ui.onNodeWithContentDescription("추가").performClick()
-        photos("add", "스캔해서 PDF 만들기")
+        photos("add", "카메라로 찍기(스캔)")
         ui.onNodeWithText("새 공책").performClick()
         ui.onNodeWithText("사진으로").assertIsDisplayed()
         photos("create", "만들기")
-        ui.onNodeWithContentDescription("닫기").performClick()
+        ui.onNodeWithText("속지").performClick()
+        ui.onNodeWithText("공부").performClick()
+        ui.onNodeWithText("코넬").performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("미색").performClick().assertIsSelected()
+        photos("033-study", "코넬")
+        ui.onNodeWithText("취소").performClick()
+        ui.onNodeWithContentDescription("서재 메뉴").performClick()
+        photos("033-drawer", "여행")
         ui.onNodeWithText("여행").performClick()
-        photos("folder", "폴더 안 공책")
+        ui.waitUntil(10000) { ui.runOnIdle { model.folder == "trip" } && ui.onAllNodesWithText(note.title)[0].isDisplayed() }
+        photos("folder", "전체")
         ui.onAllNodesWithText(note.title)[0].performTouchInput { longClick() }
         photos("actions", "표지 바꾸기")
         ui.onNodeWithText("표지 바꾸기").performClick()
@@ -1412,8 +1448,9 @@ class ScreenPhotoTest {
         ui.runOnIdle { model.clearSelection(); model.ink.exitSpecial() }
         // 서재: 검색(초성 포함)과 발췌 모음
         ui.onNodeWithContentDescription("뒤로").performClick()
-        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("검색").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("내 공책").fetchSemanticsNodes().isNotEmpty() }
+        if (!ui.onNodeWithText("검색").isDisplayed()) ui.onNodeWithContentDescription("서재 메뉴").performClick()
+        ui.onNodeWithText("검색").performScrollTo().performClick()
         type("ㅇㄱㅎㄱ")
         ui.waitUntil("서재 검색", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("1쪽 · 글").fetchSemanticsNodes().isNotEmpty() }
         photos("$prefix-library", "1쪽 · 글")
@@ -1427,11 +1464,12 @@ class ScreenPhotoTest {
             model.close()
         }
         ui.waitUntil("서재로 돌아오기", 10000) { ui.waitForIdle(); model.document == null && !model.busy }
-        ui.waitUntil("서재 화면", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() ||
+        ui.waitUntil("서재 화면", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("내 공책").fetchSemanticsNodes().isNotEmpty() ||
             ui.onAllNodesWithContentDescription("뒤로").fetchSemanticsNodes().isNotEmpty() }
-        if (ui.onAllNodesWithText("최근").fetchSemanticsNodes().isEmpty()) ui.onNodeWithContentDescription("뒤로").performClick()
-        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("발췌 모음").performClick()
+        if (ui.onAllNodesWithText("내 공책").fetchSemanticsNodes().isEmpty()) ui.onNodeWithContentDescription("뒤로").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("내 공책").fetchSemanticsNodes().isNotEmpty() }
+        if (!ui.onNodeWithText("발췌 모음").isDisplayed()) ui.onNodeWithContentDescription("서재 메뉴").performClick()
+        ui.onNodeWithText("발췌 모음").performScrollTo().performClick()
         ui.waitUntil("발췌 모음", 10000) { ui.waitForIdle(); ui.onAllNodesWithText("${note.title} · 1쪽").fetchSemanticsNodes().isNotEmpty() }
         photos("$prefix-shelf", "모든 태그")
         ui.onNodeWithText(extra).performClick()
@@ -1905,7 +1943,10 @@ class ScreenPhotoTest {
         photos("note-pdf", "속지 포함")
         choose("취소")
         icon("뒤로")
-        ui.waitUntil(10000) { ui.onAllNodesWithText("최근").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil("저장된 공책이 서재에 표시됨", 10000) {
+            ui.waitForIdle()
+            ui.onNodeWithText("내 공책").isDisplayed() && ui.onAllNodesWithText(book.title)[0].isDisplayed()
+        }
         ui.onAllNodesWithText(book.title)[0].performTouchInput { longClick() }
         choose("인쇄")
         ui.waitUntil(10000) { ui.onAllNodesWithText("숨긴 층 포함").fetchSemanticsNodes().isNotEmpty() }

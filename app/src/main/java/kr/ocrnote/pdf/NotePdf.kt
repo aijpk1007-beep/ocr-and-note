@@ -117,27 +117,17 @@ private fun PDPageContentStream.color(argb: Int) {
 }
 
 private fun PDPageContentStream.ruling(page: Page) {
+    if (page.pdfId == null && page.paperColor != -1) {
+        color(page.paperColor)
+        addRect(0f, 0f, page.width, page.height)
+        fill()
+    }
     if (page.paper == Paper.BLANK) return
-    color(PaperColors.rule.toArgb())
-    setLineWidth(if (page.paper == Paper.DOT) 2.8f else .6f)
-    var y = LINE
-    while (y < page.height) {
-        if (page.paper != Paper.DOT) {
-            moveTo(0f, y)
-            lineTo(page.width, y)
-        }
-        var x = LINE
-        while (x < page.width) {
-            if (page.paper == Paper.DOT) {
-                moveTo(x, y)
-                lineTo(x, y)
-            } else if (page.paper == Paper.GRID && y == LINE) {
-                moveTo(x, 0f)
-                lineTo(x, page.height)
-            }
-            x += LINE
-        }
-        y += LINE
+    color(if (page.paperColor == Color.BLACK) Color.GRAY else PaperColors.rule.toArgb())
+    setLineWidth(when (page.paper) { Paper.DOT -> 2.8f; Paper.BOLD -> 1.8f; else -> .6f })
+    page.paper.draw(page.width, page.height) { x, y, right, bottom ->
+        moveTo(x, y)
+        lineTo(right, bottom)
     }
     stroke()
 }
