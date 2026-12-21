@@ -133,14 +133,6 @@ internal fun Colors(settings: InkSettings, colors: List<Int>, selected: Int? = s
 }
 
 @Composable
-private fun Adjustment(label: String, value: Int, change: (Int) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Muted("$label $value%", Modifier.width(126.dp))
-        Slider(value.toFloat(), { change(it.roundToInt()) }, valueRange = 0f..100f)
-    }
-}
-
-@Composable
 private fun NibPreview(nib: Nib) {
     val color = MaterialTheme.colorScheme.onSurface
     val path = remember(nib, color) {
@@ -182,16 +174,18 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                     settings.eraser(size = it)
                 }
             } else {
+                StrokePreview(brush, Modifier.padding(vertical = 4.dp))
                 if (brush.tool == InkTool.PEN) {
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         for (nib in Nib.pens) {
-                            PreviewChoice(nib == brush.nib, { settings.applyBrush(brush.copy(nib = nib)) }) {
+                            PreviewChoice(nib == brush.nib, { settings.applyBrush(settings.withNib(nib)) }) {
                                 NibPreview(nib)
                                 Muted(nib.label)
                             }
                         }
                     }
                 }
+                WidthPanel(settings)
                 if (brush.tool != InkTool.PEN) {
                     ChoiceRow(if (brush.tool == InkTool.TAPE) listOf(MarkerMode.FIT, MarkerMode.STRAIGHT) else MarkerMode.entries, brush.mode, true, {
                         when (it) {
@@ -213,7 +207,6 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                     Muted("최근 색", Modifier.width(86.dp))
                     Colors(settings, settings.recent)
                 }
-                WidthChoices(brush, settings::applyBrush)
                 if (brush.tool != InkTool.TAPE) StyleChoices(settings)
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     Muted("즐겨찾기 펜", Modifier.width(86.dp))
@@ -230,9 +223,6 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                 var details by remember(brush.tool) { mutableStateOf(false) }
                 SmallAction(if (details) "세부 설정 ▴" else "세부 설정 ▾") { details = !details }
                 if (details) {
-                    FineWidth(settings)
-                    if (brush.tool != InkTool.TAPE) Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
-                    Adjustment("손떨림 보정", brush.smoothing) { settings.applyBrush(brush.copy(smoothing = it)) }
                     if (brush.tool == InkTool.PEN) Row(verticalAlignment = Alignment.CenterVertically) {
                         Muted("멈추면 도형 고치기", Modifier.weight(1f))
                         Switch(settings.straighten, settings::autoShape)
@@ -244,7 +234,7 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
             if (buttons) {
                 Muted("한 번 누르기")
                 ChoiceRow(PenAction.entries, settings.singlePress, true, { it.label }, true) { settings.buttonAction(it) }
-                Muted("설정 → 유용한 기능 → S펜 → 에어 커맨드에서 펜 버튼으로 열기를 끄세요")
+                Muted("삼성 메뉴가 같이 뜨면 설정 → 유용한 기능 → S펜 → 에어 커맨드에서 펜 버튼으로 열기를 끄세요.")
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Muted("필기할 때 시스템 막대 숨기기", Modifier.weight(1f))
@@ -345,7 +335,7 @@ internal fun BrushShortcut(ink: InkSettings, index: Int, enabled: Boolean) {
     var editing by remember(brush.tool) { mutableStateOf(false) }
     SampleChoice(label, if (color) brush.color == value else brush.width == next.width,
         { ink.applyBrush(next) }, edit = { editing = true }, enabled = enabled) {
-        val size = if (color) 22.dp else (4 + value * 3).dp
+        val size = if (color) 22.dp else mmDp(next.mm, 4f, 24f)
         Box(Modifier.size(size).background(if (color) Color(value) else MaterialTheme.colorScheme.onSurface, CircleShape)
             .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
     }

@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush as Gradient
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -38,6 +39,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.*
 import kr.ocrnote.core.note.*
 import android.os.SystemClock
+import androidx.compose.ui.input.pointer.PointerEventType
+import kotlinx.coroutines.*
 import kr.ocrnote.data.InkTool
 import kr.ocrnote.ui.*
 import kotlin.math.roundToInt
@@ -57,6 +60,8 @@ internal class HoverButton {
         }
     // Called for every pen contact start, before the canvas sees it.
     var penDown: ((Offset) -> Unit)? = null
+    // Pen hovering over the screen: a position, or null when the pen left the hover range.
+    var hover: ((Offset?) -> Unit)? = null
 
     /** A finger next to a pen is a palm: menu items ignore it. */
     fun penNear(now: Long = SystemClock.uptimeMillis()) = now - lastPen in 0..1000L
@@ -73,6 +78,8 @@ internal class HoverButton {
         lastPen = SystemClock.uptimeMillis()
         point = Offset(event.getX(i), event.getY(i))
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) penDown?.invoke(point)
+        if (action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_ENTER) hover?.invoke(point)
+        if (action == MotionEvent.ACTION_HOVER_EXIT) hover?.invoke(null)
         if (shortcut == null) return
         val down = event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
         when (action) {
@@ -92,8 +99,11 @@ internal class HoverButton {
 
 private enum class Page { MAIN, PENS, COLORS, WHEEL, WIDTH, FAVORITES }
 
-private val MenuSize = 176.dp
-private val DotSize = 40.dp
+private val MenuSize = 140.dp
+private val DotSize = 32.dp
+private val RingSize = 192.dp
+private val RingRadius = 74.dp
+private val DotRadius = 50.dp
 
 // Taps from the pen (or a finger far from the pen) only; a palm resting next to the pen is ignored.
 @Composable
@@ -114,14 +124,40 @@ private fun Modifier.menuTap(onTap: () -> Unit): Modifier {
     }
 }
 
+// A pen (or mouse) resting on the item for a moment opens it; no press needed.
+@Composable
+private fun Modifier.menuHover(onHover: () -> Unit): Modifier {
+    val hover by rememberUpdatedState(onHover)
+    return pointerInput(Unit) {
+        coroutineScope {
+            var wait: Job? = null
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val pen = event.changes.any { it.type != PointerType.Touch }
+                    when (event.type) {
+                        PointerEventType.Enter -> if (pen) {
+                            wait?.cancel()
+                            wait = launch { delay(220); hover() }
+                        }
+                        PointerEventType.Exit -> { wait?.cancel(); wait = null }
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Dot(label: String, modifier: Modifier = Modifier, size: Dp = DotSize, selected: Boolean = false,
-                tap: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+                hover: (() -> Unit)? = null, tap: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Box(modifier.size(size).clip(CircleShape)
-        .background(if (selected) colors.primaryContainer else colors.surface.copy(alpha = .9f), CircleShape)
-        .border(1.dp, colors.outline.copy(alpha = .4f), CircleShape)
+        .background(if (selected) colors.primaryContainer else colors.surface.copy(alpha = .55f), CircleShape)
+        .border(1.dp, colors.outline.copy(alpha = .3f), CircleShape)
         .semantics { contentDescription = label; role = Role.Button; onClick(label) { tap(); true } }
+        .then(if (hover != null) Modifier.menuHover(hover) else Modifier)
         .menuTap(tap), contentAlignment = Alignment.Center, content = content)
 }
 
@@ -134,35 +170,65 @@ internal fun QuickMenu(model: NotesModel) {
     val button = LocalHover.current ?: return
     val settings = model.ink
     val focus = LocalFocusManager.current
+    val density = LocalDensity.current
     var anchor by remember(model) { mutableStateOf<Offset?>(null) }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    var bounds by remember { mutableStateOf(Rect.Zero) }
+    var disc by remember { mutableStateOf(Rect.Zero) }
+    var stripBox by remember { mutableStateOf(Rect.Zero) }
+    // The round menu plus any row opened next to it.
+    fun bounds() = if (stripBox == Rect.Zero) disc else Rect(minOf(disc.left, stripBox.left), minOf(disc.top, stripBox.top),
+        maxOf(disc.right, stripBox.right), maxOf(disc.bottom, stripBox.bottom))
     var page by remember { mutableStateOf(Page.MAIN) }
+    val state = remember { RadialMenuState() }
+    var leaving by remember { mutableStateOf(false) }
+    var hint by remember { mutableStateOf(false) }
+    fun close() { state.close(); anchor = null; leaving = false; hint = false }
+    // The pen leaving the screen also ends a tap on the menu with a hover exit, so wait a moment for a contact.
+    LaunchedEffect(leaving) {
+        if (leaving) { delay(450); close() }
+    }
     DisposableEffect(model, button) {
         button.shortcut = { point ->
             if (!model.busy) when (settings.singlePress) {
-                PenAction.MENU -> if (anchor != null) anchor = null else {
+                PenAction.MENU -> if (anchor != null) close() else {
                     settings.exitSpecial()
                     focus.clearFocus()
                     model.clearSelection()
                     page = Page.MAIN
                     anchor = point - origin
+                    leaving = false
+                    state.open(point.x, point.y, with(density) { MenuSize.toPx() } / 2f)
+                    hint = !settings.menuHintSeen
+                    if (hint) settings.seeMenuHint()
                 }
                 PenAction.ERASE -> settings.erasing = !settings.erasing
                 PenAction.NONE -> Unit
             }
         }
         // Starting to write outside closes the menu; the stroke itself still reaches the page.
-        button.penDown = { point -> if (anchor != null && point !in bounds) anchor = null }
-        onDispose { button.shortcut = null; button.penDown = null }
+        button.penDown = { point ->
+            leaving = false
+            if (anchor != null && state.penDown(point in bounds())) close()
+        }
+        // The menu is centred on the pen tip, so far from its centre means the pen has moved away.
+        button.hover = { point ->
+            if (anchor != null) {
+                if (point == null) leaving = true
+                else {
+                    leaving = false
+                    state.resize(maxOf(bounds().width, bounds().height) / 2f)
+                    if (state.hover(point.x, point.y)) close()
+                }
+            }
+        }
+        onDispose { button.shortcut = null; button.penDown = null; button.hover = null }
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
         val point = anchor ?: return@Box
-        BackHandler { anchor = null }
+        BackHandler { close() }
         // The layout slot is always the round menu's square, so every page opens around the same centre.
         val slot = with(LocalDensity.current) { MenuSize.roundToPx() }
-        val gap = with(LocalDensity.current) { 12.dp.roundToPx() }
-        val brush = settings.brush
+                val brush = settings.brush
         fun back() { page = Page.MAIN }
         fun apply(change: () -> Unit) {
             focus.clearFocus()
@@ -172,103 +238,99 @@ internal fun QuickMenu(model: NotesModel) {
             change()
             settings.panel = false
         }
-        val round = page == Page.MAIN || page == Page.COLORS || page == Page.WIDTH
-        val shape = if (round) CircleShape else RoundedCornerShape(28.dp)
-        val progress = remember(page) { Animatable(0f) }
-        LaunchedEffect(page) { progress.animateTo(1f, tween(120)) }
-        Box(Modifier.layout { measurable, bounds ->
-            val content = measurable.measure(bounds.copy(minWidth = 0, minHeight = 0))
-            val (x, y) = roundMenuPosition(point.x.roundToInt(), point.y.roundToInt(), slot, gap,
-                bounds.maxWidth, bounds.maxHeight)
-            layout(bounds.maxWidth, bounds.maxHeight) {
-                val cx = (x + slot / 2 - content.width / 2).coerceIn(0, (bounds.maxWidth - content.width).coerceAtLeast(0))
-                val cy = (y + slot / 2 - content.height / 2).coerceIn(0, (bounds.maxHeight - content.height).coerceAtLeast(0))
-                content.place(cx, cy)
-            }
-        }.graphicsLayer {
-            alpha = .3f + .7f * progress.value
-            scaleX = .85f + .15f * progress.value
-            scaleY = scaleX
-        }.onGloballyPositioned { bounds = it.boundsInWindow() }
-            .semantics { contentDescription = "빠른 메뉴" }
-            .softCard(if (round) 240.dp else 28.dp)
-            .clip(shape).background(MaterialTheme.colorScheme.surface.copy(alpha = .88f), shape)
-            .pointerInput(Unit) { detectTapGestures {} }) {
-            when (page) {
+        val strip = page == Page.PENS || page == Page.FAVORITES || page == Page.WHEEL
+        // A row opens beside the round menu, which stays where it is; the ring and arc replace the disc.
+        val discPage = if (strip) Page.MAIN else page
+        val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+        Layout(content = {
+            MenuSurface(discPage, CircleShape, Modifier.semantics { contentDescription = "빠른 메뉴" }, { disc = it }) {
+                when (discPage) {
                 Page.MAIN -> Disc(MenuSize) {
-                    PenArt(brush.activeNib, Color(brush.color), Modifier.size(64.dp).align(Alignment.Center))
-                    Dot("실행 취소", Modifier.align(Alignment.Center).at(-135.0, 62.dp), tap = { model.replay(true) }) {
+                    PenArt(brush.activeNib, Color(brush.color), Modifier.size(60.dp).align(Alignment.Center)
+                        .semantics { contentDescription = "펜 종류 펼치기"; role = Role.Button
+                            onClick { page = Page.PENS; true } }
+                        .menuHover { page = Page.PENS }.menuTap { page = Page.PENS })
+                    Dot("실행 취소", Modifier.align(Alignment.Center).at(-135.0, DotRadius), tap = { model.replay(true) }) {
                         Icon(Icons.AutoMirrored.Filled.Undo, null)
                     }
-                    Dot("다시 실행", Modifier.align(Alignment.Center).at(-45.0, 62.dp), tap = { model.replay(false) }) {
+                    Dot("다시 실행", Modifier.align(Alignment.Center).at(-45.0, DotRadius), tap = { model.replay(false) }) {
                         Icon(Icons.AutoMirrored.Filled.Redo, null)
                     }
-                    Dot("색 고르기", Modifier.align(Alignment.Center).at(0.0, 62.dp), tap = { page = Page.COLORS }) {
-                        Box(Modifier.size(24.dp).background(Color(brush.color), CircleShape)
+                    Dot("색 고르기", Modifier.align(Alignment.Center).at(0.0, DotRadius), hover = { page = Page.COLORS }, tap = { page = Page.COLORS }) {
+                        Box(Modifier.size(20.dp).background(Color(brush.color), CircleShape)
                             .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
                     }
-                    Dot("굵기 고르기", Modifier.align(Alignment.Center).at(180.0, 62.dp), tap = { page = Page.WIDTH }) {
-                        Box(Modifier.size((brush.width * 1.4f).coerceIn(4f, 24f).dp).background(
+                    Dot("굵기 고르기", Modifier.align(Alignment.Center).at(180.0, DotRadius), hover = { page = Page.WIDTH }, tap = { page = Page.WIDTH }) {
+                        Box(Modifier.size(mmDp(brush.mm, 3f, 22f)).background(
                             MaterialTheme.colorScheme.onSurface, CircleShape))
                     }
-                    Dot("즐겨찾기 펜", Modifier.align(Alignment.Center).at(130.0, 62.dp), tap = { page = Page.FAVORITES }) {
+                    Dot("즐겨찾기 펜", Modifier.align(Alignment.Center).at(130.0, DotRadius), hover = { page = Page.FAVORITES }, tap = { page = Page.FAVORITES }) {
                         Icon(Icons.Default.Star, null)
                     }
-                    Dot("펜 종류", Modifier.align(Alignment.Center).at(90.0, 62.dp), tap = { page = Page.PENS }) {
+                    Dot("펜 종류", Modifier.align(Alignment.Center).at(90.0, DotRadius), hover = { page = Page.PENS }, tap = { page = Page.PENS }) {
                         Icon(Icons.Default.Edit, null)
                     }
-                    Dot("빠른 지우개", Modifier.align(Alignment.Center).at(50.0, 62.dp), selected = settings.erasing,
-                        tap = { apply { settings.erasing = true }; anchor = null }) { Icon(EraserIcon, null) }
+                    Dot("빠른 지우개", Modifier.align(Alignment.Center).at(50.0, DotRadius), selected = settings.erasing,
+                        tap = { apply { settings.erasing = true }; close() }) { Icon(EraserIcon, null) }
                 }
+                Page.COLORS -> {
+                    val colors = (settings.recent + settings.custom + PaperColors.palette).distinct().take(10)
+                    Disc(RingSize) {
+                        Dot("펜 모양으로 돌아가기", Modifier.align(Alignment.Center), 58.dp, tap = ::back) {
+                            PenArt(brush.activeNib, Color(brush.color), Modifier.size(46.dp))
+                        }
+                        colors.forEachIndexed { i, color ->
+                            Dot("고리 색 ${i + 1}", Modifier.align(Alignment.Center).at(-90.0 + i * 30.0, RingRadius), 26.dp,
+                                color == brush.color, tap = { apply { settings.applyBrush(settings.brush.copy(color = color)) }; close() }) {
+                                Box(Modifier.size(18.dp).background(Color(color), CircleShape))
+                            }
+                        }
+                        Dot("무지개 색 고르기", Modifier.align(Alignment.Center).at(-90.0 + colors.size * 30.0, RingRadius), 26.dp,
+                            tap = { page = Page.WHEEL }) {
+                            Box(Modifier.size(18.dp).background(Gradient.sweepGradient(
+                                (0..6).map { Color.hsv(it * 60f, 1f, 1f) }), CircleShape))
+                        }
+                    }
+                }
+                Page.WIDTH -> WidthArc(settings, ::back)
+                    else -> Unit
+                }
+            }
+            if (strip) MenuSurface(page, RoundedCornerShape(28.dp), Modifier, { stripBox = it }) {
+                DisposableEffect(Unit) { onDispose { stripBox = Rect.Zero } }
+                when (page) {
                 Page.PENS -> Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
+                    var preview by remember { mutableStateOf<Nib?>(null) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         for (nib in Nib.entries) {
-                            Dot("펜 ${nib.label}", Modifier.padding(horizontal = 1.dp), 44.dp, nib == brush.activeNib, tap = {
+                            Dot("펜 ${nib.label}", Modifier.padding(horizontal = 1.dp), if (nib == preview) 44.dp else 36.dp,
+                                nib == brush.activeNib, hover = { preview = nib }, tap = {
                                 apply {
                                     if (nib == Nib.HIGHLIGHT) settings.choose(InkTool.HIGHLIGHTER)
                                     else {
                                         settings.choose(InkTool.PEN)
-                                        settings.applyBrush(settings.brush.copy(nib = nib))
+                                        settings.applyBrush(settings.withNib(nib))
                                     }
                                 }
-                                back()
-                            }) { PenArt(nib, Color(brush.color), Modifier.size(44.dp)) }
+                                close()
+                            }) { PenArt(nib, Color(brush.color), Modifier.size(if (nib == preview) 40.dp else 32.dp)) }
                         }
                     }
-                    Text(brush.activeNib.label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium)
+                    Text((Nib.entries.firstOrNull { it == preview } ?: brush.activeNib).label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium)
                 }
                 Page.FAVORITES -> Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     val saved = brush in settings.favorites
-                    Dot(if (saved) "즐겨찾기 해제" else "즐겨찾기 추가", Modifier.padding(horizontal = 2.dp), 44.dp, saved,
+                    Dot(if (saved) "즐겨찾기 해제" else "즐겨찾기 추가", Modifier.padding(horizontal = 2.dp), 36.dp, saved,
                         tap = settings::favorite) {
                         Icon(if (saved) Icons.Default.Star else Icons.Default.StarBorder, null)
                     }
                     settings.favorites.forEachIndexed { i, item ->
-                        Dot("즐겨찾기 펜 ${i + 1}", Modifier.padding(horizontal = 2.dp), 44.dp, item == brush, tap = {
+                        Dot("즐겨찾기 펜 ${i + 1}", Modifier.padding(horizontal = 2.dp), 36.dp, item == brush, tap = {
                             apply { settings.applyBrush(item) }
-                            back()
-                        }) { PenArt(item.activeNib, Color(item.color), Modifier.size(36.dp)) }
-                    }
-                }
-                Page.COLORS -> {
-                    val colors = (settings.recent + settings.custom + PaperColors.palette).distinct().take(10)
-                    Disc(240.dp) {
-                        Dot("펜 모양으로 돌아가기", Modifier.align(Alignment.Center), 72.dp, tap = ::back) {
-                            PenArt(brush.activeNib, Color(brush.color), Modifier.size(56.dp))
-                        }
-                        colors.forEachIndexed { i, color ->
-                            Dot("고리 색 ${i + 1}", Modifier.align(Alignment.Center).at(-90.0 + i * 30.0, 92.dp), 32.dp,
-                                color == brush.color, tap = { apply { settings.applyBrush(settings.brush.copy(color = color)) }; back() }) {
-                                Box(Modifier.size(22.dp).background(Color(color), CircleShape))
-                            }
-                        }
-                        Dot("무지개 색 고르기", Modifier.align(Alignment.Center).at(-90.0 + colors.size * 30.0, 92.dp), 32.dp,
-                            tap = { page = Page.WHEEL }) {
-                            Box(Modifier.size(22.dp).background(Gradient.sweepGradient(
-                                (0..6).map { Color.hsv(it * 60f, 1f, 1f) }), CircleShape))
-                        }
+                            close()
+                        }) { PenArt(item.activeNib, Color(item.color), Modifier.size(30.dp)) }
                     }
                 }
                 Page.WHEEL -> Column(Modifier.padding(16.dp).width(184.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -297,17 +359,56 @@ internal fun QuickMenu(model: NotesModel) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Dot("무지개 색 적용", size = 36.dp, tap = {
                             apply { settings.addColor(color.toArgb()) }
-                            back()
+                            close()
                         }) { Box(Modifier.size(24.dp).background(color, CircleShape)) }
                         Dot("색 고르기로 돌아가기", Modifier.padding(start = 12.dp), 36.dp, tap = { page = Page.COLORS }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
                         }
                     }
                 }
-                Page.WIDTH -> WidthArc(settings, ::back)
+                    else -> Unit
+                }
+            }
+        }, Modifier.fillMaxSize()) { items, c ->
+            val loose = c.copy(minWidth = 0, minHeight = 0)
+            val round = items[0].measure(loose)
+            val w = c.maxWidth
+            val h = c.maxHeight
+            val (x, y) = roundMenuCenter(point.x.roundToInt(), point.y.roundToInt(), maxOf(slot, round.width, round.height), w, h)
+            layout(w, h) {
+                val rx = (x - round.width / 2).coerceIn(0, (w - round.width).coerceAtLeast(0))
+                val ry = (y - round.height / 2).coerceIn(0, (h - round.height).coerceAtLeast(0))
+                round.place(rx, ry)
+                if (items.size > 1) {
+                    val row = items[1].measure(loose)
+                    val rowX = (rx + round.width / 2 - row.width / 2).coerceIn(0, (w - row.width).coerceAtLeast(0))
+                    val above = ry - gap - row.height
+                    val rowY = if (above >= 0) above else (ry + round.height + gap).coerceAtMost((h - row.height).coerceAtLeast(0))
+                    row.place(rowX, rowY)
+                }
             }
         }
+        if (hint) Text("펜을 올려두면 펼쳐지고, 멀어지면 닫혀요",
+            Modifier.offset { IntOffset((disc.center.x - origin.x).roundToInt() - 110.dp.roundToPx(),
+                (disc.bottom - origin.y).roundToInt() + 8.dp.roundToPx()) }
+                .width(220.dp).background(MaterialTheme.colorScheme.surface.copy(alpha = .75f), RoundedCornerShape(12.dp))
+                .padding(8.dp),
+            style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
+}
+
+@Composable
+private fun MenuSurface(key: Any, shape: Shape, modifier: Modifier, onBounds: (Rect) -> Unit, content: @Composable BoxScope.() -> Unit) {
+    val progress = remember(key) { Animatable(0f) }
+    LaunchedEffect(key) { progress.animateTo(1f, tween(120)) }
+    Box(modifier.graphicsLayer {
+        alpha = .3f + .7f * progress.value
+        scaleX = .85f + .15f * progress.value
+        scaleY = scaleX
+    }.onGloballyPositioned { onBounds(it.boundsInWindow()) }
+        .clip(shape).background(MaterialTheme.colorScheme.surface.copy(alpha = .5f), shape)
+        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .25f), shape)
+        .pointerInput(Unit) { detectTapGestures {} }, content = content)
 }
 
 @Composable
@@ -321,8 +422,8 @@ private const val ArcTo = 1.15
 @Composable
 private fun WidthArc(settings: InkSettings, back: () -> Unit) {
     val brush = settings.brush
-    val top = brush.widths.last()
-    val max = (top * 10).toInt()
+    val kind = brush.kind
+    val max = ((kind.maxMm - kind.minMm) / MM_STEP).roundToInt() + 1
     val current by rememberUpdatedState(brush)
     val color = Color(brush.color)
     val ink = MaterialTheme.colorScheme.onSurface
@@ -330,16 +431,14 @@ private fun WidthArc(settings: InkSettings, back: () -> Unit) {
     val hover = LocalHover.current
     fun set(angle: Double) {
         val units = arcValue(angle, ArcFrom, ArcTo, max)
-        val preset = current.widths.indexOf(units / 10f)
-        settings.applyBrush(if (preset >= 0) current.preset(preset) else current.copy(tenths = units))
+        settings.applyBrush(current.withMm(kind.minMm + (units - 1) * MM_STEP))
     }
     Box(Modifier.size(MenuSize)) {
-        Dot("펜 모양으로 돌아가기", Modifier.align(Alignment.Center), 72.dp, tap = back) {
-            PenArt(brush.activeNib, color, Modifier.size(56.dp))
+        Dot("펜 모양으로 돌아가기", Modifier.align(Alignment.Center), 58.dp, tap = back) {
+            PenArt(brush.activeNib, color, Modifier.size(46.dp))
         }
-        Text(if (brush.width % 1f == 0f) "${brush.width.toInt()}" else "${brush.width}",
-            Modifier.align(Alignment.CenterStart).padding(start = 12.dp),
-            style = MaterialTheme.typography.titleMedium)
+        Text("%.2f".format(brush.mm) + "mm", Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            style = MaterialTheme.typography.labelMedium)
         // Only the arc is drawn, on the right rim of the round disc; there is no card of its own.
         Canvas(Modifier.fillMaxSize().semantics { contentDescription = "굵기 호" }.pointerInput(Unit) {
             awaitEachGesture {
@@ -353,9 +452,9 @@ private fun WidthArc(settings: InkSettings, back: () -> Unit) {
             }
         }) {
             val c = Offset(size.width / 2f, size.height / 2f)
-            val radius = 74.dp.toPx()
+            val radius = 60.dp.toPx()
             val steps = 48
-            val fraction = (brush.width * 10 - 1) / (max - 1f)
+            val fraction = kind.fraction(brush.mm)
             for (i in 0 until steps) {
                 val t = i / (steps - 1f)
                 val angle = ArcFrom + (ArcTo - ArcFrom) * t
@@ -363,12 +462,12 @@ private fun WidthArc(settings: InkSettings, back: () -> Unit) {
                 val from = c + Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()) * radius
                 val to = c + Offset(kotlin.math.cos(next).toFloat(), kotlin.math.sin(next).toFloat()) * radius
                 drawLine(if (t <= fraction) ink else rest, from, to,
-                    strokeWidth = (2f + 11f * t).dp.toPx(), cap = StrokeCap.Round)
+                    strokeWidth = (2f + 9f * t).dp.toPx(), cap = StrokeCap.Round)
             }
             val angle = ArcFrom + (ArcTo - ArcFrom) * fraction
             val knob = c + Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()) * radius
-            drawCircle(Color.White, 10.dp.toPx(), knob)
-            drawCircle(color, 7.dp.toPx(), knob)
+            drawCircle(Color.White, 8.dp.toPx(), knob)
+            drawCircle(color, 5.5.dp.toPx(), knob)
         }
     }
 }
