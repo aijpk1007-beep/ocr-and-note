@@ -27,6 +27,10 @@ class BackupTest {
         pdf.copyTo(pdfFile(root, hash))
         fun database() = Room.inMemoryDatabaseBuilder(app, NoteDatabase::class.java).allowMainThreadQueries().build()
         val db = database()
+        // 펜 엔진(Ink) 획: 펜촉·보정·필압·기울기·시간 간격이 백업 후에도 그대로여야 한다.
+        val ink = InkPoints(listOf(InkPoint(10f, 20f, .2f, 0, .4f), InkPoint(14f, 26f, .7f, 8, .5f),
+            InkPoint(19f, 24f, .9f, 9, .6f)), 63, nib = Nib.FOUNTAIN, smoothing = 35)
+        val pen = Stroke("pen", "l", 2, InkTool.PEN, 0xFF112233.toInt(), 1.6f, ink)
         val copy = database()
         try {
             with(db.notes()) {
@@ -40,7 +44,7 @@ class BackupTest {
                 insert(Layer("l", "q"))
                 insert(listOf(Element("e", "l", 0, BlockType.IMAGE, 1f, 2f, 3f, 4f, imagePath = picture,
                     link = SourceLink("book", "p", 1, 1f, 2f, 3f, 4f, "link"))))
-                insertStrokes(listOf(Stroke("s", "l", 1, InkTool.TAPE, 1, 2f, InkPoints(listOf(InkPoint(1f, 2f))))))
+                insertStrokes(listOf(Stroke("s", "l", 1, InkTool.TAPE, 1, 2f, InkPoints(listOf(InkPoint(1f, 2f)))), pen))
                 create(StudyBundle("book"))
                 put(Member("book", "member", 0, 1))
             }
@@ -53,6 +57,11 @@ class BackupTest {
             val file = File(root, "backup")
             db.backup(root, BackupScope(), file.outputStream())
             copy.restore(target, file, true)
+            copy.openHelper.readableDatabase.query("SELECT tool, width, points FROM Stroke WHERE id='pen'").use {
+                check(it.moveToFirst())
+                check(it.getString(0) == InkTool.PEN.name && it.getFloat(1) == pen.width)
+                check(decodeInk(it.getBlob(2)) == ink)
+            }
             val again = File(root, "again")
             copy.backup(target, BackupScope(), again.outputStream())
             ZipFile(file).use { a ->

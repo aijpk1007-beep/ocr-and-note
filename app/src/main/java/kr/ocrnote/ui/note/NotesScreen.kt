@@ -444,7 +444,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
             val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
             val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else
                 sheet.elements.find { it.id == model.selected }?.let { Picked(elements = listOf(it)) }
-            ink.Content(this, model, sheet, scale, picked ?: single, review) { e ->
+            ink.Content(this, model, sheet, scale, picked ?: single, !preview, review) { e ->
                 PaperElement(e, page, scale, model, preview, ink)
             }
         }

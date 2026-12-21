@@ -78,7 +78,7 @@ fun InkPoints.paths(width: Float): List<List<InkPoint>> {
             fun at(d: Double, offset: Float = 0f): InkPoint {
                 val t = ((d-distance)/len).toFloat()
                 return InkPoint(a.x+t*dx-offset*dy/len, a.y+t*dy+offset*dx/len,
-                    a.pressure+t*(b.pressure-a.pressure))
+                    a.pressure+t*(b.pressure-a.pressure), tilt = a.tilt+t*(b.tilt-a.tilt))
             }
             when (style) {
                 LineStyle.DOUBLE -> {

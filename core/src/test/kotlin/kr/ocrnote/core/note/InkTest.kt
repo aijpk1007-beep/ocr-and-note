@@ -59,4 +59,51 @@ class InkTest {
         assertEquals(listOf(listOf(-10f,-3f), listOf(3f,10f,3f), listOf(-3f,-10f)),
             pieces.map { part -> part.samples.map { it.x } })
     }
+
+    @Test fun penResponseAndTransientPrediction() {
+        for (nib in Nib.entries) {
+            assertEquals(nib.response(0f, 0), nib.response(1f, 0))
+            assertTrue(nib.response(.2f, 50) < nib.response(.8f, 50))
+            assertTrue(nib.response(0f, 100) > 0f)
+            assertTrue(nib.normalized(InkPoint(0f, 0f, 1f, 8, 1.55f), 100, 10) in 0f..1f)
+        }
+        assertTrue(Nib.FOUNTAIN.response(1f, 50) > 1.7f)
+        assertTrue(Nib.PENCIL.spread(1f) > Nib.PENCIL.spread(0f))
+        val origin = InkPoint(0f, 0f)
+        assertNull(origin.predictFrom(origin))
+        assertNull(InkPoint(2f, 0f, dt = 80).predictFrom(origin))
+        assertEquals(103f, InkPoint(100f, 0f, dt = 4).predictFrom(origin)!!.x)
+    }
+
+    @Test fun tiltedPenSurvivesPartialEraseAndReload() {
+        val ink = InkPoints(listOf(InkPoint(0f, 0f), InkPoint(100f, 0f, .8f, 16, 1f)),
+            63, nib = Nib.PENCIL, smoothing = 87)
+        assertEquals(ink, decodeInk(encodeInk(ink)))
+        val at = InkPoint(50f, 0f)
+        val parts = eraseInk(ink, 2f, at, at, 5f, false)!!
+        assertEquals(2, parts.size)
+        for (part in parts) {
+            assertEquals(Nib.PENCIL, part.nib)
+            assertEquals(87, part.smoothing)
+            assertEquals(part, decodeInk(encodeInk(part)))
+            for (p in part.samples) assertEquals(p.x / 100, p.tilt, .001f)
+        }
+    }
+
+    @Test fun previousStyleFormatKeepsLegacyRenderer() {
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(java.util.zip.DeflaterOutputStream(bytes)).use {
+            it.writeByte(2)
+            it.writeUTF(LineStyle.DOUBLE.name)
+            it.writeBoolean(false)
+            it.writeByte(70)
+            it.writeInt(1)
+            it.writeFloat(1f)
+            it.writeFloat(2f)
+            it.writeFloat(.7f)
+            it.writeInt(3)
+        }
+        assertEquals(InkPoints(listOf(InkPoint(1f, 2f, .7f, 3)), 70, LineStyle.DOUBLE),
+            decodeInk(bytes.toByteArray()))
+    }
 }

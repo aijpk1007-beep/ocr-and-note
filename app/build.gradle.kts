@@ -78,6 +78,9 @@ kotlin {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    for (module in listOf("authoring", "brush", "strokes", "rendering", "geometry")) {
+        implementation("androidx.ink:ink-$module:1.0.0")
+    }
     implementation(libs.room.runtime)
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     ksp(libs.room.compiler)
@@ -104,4 +107,16 @@ dependencies {
     testImplementation(libs.junit4)
     testImplementation("androidx.room:room-testing:2.7.1")
     testImplementation(libs.androidx.test.core)
+}
+
+// Robolectric runs Android Ink's JNI calls on the host JVM.
+// Each Robolectric SDK needs its own native library, extracted by Ink's JVM loader.
+val hostInk by configurations.creating
+dependencies {
+    hostInk("androidx.ink:ink-nativeloader-jvm:1.0.0@jar")
+    testRuntimeOnly(files(hostInk))
+}
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "androidx.ink", module = "ink-nativeloader")
+    exclude(group = "androidx.ink", module = "ink-nativeloader-android")
 }

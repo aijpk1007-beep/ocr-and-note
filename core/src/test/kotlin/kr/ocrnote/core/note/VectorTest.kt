@@ -45,6 +45,13 @@ class VectorTest {
         }
     }
 
+    @Test fun pauseOnHandwritingDoesNotStraightenIt() {
+        val start = InkPoint(10f, 10f)
+        assertNull(recognizeShape(listOf(start, InkPoint(10f, 38f))))
+        assertNull(recognizeShape(shapePoints(ShapeKind.OVAL, start, InkPoint(30f, 30f)).samples))
+        assertNotNull(recognizeShape(listOf(start, InkPoint(10f, 100f))))
+    }
+
     @Test fun straighten() {
         val a = InkPoint(0f,0f)
         val b = InkPoint(100f,80f)

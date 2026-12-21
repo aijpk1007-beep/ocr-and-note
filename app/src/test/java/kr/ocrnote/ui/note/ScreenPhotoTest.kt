@@ -11,6 +11,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.ink.strokes.InProgressStroke
+import androidx.ink.strokes.MutableStrokeInputBatch
+import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -30,6 +33,9 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kr.ocrnote.PenInputs
+import kr.ocrnote.core.note.Nib
+import kr.ocrnote.core.note.predictFrom
 import kr.ocrnote.data.*
 import kr.ocrnote.pdf.openBookPdf
 import kr.ocrnote.pdf.cacheText
@@ -67,6 +73,161 @@ class FileImageSourceShadow {
 @Config(sdk = [34], qualifiers = "ko-rKR-w390dp-h844dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenPhotoTest {
+
+    @Test fun rapidHangulAcrossPages() = replayHangul(staleHistory = false)
+
+    @Test fun rapidHangulWithOverlappingHistory() = replayHangul(staleHistory = true)
+
+    @Test fun rapidHangulWithRejectedPalm() = replayHangul(staleHistory = false, rejectPalm = true)
+
+    private fun replayHangul(staleHistory: Boolean, rejectPalm: Boolean = false) {
+        start()
+        val note = Note()
+        val pages = List(2) { Sheet(Page(noteId = note.id, position = it, paper = Paper.BLANK, height = 300f)) }
+        ui.runOnIdle { model.open(newBook = Document(note, pages)) }
+        ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.document?.note?.id == note.id }
+        val bounds = pages.map { ui.onNodeWithTag(it.page.id).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        val pen = MotionEvent.PointerProperties().apply { id = 7; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+        val palm = MotionEvent.PointerProperties().apply { id = 2; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        val expected = List(2) { mutableListOf<List<Offset>>() }
+        var time = android.os.SystemClock.uptimeMillis()
+        ui.runOnIdle {
+            for (page in pages.indices) {
+                model.ink.applyBrush(Brush(nib = if (page == 0) Nib.FOUNTAIN else Nib.SIGN, color = Color.GREEN))
+                val origin = bounds[page].topLeft
+                val scale = bounds[page].width / pages[page].page.width
+                val hand = MotionEvent.PointerCoords().apply {
+                    x = bounds[1 - page].center.x
+                    y = bounds[1 - page].center.y
+                    pressure = .6f
+                    touchMajor = 160f
+                }
+                var previous: Offset? = null
+                for (i in 0 until 16) {
+                    // ㅇ, ㅣ, ㅏ의 짧은 가로획, ㄴ. 두 MOVE 묶음에 과거 점 4~8개씩.
+                    val count = 5 + i % (if (staleHistory) 4 else 5)
+                    val path = List(2 * count + 1) { j ->
+                        val t = j.toFloat() / (2 * count)
+                        val angle = 2 * Math.PI * t
+                        Offset(60f + 72 * (i / 4), 60f + page * 40) + when (i % 4) {
+                            0 -> Offset(9f * kotlin.math.cos(angle).toFloat(), 9f * kotlin.math.sin(angle).toFloat())
+                            1 -> Offset(20f, 28f * t - 14)
+                            2 -> Offset(20f + 9f * t, 0f)
+                            else -> Offset(32f * (2 * t - 1).coerceAtLeast(0f), 19f + 10f * minOf(2 * t, 1f))
+                        }
+                    }
+                    expected[page].add(path)
+                    val previousUp = time
+                    time += 10L * (1 + i % 4)
+                    val down = time
+                    fun coords(p: Offset) = MotionEvent.PointerCoords().apply {
+                        x = origin.x + scale * p.x
+                        y = origin.y + scale * p.y
+                        pressure = .3f + (time - down) / 120f
+                        setAxisValue(MotionEvent.AXIS_TILT, .4f)
+                    }
+                    fun send(action: Int, j: Int, multi: Boolean = false) {
+                        val move = action == MotionEvent.ACTION_MOVE
+                        // Inject the previous tip before DOWN to exercise a stale, overlapping batch.
+                        val old = if (move && j == 1 && staleHistory) previous else null
+                        fun pointers(point: Offset) = if (multi) arrayOf(coords(point), hand) else arrayOf(coords(point))
+                        val rejected = rejectPalm && i % 3 == 1 &&
+                            (action and MotionEvent.ACTION_MASK) == MotionEvent.ACTION_POINTER_UP
+                        // A rejected contact may no longer be identified as a finger on pointer-up.
+                        palm.toolType = if (rejected) MotionEvent.TOOL_TYPE_UNKNOWN else MotionEvent.TOOL_TYPE_FINGER
+                        val props = if (multi) arrayOf(pen, palm) else arrayOf(pen)
+                        val event = MotionEvent.obtain(down, if (old == null) time else previousUp,
+                            action, props.size, props, pointers(old ?: path[j]), 0, 0,
+                            1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS,
+                            if (rejected) MotionEvent.FLAG_CANCELED else 0)
+                        if (move) {
+                            if (old != null) event.addBatch(time, pointers(path[j]), 0)
+                            for (k in j + 1 until j + count) {
+                                time += 3
+                                event.addBatch(time, pointers(path[k]), 0)
+                            }
+                            check(event.historySize in 4..8)
+                        }
+                        try { host.dispatchTouchEvent(event) } finally { event.recycle() }
+                    }
+                    send(MotionEvent.ACTION_DOWN, 0)
+                    time += 3
+                    send(MotionEvent.ACTION_MOVE, 1)
+                    time += 1
+                    send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), count, true)
+                    time += 3
+                    send(MotionEvent.ACTION_MOVE, count + 1, true)
+                    time += 1
+                    send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2 * count, true)
+                    time += 2
+                    send(MotionEvent.ACTION_UP, 2 * count)
+                    previous = path.last()
+                }
+            }
+        }
+        val before = ui.runOnIdle { model.document!!.sheets.map { it.strokes }.also { model.close() } }
+        ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
+        check(before.map { it.size } == expected.map { it.size }) { "stroke counts: ${before.map { it.size }}" }
+        val reopened = runBlocking(Dispatchers.IO) { checkNotNull(model.store.load(note.id)) }
+        check(reopened.sheets.size == pages.size)
+        reopened.sheets.forEachIndexed { page, sheet ->
+            check(sheet.strokes.size == expected[page].size) { "page $page: ${sheet.strokes.size} strokes" }
+            check(sheet.strokes == before[page])
+            sheet.strokes.forEachIndexed { i, stroke ->
+                val path = expected[page][i]
+                val points = stroke.points.samples.map { Offset(it.x, it.y) }
+                check(points.all { p -> path.any { (p - it).getDistance() <= 2f } }) { "page $page stroke $i: stray point" }
+                check(path.all { p -> points.any { (p - it).getDistance() <= 1f } }) { "page $page stroke $i: missing samples" }
+                // Palm transitions may repeat the stationary tip, but must not insert a
+                // different point or reorder samples, even where two strokes intersect.
+                val moves = points.filterIndexed { j, p -> j == 0 || p != points[j - 1] }
+                check(moves.size == path.size && moves.indices.all { (moves[it] - path[it]).getDistance() < 1f })
+                val samples = stroke.points.samples
+                check(samples.first().dt == 0 && samples.drop(1).all { it.dt > 0 })
+                check(samples[1].pressure < samples[2].pressure && samples.all { it.tilt == .4f })
+            }
+            assertSameInkAfterReload(before[page], sheet.strokes)
+        }
+    }
+
+    // SurfaceView cannot run under the Compose test clock. Drive Ink's native incremental
+    // model with predictions, then compare the cached handoff and the Room replay pixel by pixel.
+    private fun assertSameInkAfterReload(before: List<Stroke>, reopened: List<Stroke>) {
+        val live = InProgressStroke()
+        val cache = TraceCache()
+        val completed = before.map { line ->
+            val points = line.points
+            val stream = PenInputs(checkNotNull(points.nib), points.sensitivity)
+            live.start(line.trace().meshes.single().brush)
+            points.samples.forEachIndexed { i, p ->
+                val real = MutableStrokeInputBatch().add(stream.input(p))
+                val predicted = MutableStrokeInputBatch()
+                if (i > 0 && i < points.samples.lastIndex) {
+                    p.predictFrom(points.samples[i - 1])?.let { predicted.add(stream.input(it, prediction = true)) }
+                }
+                live.enqueueInputs(real, predicted)
+                if (i == points.samples.lastIndex) live.finishInput()
+                live.updateShape()
+            }
+            check(live.getPredictedInputCount() == 0)
+            live.toImmutable()
+        }
+        @Suppress("RestrictedApi")
+        val renderer = CanvasStrokeRenderer.create(forcePathRendering = true)
+        fun render(trace: Trace) = Bitmap.createBitmap(360, 160, Bitmap.Config.ARGB_8888).also {
+            trace.draw(Canvas(it), renderer, android.graphics.Matrix())
+        }
+        for (i in before.indices.reversed()) {
+            val trace = cache.get(before[i], completed[i])
+            check(trace.meshes.single() === completed[i])
+            val replay = render(reopened[i].trace())
+            check(render(trace).sameAs(replay))
+            // Use a different stroke with the same number of inputs and the same brush.
+            val other = completed.indices.first { j -> j != i && completed[i].inputs.size == completed[j].inputs.size }
+            check(!render(before[other].trace()).sameAs(replay))
+            check(render(before[i].trace(completed[other])).sameAs(replay))
+        }
+    }
 
     @Test fun tapeReviewPhotos() = tapeReviewPhotos("")
 
@@ -164,7 +325,7 @@ class ScreenPhotoTest {
         stylus(text.centerLeft, text.center)
         fun sheet() = model.document!!.sheets.single()
         val tape = sheet().tapes().single()
-        check(tape.points.band)
+        check(tape.points.band && tape.points.nib == null)
         val point = text.centerLeft + Offset(text.width * .18f, 0f)
         panelTouch(point, major = 160f)
         panelTouch(point, hover = true)
@@ -203,7 +364,8 @@ class ScreenPhotoTest {
         fun line(tool: InkTool, y: Float, color: Int) = Stroke(layerId = sheet().activeId,
             z = sheet().nextZ(), tool = tool, width = 4f, color = color,
             points = kr.ocrnote.core.note.InkPoints(listOf(kr.ocrnote.core.note.InkPoint(41f, y),
-                kr.ocrnote.core.note.InkPoint(310f, y + 2)), 0))
+                kr.ocrnote.core.note.InkPoint(310f, y + 2)), 0,
+                nib = if (tool == InkTool.PEN) kr.ocrnote.core.note.Nib.FOUNTAIN else null))
         fun add(line: Stroke) = model.commitInk(sheet().page.id, sheet().activeId, emptyList(), listOf(line))
         fun photo(state: String) = photos("practice-$device-$state", "1/8")
         ui.onNodeWithContentDescription("가리개").performScrollTo().performClick()
@@ -219,7 +381,7 @@ class ScreenPhotoTest {
         photo("closed")
         ui.onNodeWithText("모두 열기").assertIsDisplayed().performClick()
         photo("open")
-        ui.onNodeWithContentDescription("펜").performClick()
+        ui.onNodeWithContentDescription("펜").assertIsDisplayed().performClick()
         ui.runOnIdle {
             add(line(InkTool.PEN, 141f, Color.RED))
             model.retry(setOf(sheet().activeId))
@@ -244,7 +406,7 @@ class ScreenPhotoTest {
             val start = p.width - p.rightMargin + 12f
             add(line(InkTool.PEN, 100f, Color.BLUE).copy(points = kr.ocrnote.core.note.InkPoints(listOf(
                 kr.ocrnote.core.note.InkPoint(start, 110f), kr.ocrnote.core.note.InkPoint(start + 18f, 130f),
-                kr.ocrnote.core.note.InkPoint(start + 55f, 75f)))))
+                kr.ocrnote.core.note.InkPoint(start + 55f, 75f)), nib = kr.ocrnote.core.note.Nib.FOUNTAIN)))
         }
         photo("margin")
         ui.onNodeWithText("1/8").performClick()
@@ -684,7 +846,10 @@ class ScreenPhotoTest {
                     screenWidthDp = config.screenHeightDp
                     screenHeightDp = config.screenWidthDp
                 }
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides screen) {
+                // Ink schedules continuous vsync on SurfaceView, which never idles on Robolectric.
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalConfiguration provides screen, LocalFrontBuffer provides false
+                ) {
                     Surface { NotesScreen(model) }
                 }
             }
@@ -1294,6 +1459,7 @@ class ScreenPhotoTest {
             text.centerRight - Offset(72f, 25f))
         ui.runOnIdle {
             check(strokes().size == 5 && strokes()[2].points.samples.map { it.pressure }.distinct().size > 1)
+            check(strokes()[2].points.nib == kr.ocrnote.core.note.Nib.FOUNTAIN)
             check(strokes().first().tool == InkTool.HIGHLIGHTER)
         }
         photos("ink", note.title)
@@ -1305,6 +1471,8 @@ class ScreenPhotoTest {
         ui.runOnIdle { check(strokes().size == 3) }
         click("실행 취소")
         click("펜")
+        ui.onNodeWithText("붓펜").performClick()
+        ui.runOnIdle { check(InkSettings(host.context).brush.nib == kr.ocrnote.core.note.Nib.BRUSH) }
         click("파랑")
         click("굵기 4단계")
         click("즐겨찾기 추가")
@@ -1375,17 +1543,19 @@ class ScreenPhotoTest {
             model.open(newBook = Document(book, listOf(page)))
         }
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
-        fun hold(): Stroke {
+        fun hold(duration: Long = 950, half: Offset = Offset(100f, 40f)): Stroke {
             ui.onRoot().performTouchInput {
-                down(center - Offset(100f, 40f))
-                moveTo(center + Offset(1f, 3f))
-                moveTo(center + Offset(100f, 40f))
+                down(center - half)
+                moveTo(center + half * .1f)
+                moveTo(center + half)
             }
             ui.waitForIdle()
-            ui.mainClock.advanceTimeBy(720)
+            ui.mainClock.advanceTimeBy(duration)
             ui.onRoot().performTouchInput { up() }
             return ui.runOnIdle { model.document!!.sheets.single().strokes.last() }
         }
+        check(hold(duration = 680).tool == InkTool.PEN)
+        check(hold(half = Offset(0f, 16f)).tool == InkTool.PEN)
         check(hold().tool == InkTool.SHAPE)
         ui.runOnIdle { model.ink.autoShape(false) }
         check(hold().tool == InkTool.PEN)

@@ -9,6 +9,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import kr.ocrnote.core.note.LineStyle
+import kr.ocrnote.core.note.Nib
 import kr.ocrnote.core.note.MarkerMode
 
 import androidx.compose.foundation.*
@@ -129,6 +130,13 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                     settings.eraser(size = it)
                 }
             } else {
+                if (brush.tool == InkTool.PEN) {
+                    for (row in Nib.pens.chunked(3)) {
+                        ChoiceRow(row, brush.nib, true, { it.label }, compact = true) {
+                            settings.applyBrush(brush.copy(nib = it))
+                        }
+                    }
+                }
                 if (brush.tool != InkTool.PEN) {
                     ChoiceRow(if (brush.tool == InkTool.TAPE) listOf(MarkerMode.FIT, MarkerMode.STRAIGHT) else MarkerMode.entries, brush.mode, true, {
                         when (it) {
