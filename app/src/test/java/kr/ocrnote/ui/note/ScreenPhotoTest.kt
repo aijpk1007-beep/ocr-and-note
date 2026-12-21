@@ -3,6 +3,8 @@ package kr.ocrnote.ui.note
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.fillMaxSize
+import kr.ocrnote.core.note.PEN_SHORT_PRESS_MS
+import kr.ocrnote.core.note.PenButtonMode
 import kr.ocrnote.core.note.Formatting
 import kr.ocrnote.core.note.Face
 import android.graphics.Canvas
@@ -1191,6 +1193,122 @@ class ScreenPhotoTest {
             ui.onNodeWithContentDescription("빠른 색 1").assertIsDisplayed()
             ui.onNodeWithContentDescription("빠른 굵기 3").assertIsDisplayed()
         }
+    }
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun penSideButton() {
+        start()
+        val note = Note(title = "펜 버튼")
+        val sheet = Sheet(Page(noteId = note.id, position = 0, paper = Paper.BLANK))
+        ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet))) }
+        ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.document?.note?.id == note.id }
+        val center = ui.onRoot().fetchSemanticsNode().boundsInRoot.center
+        val from = center - Offset(60f, 0f)
+        val to = center + Offset(60f, 0f)
+        fun count() = ui.runOnIdle { model.document!!.sheets.single().strokes.size }
+        fun menu(open: Boolean) {
+            val node = ui.onNodeWithContentDescription("빠른 메뉴")
+            if (open) node.assertIsDisplayed() else node.assertDoesNotExist()
+        }
+        var clock = android.os.SystemClock.uptimeMillis()
+        var downTime = clock
+        // [after] is the time in ms since the previous event.
+        fun pen(action: Int, button: Boolean, at: Offset = from, after: Long = 10) {
+            ui.runOnIdle {
+                clock += after
+                if (action == MotionEvent.ACTION_DOWN) downTime = clock
+                val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+                val coords = MotionEvent.PointerCoords().apply { x = at.x; y = at.y; pressure = .7f }
+                val event = MotionEvent.obtain(downTime, clock, action, 1, arrayOf(properties), arrayOf(coords), 0,
+                    if (button) MotionEvent.BUTTON_STYLUS_PRIMARY else 0,
+                    1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0)
+                hoverButton.observe(event)
+                if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE ||
+                    action == MotionEvent.ACTION_UP) host.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+        fun line() {
+            pen(MotionEvent.ACTION_DOWN, false)
+            pen(MotionEvent.ACTION_MOVE, false, center)
+            pen(MotionEvent.ACTION_MOVE, false, to)
+            pen(MotionEvent.ACTION_UP, false, to)
+        }
+        fun hoverPress(held: Long) {
+            pen(MotionEvent.ACTION_HOVER_MOVE, false)
+            pen(MotionEvent.ACTION_HOVER_MOVE, true)
+            menu(false)
+            pen(MotionEvent.ACTION_HOVER_MOVE, false, after = held)
+        }
+        // 버튼을 [pressAfter]ms 늦게 (null이면 닿기 전에) 누르고 획을 따라 긋는다.
+        fun pressedLine(pressAfter: Long?) {
+            val early = pressAfter == null
+            if (early) {
+                pen(MotionEvent.ACTION_HOVER_MOVE, true)
+                pen(MotionEvent.ACTION_HOVER_EXIT, true)
+            }
+            pen(MotionEvent.ACTION_DOWN, early)
+            pen(MotionEvent.ACTION_MOVE, true, center, pressAfter ?: 10)
+            menu(false)
+            pen(MotionEvent.ACTION_MOVE, true, to)
+            pen(MotionEvent.ACTION_UP, true, to)
+            pen(MotionEvent.ACTION_HOVER_MOVE, true, to)
+            pen(MotionEvent.ACTION_HOVER_MOVE, false, to)
+            menu(false)
+        }
+
+        // 버튼 누름 → 닿기 → 이동 → 떼기
+        line()
+        check(count() == 1)
+        pressedLine(null)
+        check(count() == 0) { "erase ${count()}" }
+        // 지우고 나면 원래 펜으로 쓴다
+        line()
+        check(count() == 1 && !model.ink.erasing)
+        // 닿기가 버튼 누름보다 조금 먼저
+        pressedLine(30)
+        check(count() == 0) { "late button ${count()}" }
+        // 한참 쓰다가 누른 버튼은 그 획을 바꾸지 않는다
+        line()
+        pressedLine(600)
+        check(count() == 2) { "much later ${count()}" }
+
+        // 짧게 누르기: 뗄 때 열리고, 다시 누르면 닫힌다
+        hoverPress(PEN_SHORT_PRESS_MS)
+        menu(true)
+        hoverPress(100)
+        menu(false)
+        // 길게 누르기
+        hoverPress(PEN_SHORT_PRESS_MS + 100)
+        menu(false)
+        // 메뉴가 열린 채 버튼을 누르고 닿으면 메뉴는 닫히고 지워진다
+        hoverPress(100)
+        menu(true)
+        pressedLine(null)
+        check(count() == 0) { "erase under menu ${count()}" }
+
+        ui.runOnIdle { model.ink.usePenButton(PenButtonMode.ERASE) }
+        line()
+        hoverPress(100)
+        menu(false)
+        pressedLine(null)
+        check(count() == 0)
+
+        ui.runOnIdle { model.ink.usePenButton(PenButtonMode.MENU) }
+        line()
+        pressedLine(null)
+        check(count() == 2) { "menu only ${count()}" }
+        hoverPress(100)
+        menu(true)
+        hoverPress(100)
+        menu(false)
+
+        ui.runOnIdle { model.ink.usePenButton(PenButtonMode.NONE) }
+        pressedLine(null)
+        check(count() == 3) { "off ${count()}" }
+        hoverPress(100)
+        menu(false)
+        ui.runOnIdle { check(InkSettings(host.context).penButton == PenButtonMode.NONE) }
     }
 
     private val rendered = mutableStateOf<Bitmap?>(null)

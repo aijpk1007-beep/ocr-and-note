@@ -54,13 +54,15 @@ private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
 
 internal class InkSettings(context: Context) {
     private val prefs = context.getSharedPreferences("ink", Context.MODE_PRIVATE)
-    var singlePress by mutableStateOf(
-        PenAction.entries.find { it.name == prefs.getString("singlePress", null) } ?: PenAction.MENU)
+    // 예전 "한 번 누르기" 값: 둥근 메뉴는 새 기본값, 지우개 전환·없음은 누른 채 지우기만 남긴다.
+    var penButton by mutableStateOf(PenButtonMode.entries.find { it.name == prefs.getString("penButton", null) }
+        ?: if (prefs.getString("singlePress", null) in listOf("ERASE", "NONE")) PenButtonMode.ERASE
+        else PenButtonMode.BOTH)
         private set
 
-    fun buttonAction(action: PenAction) {
-        singlePress = action
-        prefs.edit { putString("singlePress", action.name) }
+    fun usePenButton(mode: PenButtonMode) {
+        penButton = mode
+        prefs.edit { putString("penButton", mode.name) }
     }
 
     var menuHintSeen by mutableStateOf(prefs.getBoolean("menuHint", false))
