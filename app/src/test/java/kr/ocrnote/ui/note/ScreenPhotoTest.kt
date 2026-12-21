@@ -863,6 +863,124 @@ class ScreenPhotoTest {
         }
     }
 
+    // ---- 035 여러 쪽 서식 세트: 태블릿 세로, 쪽 전체가 보이는 큰 화면 ----
+
+    private val setPhotos = "ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi"
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun setShot(name: String, vararg modes: String) {
+        for (mode in modes.ifEmpty { arrayOf("light") }) {
+            ui.runOnIdle { dark.value = mode == "dark" }
+            ui.waitForIdle()
+            val file = File("build/outputs/roborazzi/035-$name-$mode.png")
+            file.parentFile!!.mkdirs()
+            file.delete()
+            captureScreenRoboImage(file)
+            check(file.length() > 0)
+        }
+        ui.runOnIdle { dark.value = false }
+    }
+
+    private fun openSet(options: kr.ocrnote.core.note.SetOptions, tint: Int = -1): Document {
+        val note = Note(title = options.kind.label, paper = Paper.SET)
+        val doc = Document(note, setSheets(options, note.id, 595f, 842f, tint))
+        ui.runOnIdle { model.open(newBook = doc) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.document?.note?.id == note.id }
+        return doc
+    }
+
+    private fun showPage(index: Int) {
+        ui.runOnIdle { model.current = index; model.scrollTo = index }
+        ui.waitForIdle()
+        ui.waitUntil(10000) { ui.waitForIdle(); ui.runOnIdle { model.scrollTo == null } }
+    }
+
+    private fun pageOf(doc: Document, name: String) =
+        doc.sheets.indexOfFirst { it.page.spec?.page == name }.also { check(it >= 0) { name } }
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun setNewBookPhotos() {
+        start()
+        ui.onNodeWithContentDescription("추가").performClick()
+        ui.onNode(hasText("새 공책") and hasAnyAncestor(isPopup())).performClick()
+        ui.onNodeWithText("속지").performClick()
+        for ((tab, kind) in listOf("공부" to "세이에스 코넬", "쓰기" to "리걸 패드", "계획" to "연간 플래너")) {
+            ui.onNodeWithText(tab).performClick()
+            ui.onNodeWithText(kind).assertIsDisplayed()
+            setShot("new-$tab")
+        }
+        ui.onNodeWithText("연간 플래너").performClick()
+        ui.onNodeWithText("색 테마").assertIsDisplayed()
+        setShot("new-planner-options")
+    }
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun setCornellPhotos() {
+        start()
+        val water = 0xFFE3EFFA.toInt()   // 물빛: 앱에 이 종이 색 선택지는 없어 사진용으로만 쓴 값
+        val grass = 0xFFE1F2DA.toInt()   // 풀빛: 앱의 '연초록'
+        var doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.CORNELL, count = 10), water)
+        showPage(pageOf(doc, "toc"))
+        setShot("cornell-toc")
+        showPage(pageOf(doc, "c1"))
+        setShot("cornell-chapter-water")
+        showPage(pageOf(doc, "c1b"))
+        setShot("cornell-back-water")
+        ui.runOnIdle { model.close() }
+        ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
+        doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.CORNELL, count = 10), grass)
+        showPage(pageOf(doc, "c1"))
+        setShot("cornell-chapter-grass")
+    }
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun setLegalPhotos() {
+        start()
+        val doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.LEGAL, count = 6, perSection = 4), 0xFFFFF6DC.toInt())
+        showPage(pageOf(doc, "s1"))
+        setShot("legal-cream")
+    }
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun setPlannerPhotos() {
+        start()
+        val doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.PLANNER, year = 2027,
+            mondayStart = true, theme = kr.ocrnote.core.note.PlannerTheme.BLUE))
+        for ((name, page) in listOf("index" to "idx", "year" to "cal", "month" to "m3", "week" to "w10",
+            "day" to "d2027-03-08", "habit" to "r-habit")) {
+            showPage(pageOf(doc, page))
+            setShot("planner-$name", "light", "dark")
+        }
+    }
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
+    fun setShortcutPressPhoto() {
+        start()
+        val doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.CORNELL, count = 10))
+        val toc = pageOf(doc, "toc")
+        showPage(toc)
+        val sheet = doc.sheets[toc]
+        val quiet = kr.ocrnote.core.note.PaperSets.Pen({ _, _, _, _, _, _ -> }, { _, _, _, _, _ -> }, { _, _, _, _, _, _ -> })
+        val spot = kr.ocrnote.core.note.PaperSets.draw(sheet.page.spec!!, sheet.page.width, sheet.page.height, quiet)
+            .first { it.target == "c3" }
+        val hit = checkNotNull(doc.shortcutAt(sheet, spot.x + 4f, spot.y + 4f))
+        check(hit.index == pageOf(doc, "c3"))
+        // 누른 직후: 쪽은 아직 목차이고 눌린 칸이 반짝인다(시계를 멈추고 한 프레임만 진행).
+        ui.mainClock.autoAdvance = false
+        ui.runOnIdle { model.pressed = Flash(sheet.page.id, hit.box.x, hit.box.y, hit.box.w, hit.box.h) }
+        // 테스트 시계에서는 반짝임이 몇 프레임 안에 끝나므로 한 프레임만 진행해 찍는다.
+        ui.mainClock.advanceTimeBy(16)
+        val file = File("build/outputs/roborazzi/035-shortcut-press-light.png")
+        file.parentFile!!.mkdirs()
+        file.delete()
+        captureScreenRoboImage(file)
+        check(file.length() > 0)
+        ui.mainClock.autoAdvance = true
+        // 이동 결과도 확인한다.
+        ui.runOnIdle { model.followShortcut(sheet, hit) }
+        ui.waitUntil(10000) { ui.waitForIdle(); ui.runOnIdle { model.current == hit.index } }
+    }
+
     @Test @Config(sdk=[35], qualifiers="ko-rKR-sw390dp-w780dp-h390dp-land-mdpi")
     fun penPhoneLandscape() = penPanel("phone-land")
 
