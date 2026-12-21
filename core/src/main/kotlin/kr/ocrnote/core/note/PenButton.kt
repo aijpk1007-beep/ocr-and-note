@@ -1,46 +1,27 @@
 package kr.ocrnote.core.note
 
 enum class PenAction(val label: String) {
-    ERASE("지우개"), MENU("빠른 메뉴"), LASSO("올가미"), MARK("형광펜"), NONE("없음")
+    MENU("둥근 메뉴"), ERASE("지우개 전환"), NONE("없음")
 }
 
-enum class PenPress { SINGLE, LONG, DOUBLE }
-
-// Only hover presses can become shortcuts. Contact owns the button until release.
+// Only a hover press opens anything, and it does so on the press itself: waiting for a
+// long press or a double press would make the menu late. Contact owns the button until release.
 class PenButton {
     private var held = false
-    private var start: Long? = null
-    private var released: Long? = null
-    val deadline get() = start?.plus(500L) ?: released?.plus(300L)
 
-    fun tick(now: Long): PenPress? {
-        if (now < (deadline ?: return null)) return null
-        val result = if (start != null) PenPress.LONG else PenPress.SINGLE
-        start = null
-        released = null
-        return result
-    }
-
-    fun update(now: Long, down: Boolean, contact: Boolean): PenPress? {
+    /** True exactly when the button goes down while the pen hovers. */
+    fun update(down: Boolean, contact: Boolean): Boolean {
         if (contact) {
             held = down
-            start = null
-            released = null
-            return null
+            return false
         }
-        val due = tick(now)
-        if (held == down) return due
+        if (held == down) return false
         held = down
-        if (down) start = now
-        else if (start != null) {
-            start = null
-            if (released != null) {
-                released = null
-                return PenPress.DOUBLE
-            }
-            released = now
-        }
-        return due
+        return down
+    }
+
+    fun reset() {
+        held = false
     }
 }
 
@@ -50,3 +31,21 @@ fun panelPosition(center: Int, top: Int, bottom: Int, width: Int, height: Int,
     val y = if (bottom + panelHeight <= height || height - bottom >= top) bottom else top - panelHeight
     return x to y.coerceIn(0, (height - panelHeight).coerceAtLeast(0))
 }
+
+/** Top-left of a round menu of [size] opened at the pen tip, kept fully on screen. */
+fun roundMenuPosition(x: Int, y: Int, size: Int, gap: Int, width: Int, height: Int): Pair<Int, Int> {
+    fun axis(p: Int, limit: Int): Int {
+        val max = (limit - size).coerceAtLeast(0)
+        val at = when {
+            p + gap <= max -> p + gap
+            p >= size + gap -> p - size - gap
+            else -> p - size / 2
+        }
+        return at.coerceIn(0, max)
+    }
+    return axis(x, width) to axis(y, height)
+}
+
+/** Slider value 1..max tenths along an arc from [from] to [to] radians. */
+fun arcValue(angle: Double, from: Double, to: Double, max: Int): Int =
+    (1 + ((angle - from) / (to - from)).coerceIn(0.0, 1.0) * (max - 1)).let { Math.round(it).toInt() }
