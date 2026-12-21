@@ -4,22 +4,44 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class PenButtonTest {
-    @Test fun hoverPressFiresImmediately() {
+    @Test fun shortPressFiresOnRelease() {
         val button = PenButton()
-        assertFalse(button.update(false, false))
-        assertTrue(button.update(true, false))
-        assertFalse(button.update(true, false))
-        assertFalse(button.update(false, false))
-        assertTrue(button.update(true, false))
+        assertFalse(button.update(false, false, 0))
+        assertFalse(button.update(true, false, 10))
+        assertFalse(button.update(true, false, 100))
+        assertTrue(button.update(false, false, 10 + PEN_SHORT_PRESS_MS))
+        assertFalse(button.update(false, false, 400))
     }
 
-    @Test fun contactOwnsTheButton() {
+    @Test fun longPressDoesNothing() {
         val button = PenButton()
-        assertFalse(button.update(true, true))
-        assertFalse(button.update(true, false))
-        assertFalse(button.update(false, true))
-        assertFalse(button.update(false, false))
-        assertTrue(button.update(true, false))
+        button.update(true, false, 0)
+        assertFalse(button.update(false, false, PEN_SHORT_PRESS_MS + 1))
+    }
+
+    @Test fun contactUsesUpThePress() {
+        val button = PenButton()
+        // press, then touch
+        button.update(true, false, 0)
+        button.update(true, true, 10)
+        assertFalse(button.update(false, false, 20))
+        // touch, then press
+        button.update(false, true, 30)
+        button.update(true, true, 40)
+        assertFalse(button.update(false, false, 50))
+        // released as the pen lands
+        button.update(true, false, 60)
+        assertFalse(button.update(false, true, 70))
+        // the next press is fresh
+        button.update(true, false, 80)
+        assertTrue(button.update(false, false, 90))
+    }
+
+    @Test fun usedPressDoesNothing() {
+        val button = PenButton()
+        button.update(true, false, 0)
+        button.use()
+        assertFalse(button.update(false, false, 10))
     }
 
     @Test fun panelFitsAtBothEdges() {

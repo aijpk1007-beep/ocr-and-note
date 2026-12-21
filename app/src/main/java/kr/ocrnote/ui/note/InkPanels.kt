@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.scale
 import kr.ocrnote.core.note.LineStyle
 import kr.ocrnote.core.note.Nib
-import kr.ocrnote.core.note.PenAction
+import kr.ocrnote.core.note.PenButtonMode
 import kr.ocrnote.core.note.MarkerMode
 
 import androidx.compose.foundation.*
@@ -233,8 +233,8 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
             var buttons by remember { mutableStateOf(false) }
             SmallAction("S펜 버튼") { buttons = !buttons }
             if (buttons) {
-                Muted("한 번 누르기")
-                ChoiceRow(PenAction.entries, settings.singlePress, true, { it.label }, true) { settings.buttonAction(it) }
+                Muted("펜 버튼 동작")
+                ChoiceRow(PenButtonMode.entries, settings.penButton, true, { it.label }, true) { settings.usePenButton(it) }
                 Muted("삼성 메뉴가 같이 뜨면 설정 → 유용한 기능 → S펜 → 에어 커맨드에서 펜 버튼으로 열기를 끄세요.")
             }
             Row(verticalAlignment = Alignment.CenterVertically) {

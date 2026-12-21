@@ -86,8 +86,8 @@ class InkTest {
         val vertical = meanWidth(nib, *Array(20) { 5f to 10f + it * 5 })
         val rightDiagonal = meanWidth(nib, *Array(20) { 10f + it * 4 to 10f + it * 4 })
         val leftDiagonal = meanWidth(nib, *Array(20) { 90f - it * 4 to 10f + it * 4 })
-        // The default 30 degree nib gives sin(60)/sin(30) = 1.7 times the width.
-        assertTrue(vertical >= horizontal * 1.6f, "$vertical vs $horizontal")
+        // The default 8 degree nib makes horizontals hair thin.
+        assertTrue(vertical >= horizontal * 3f, "$vertical vs $horizontal")
         assertTrue(leftDiagonal > rightDiagonal)
         // A ball pen does not care about direction.
         assertEquals(meanWidth(Nib.BALL, *Array(20) { 10f + it * 5 to 5f }),

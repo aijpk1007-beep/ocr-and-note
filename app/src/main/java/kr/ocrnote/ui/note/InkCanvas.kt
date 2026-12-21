@@ -12,7 +12,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.ink.authoring.InProgressStrokesView
 import kr.ocrnote.HIGHLIGHT_ALPHA
 import kr.ocrnote.LivePen
+import kr.ocrnote.addPolygon
 import kr.ocrnote.PenSurface
+import kr.ocrnote.ChiselPen
+import kr.ocrnote.ChiselSurface
+import kr.ocrnote.WetPen
+import android.view.SurfaceView
+import android.os.Build
 import kr.ocrnote.chiselOutline
 import kr.ocrnote.inkStrokes
 import android.graphics.Matrix
@@ -123,10 +129,8 @@ internal fun Stroke.trace(finished: InkStroke? = null) = Trace(width, points.sen
         path.rewind()
     }
     if (tool == InkTool.TAPE) outline(points.tapeOutline(width))
-    else if (points.nib == Nib.CALLIGRAPHY) for (polygon in chiselOutline()) {
-        polygon.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
-        path.close()
-    } else if (points.nib != null) {
+    else if (points.nib == Nib.CALLIGRAPHY) chiselOutline().forEach(path::addPolygon)
+    else if (points.nib != null) {
         meshes = inkStrokes(finished)
     } else if (points.band && points.style == LineStyle.SOLID) outline(points.bandOutline(width))
     else for (list in points.paths(width)) {
@@ -135,7 +139,7 @@ internal fun Stroke.trace(finished: InkStroke? = null) = Trace(width, points.sen
 }
 
 private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolean, val selection: Picked?, val handle: Int?,
-    view: PenSurface?, origin: IntOffset) {
+    view: PenSurface?, origin: IntOffset, chisel: ChiselSurface? = null) {
     val selecting = settings.lasso && !erase
     val shape = settings.shape.takeIf { settings.shapes && !erase }
     private val vertices = settings.vertices
@@ -198,12 +202,19 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     val trace get() = previewStroke.copy(points = points().copy(style = brush.style), width = brush.drawWidth,
         tool = if (snapped == null) brush.tool else InkTool.SHAPE).trace()
 
-    private var pen = view?.takeIf {
-        !erase && !selecting && shape == null && settings.brush.tool != InkTool.TAPE && settings.brush.style == LineStyle.SOLID &&
-            !(settings.brush.tool == InkTool.HIGHLIGHTER && settings.brush.mode != MarkerMode.FREE) &&
-            // 형광펜과 서예펜은 앞 버퍼 대신 일반 그리기로 보여 줘서 젖은 획도 저장된 획과 똑같이 그린다.
-            settings.brush.activeNib != Nib.HIGHLIGHT && settings.brush.activeNib != Nib.CALLIGRAPHY
-    }?.let { LivePen(it, settings.brush.activeNib, settings.brush.sensitivity, origin) }
+    private var pen: WetPen? = run {
+        val brush = settings.brush
+        val wet = !erase && !selecting && shape == null && brush.tool != InkTool.TAPE && brush.style == LineStyle.SOLID &&
+            !(brush.tool == InkTool.HIGHLIGHTER && brush.mode != MarkerMode.FREE)
+        when {
+            // 형광펜은 앞 버퍼 대신 일반 그리기로 보여 줘서 젖은 획도 저장된 획과 똑같이 그린다.
+            !wet || brush.activeNib == Nib.HIGHLIGHT -> null
+            // 서예펜은 Ink 붓이 아니라 윤곽선을 앞 버퍼에 그린다(안드로이드 10 이상).
+            brush.activeNib == Nib.CALLIGRAPHY -> if (Build.VERSION.SDK_INT >= 29)
+                chisel?.takeIf { it.ready }?.let { ChiselPen(it, brush.sensitivity, brush.angle, origin) } else null
+            else -> view?.let { LivePen(it, brush.activeNib, brush.sensitivity, origin) }
+        }
+    }
     val frontBuffered get() = pen != null && snapped == null
     val editingShape get() = target != null
     fun clear() = pen?.clear()
@@ -214,7 +225,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
 
     fun previewDrawn() {
         if (snapped == null) return
-        pen?.handoff(emptyList(), samples.last().copy(dt = 1))
+        pen?.handoff(emptyList(), samples)
         pen = null
     }
 
@@ -224,6 +235,8 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     val samples = ArrayList<InkPoint>()
     var changed by mutableStateOf<List<Stroke>?>(null)
     var tip by mutableStateOf<InkPoint?>(null)
+    // 지나온 자리. 펜 버튼 신호가 늦게 오면 처음부터 다시 지우는 데 쓴다.
+    private val path = ArrayList<InkPoint>()
     private var lastTime = Long.MIN_VALUE
 
     fun add(scale: PageScale, pos: Offset, pressure: Float, time: Long, tilt: Float = 0f, ending: Boolean = false) {
@@ -232,6 +245,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
         lastTime = time
         val raw = InkPoint(scale.points(pos.x), scale.points(pos.y), pressure, dt, tilt.coerceIn(0f, 1.5707963f))
         val previous = tip
+        path.add(raw)
         if (selecting) {
             if (samples.isEmpty()) samples.add(raw)
             val start = samples.first()
@@ -260,20 +274,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
                 }
             tip = raw
         } else if (erase) {
-            val current = changed ?: sheet.strokes
-            var edits: MutableList<Stroke>? = null
-            for ((index, stroke) in current.withIndex()) {
-                val pieces = if (stroke.layerId != sheet.activeId || stroke.tool == InkTool.TAPE) null else
-                    eraseInk(stroke.points, stroke.width, previous ?: raw, raw, radius, whole)
-                if (pieces == null) {
-                    edits?.add(stroke)
-                } else {
-                    if (edits == null) edits = current.subList(0, index).toMutableList()
-                    for (part in pieces) edits.add(stroke.copy(id = UUID.randomUUID().toString(), points = part))
-                }
-            }
-            if (edits != null) changed = edits
-            tip = raw
+            rub(raw)
         } else {
             if (recognize) {
                 val last = anchor
@@ -284,9 +285,36 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             }
             val point = if (brush.tool == InkTool.TAPE) stabilize(previous, raw, brush.smoothing) else raw
             samples.add(point)
-            if (!ending) pen?.append(raw, previous, brush.drawWidth, brush.color, brush.smoothing, scale.pixelsPerPoint)
+            if (!ending) pen?.append(samples, previous, brush.drawWidth, brush.color, brush.smoothing, scale.pixelsPerPoint)
             tip = point
         }
+    }
+
+    private fun rub(raw: InkPoint) {
+        val previous = tip
+        val current = changed ?: sheet.strokes
+        var edits: MutableList<Stroke>? = null
+        for ((index, stroke) in current.withIndex()) {
+            val pieces = if (stroke.layerId != sheet.activeId || stroke.tool == InkTool.TAPE) null else
+                eraseInk(stroke.points, stroke.width, previous ?: raw, raw, radius, whole)
+            if (pieces == null) {
+                edits?.add(stroke)
+            } else {
+                if (edits == null) edits = current.subList(0, index).toMutableList()
+                for (part in pieces) edits.add(stroke.copy(id = UUID.randomUUID().toString(), points = part))
+            }
+        }
+        if (edits != null) changed = edits
+        tip = raw
+    }
+
+    /** Erases along everything [other] has drawn so far. */
+    fun takeOver(other: Session) {
+        for (raw in other.path) {
+            path.add(raw)
+            rub(raw)
+        }
+        lastTime = other.lastTime
     }
 
     fun finish(model: NotesModel, rows: List<List<PdfBox>>) {
@@ -319,7 +347,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
                     recordingId = stamp?.recordingId, recordingMs = stamp?.ms ?: 0)
             }
             model.commitInk(sheet.page.id, sheet.activeId, emptyList(), added)
-            pen?.handoff(added, samples.last())
+            pen?.handoff(added, samples)
         } else {
             val after = changed ?: return
             val ids = after.mapTo(hashSetOf()) { it.id }
@@ -356,6 +384,7 @@ internal class PageInk {
         }
     private var bufferOrigin = IntOffset.Zero
     private var surface: PenSurface? = null
+    private var chisel: ChiselSurface? = null
     // Compose owns the page-local coordinates and pointer identity. The spy supplies only
     // stylus metadata. Android pointer IDs are independent of Compose PointerIds.
     private class Axes(val time: Long, val pressure: Float, val tilt: Float)
@@ -404,6 +433,7 @@ internal class PageInk {
                 awaitPointerEventScope {
                     var writing: PointerId? = null
                     var androidPenId: Int? = null
+                    var downTime = 0L
                     var gesture: ElementGesture? = null
                     var laserTrail: LaserTrail? = null
                     while (true) {
@@ -445,7 +475,8 @@ internal class PageInk {
                             writing = start.id
                             val down = axes?.takeIf { start.isPen() && it.down && it.time == start.uptimeMillis }
                             androidPenId = down?.id
-                            val sideButton = down?.sideButton == true
+                            downTime = start.uptimeMillis
+                            val sideButton = down?.sideButton == true && model.ink.penButton.erases
                             live = null
                             moving = null
                             gesture = null
@@ -488,7 +519,7 @@ internal class PageInk {
                                         it.pageId == sheet.page.id && it.layerId == sheet.activeId }?.items
                                     val handle = selection?.bounds?.handle(point, transform.points(16.dp.toPx()))
                                     if (handle == null) model.picked = null
-                                    live = Session(sheet, model.ink, erase, selection, handle, surface, bufferOrigin).also {
+                                    live = Session(sheet, model.ink, erase, selection, handle, surface, bufferOrigin, chisel).also {
                                         it.rows = { textRows.values.flatten() }
                                         it.selectShape(point,model.ink,transform.points(16.dp.toPx()))
                                         if (model.ink.shapeId == null) model.ink.shapeMenu = false
@@ -501,6 +532,16 @@ internal class PageInk {
                         // FLAG_CANCELED applies only to the pointer going up, never to a pen
                         // still down in the same event (e.g. Android just rejected a palm).
                         val interrupted = !change.pressed && (change.isConsumed || canceled == change.uptimeMillis)
+                        // 닿기가 버튼 누름보다 먼저 온 기기: 곧바로 눌리면 이 획 전체를 지우개로 바꾼다.
+                        val drawn = live
+                        if (drawn != null && !drawn.erase && !interrupted && model.ink.penButton.erases &&
+                            change.isPen() && change.uptimeMillis - downTime <= PEN_LATE_BUTTON_MS &&
+                            axes?.let { it.sideButton && it.id == androidPenId && it.time == change.uptimeMillis } == true) {
+                            live = Session(drawn.sheet, model.ink, true, null, null, surface, bufferOrigin)
+                                .also { it.takeOver(drawn) }
+                            gesture = null
+                            model.picked = null
+                        }
                         val action = gesture
                         if (action?.consume != false) event.changes.forEach { it.consume() }
                         if (action != null && !interrupted) {
@@ -598,7 +639,7 @@ internal class PageInk {
     // At 5x zoom a page-sized front buffer can exceed the GPU texture limit.
     // Move a window-sized surface with the viewport and translate page coordinates once on down.
     @Composable
-    private fun BoxScope.FrontBuffer() {
+    private fun BoxScope.FrontBuffer(calligraphy: Boolean) {
         val host = LocalView.current
         var offset by remember { mutableStateOf(IntOffset.Zero) }
         val modifier = Modifier.matchParentSize().zIndex(-1f)
@@ -617,6 +658,12 @@ internal class PageInk {
         AndroidView(modifier = modifier, factory = { context ->
             InProgressStrokesView(context).also { surface = PenSurface(it) }
         }, onRelease = { if (surface?.view === it) surface = null })
+        // 화면 크기 버퍼를 하나 더 쓰므로 서예펜을 고른 동안에만 만든다.
+        if (calligraphy && Build.VERSION.SDK_INT >= 29) AndroidView(modifier = modifier, factory = { context ->
+            SurfaceView(context).also { chisel = ChiselSurface(it) }
+        }, onRelease = { view ->
+            chisel?.takeIf { it.view === view }?.let { it.release(); chisel = null }
+        })
     }
 
     @Composable
@@ -645,6 +692,7 @@ internal class PageInk {
         SideEffect {
             cache.retain(ids)
             surface?.reconcile(visible)
+            if (Build.VERSION.SDK_INT >= 29) chisel?.reconcile(visible.keys)
         }
         val dims = model.player.takeIf { it.open }?.let { player -> player::dims }
         val compare = model.comparing[sheet.page.id] == true
@@ -654,16 +702,16 @@ internal class PageInk {
                 val active = current?.takeIf { it.sheet.activeId == layer.id && !it.erase && !it.selecting }
                 for (group in groups) {
                     val last = if (group.picture == null) active else null
-                    Vectors(group.markers, cache, surface, scale, dims, last?.takeIf { it.brush.tool == InkTool.HIGHLIGHTER })
+                    Vectors(group.markers, cache, surface, chisel, scale, dims, last?.takeIf { it.brush.tool == InkTool.HIGHLIGHTER })
                     val pens = group.pens
                     var cursor = 0
                     for (entry in group.texts) {
                         val from = cursor
                         while (cursor < pens.size && pens[cursor].z < entry.z) cursor++
-                        Vectors(pens.subList(from, cursor), cache, surface, scale, dims)
+                        Vectors(pens.subList(from, cursor), cache, surface, chisel, scale, dims)
                         key(entry.id) { element(entry) }
                     }
-                    Vectors(pens.subList(cursor, pens.size), cache, surface, scale, dims, last?.takeIf { it.brush.tool == InkTool.PEN })
+                    Vectors(pens.subList(cursor, pens.size), cache, surface, chisel, scale, dims, last?.takeIf { it.brush.tool == InkTool.PEN })
                     group.picture?.let { image -> key(image.id) { element(image) } }
                 }
             }
@@ -682,7 +730,7 @@ internal class PageInk {
                 for (line in open) drawContext.canvas.nativeCanvas.drawPath(cache.get(line).path, border)
             }
         }
-        Vectors(closed, cache, surface, scale, dims, current?.takeIf { !it.erase && !it.selecting && it.brush.tool == InkTool.TAPE })
+        Vectors(closed, cache, surface, chisel, scale, dims, current?.takeIf { !it.erase && !it.selecting && it.brush.tool == InkTool.TAPE })
         // 같은 쪽의 다른 가리개는 닫아 두고 이번 문제만 표시한다.
         review?.let { target -> tapes.find { it.id == target.id } }?.let { target ->
             Canvas(Modifier.matchParentSize()) {
@@ -697,7 +745,7 @@ internal class PageInk {
             }
         }
         if (interactive && LocalFrontBuffer.current && LocalView.current.isHardwareAccelerated) {
-            FrontBuffer()
+            FrontBuffer(model.ink.brush.activeNib == Nib.CALLIGRAPHY)
         }
         if (picked != null || current?.selecting == true) Canvas(Modifier.matchParentSize()) {
             val color = PaperColors.selection
@@ -749,7 +797,8 @@ internal class PageInk {
 }
 
 @Composable
-private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: PenSurface?, transform: PageScale,
+private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: PenSurface?, chisel: ChiselSurface?,
+    transform: PageScale,
     dims: ((Stroke) -> Boolean)?, live: Session? = null) {
     // Robolectric's recording canvas cannot compile Ink's mesh shader.
     val softwarePreview = !LocalFrontBuffer.current
@@ -770,6 +819,7 @@ private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: Pe
                 if (faded) canvas.saveLayerAlpha(null, DIM_ALPHA)
                 if (surface == null) cache.get(line).draw(canvas, renderer, matrix)
                 else surface.draw(line) { cache.get(line, it).draw(canvas, renderer, matrix) }
+                if (Build.VERSION.SDK_INT >= 29) chisel?.drawn(line.id)
                 if (faded) canvas.restore()
             }
         }

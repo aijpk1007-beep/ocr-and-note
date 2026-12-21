@@ -3,7 +3,9 @@ package kr.ocrnote.ui.note
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import androidx.compose.ui.unit.IntOffset
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import kr.ocrnote.ChiselWet
 import kr.ocrnote.core.note.*
 import kr.ocrnote.data.*
 import org.junit.Assert.*
@@ -14,6 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -55,7 +58,50 @@ class Task043Test {
         }
     }
 
-    // 젖은 획은 점을 하나씩 더하며 같은 trace()로 그린다. 다 그린 모양이 저장 뒤 다시 읽은 것과 같아야 한다.
+    // 앞 버퍼에는 달라진 곳만 덧칠한다. 그 결과가 처음부터 끝까지, 펜을 뗀 뒤 저장된 획과 픽셀이 같아야 한다.
+    @Test fun frontBufferCalligraphyMatchesTheSavedStroke() {
+        val zoom = 2.5f
+        val origin = IntOffset(13, 7)
+        val wave = (0..90).map { InkPoint(12f + it, 40f + 20 * sin(it / 6f), .3f + it % 5 * .15f, 4) }
+        for (path in listOf(zigzag, wave, circle(80, 50, 30), listOf(InkPoint(40f, 40f)))) {
+            val wet = ChiselWet(30, 45, origin)
+            val front = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888)
+            val samples = ArrayList<InkPoint>()
+            fun patch(predicted: InkPoint?, whole: Boolean = false) {
+                wet.patch(samples, predicted, 10f, ink, 30, zoom, whole)?.draw(Canvas(front))
+            }
+            fun saved(): Bitmap {
+                val line = stroke(samples.toList(), Nib.CALLIGRAPHY, 10f)
+                val kept = line.copy(points = decodeInk(encodeInk(line.points.copy(angle = 45))))
+                return Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).also {
+                    Canvas(it).apply {
+                        translate(-origin.x.toFloat(), -origin.y.toFloat())
+                        scale(zoom, zoom)
+                        kept.trace().draw(this, renderer, matrix)
+                    }
+                }
+            }
+            for ((i, p) in path.withIndex()) {
+                val previous = samples.lastOrNull()
+                samples.add(p)
+                patch(previous?.let { p.predictFrom(it) })
+                // 그리는 중: 다른 곳은 선 가장자리의 옅은 번짐뿐이다(남은 조각이나 빈틈이 없다).
+                if (i % 17 == 0) {
+                    patch(null)
+                    val expected = saved()
+                    val worst = (0 until 600).maxOf { x -> (0 until 300).maxOf { y ->
+                        abs(Color.alpha(front.getPixel(x, y)) - Color.alpha(expected.getPixel(x, y)))
+                    } }
+                    assertTrue("wet $i $worst", worst < 96)
+                }
+            }
+            // 펜 떼기: 예측 없이 전체를 다시 칠하면 저장된 획과 똑같다.
+            patch(null, whole = true)
+            assertTrue("${path.size}", front.sameAs(saved()))
+        }
+    }
+
+    // 점이 늘어나는 획을 trace()로 그려도 저장 뒤 다시 읽은 것과 같아야 한다(안드로이드 9 이하).
     @Test fun wetCalligraphyMatchesTheSavedStroke() {
         val samples = ArrayList<InkPoint>()
         val line = stroke(samples, Nib.CALLIGRAPHY, 10f).let { it.copy(points = it.points.copy(angle = 45)) }

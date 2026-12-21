@@ -151,13 +151,22 @@ internal class PenSurface(val view: InProgressStrokesView) : InProgressStrokesFi
     }
 }
 
+// 쓰는 중인 획을 앞 버퍼에 그리는 펜. [samples]는 지금까지의 모든 점이다.
+internal interface WetPen {
+    fun append(samples: List<InkPoint>, previous: InkPoint?, width: Float, color: Int, smoothing: Int, zoom: Float)
+    fun handoff(added: List<Stroke>, samples: List<InkPoint>)
+    fun clear()
+}
+
 internal class LivePen(private val surface: PenSurface, private val nib: Nib, sensitivity: Int,
-    private val origin: IntOffset) {
+    private val origin: IntOffset) : WetPen {
     private val view get() = surface.view
     private val stream = PenInputs(nib, sensitivity)
     private var id: InProgressStrokeId? = null
 
-    fun append(point: InkPoint, previous: InkPoint?, width: Float, color: Int, smoothing: Int, zoom: Float) {
+    override fun append(samples: List<InkPoint>, previous: InkPoint?, width: Float, color: Int, smoothing: Int,
+        zoom: Float) {
+        val point = samples.last()
         val input = stream.input(point)
         val stroke = id
         if (stroke == null) {
@@ -172,13 +181,15 @@ internal class LivePen(private val surface: PenSurface, private val nib: Nib, se
         }
     }
 
-    fun handoff(added: List<Stroke>, end: InkPoint) {
+    override fun handoff(added: List<Stroke>, samples: List<InkPoint>) {
         val stroke = id ?: return
         id = null
+        // 저장할 획이 없으면(도형 맞춤) 시간만 조금 지난 끝점으로 닫는다.
+        val end = if (added.isEmpty()) samples.last().copy(dt = 1) else samples.last()
         surface.finish(stroke, stream.input(end), added)
     }
 
-    fun clear() {
+    override fun clear() {
         id?.let { view.cancelStroke(it) }
         id = null
     }

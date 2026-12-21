@@ -83,6 +83,8 @@ dependencies {
     for (module in listOf("authoring", "brush", "strokes", "rendering", "geometry")) {
         implementation("androidx.ink:ink-$module:1.0.0")
     }
+    // 서예펜의 저지연(앞 버퍼) 그리기. ink가 이미 쓰는 판과 같다.
+    implementation("androidx.graphics:graphics-core:1.0.4")
     implementation(libs.room.runtime)
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     ksp(libs.room.compiler)
