@@ -56,3 +56,35 @@ class ThreadTest {
         assertFalse(suggestLink("행정","행정",true))
     }
 }
+
+class LinkPickingTest {
+    private val rows = listOf(
+        listOf(PdfBox("가나다.", 0f, 0f, 100f, 10f), PdfBox("라마바", 100f, 0f, 200f, 10f)),
+        listOf(PdfBox("사아자.", 0f, 20f, 100f, 30f), PdfBox("차카타", 100f, 20f, 200f, 30f)))
+
+    @Test fun sentenceSpansLines() {
+        val r = sentenceRegion(rows, 200f, 100f, Point(.6f, .05f))!!
+        assertEquals(0f, r.left, 0f)
+        assertEquals(1f, r.right, 1e-6f)
+        assertEquals(.3f, r.bottom, 1e-6f)
+    }
+
+    @Test fun firstSentenceStopsAtPeriod() {
+        val r = sentenceRegion(rows, 200f, 100f, Point(.2f, .05f))!!
+        assertEquals(.5f, r.right, 1e-6f)
+        assertEquals(.1f, r.bottom, 1e-6f)
+    }
+
+    @Test fun pictureHasNoSentence() {
+        assertNull(sentenceRegion(rows, 200f, 100f, Point(.5f, .9f)))
+        assertNull(sentenceRegion(emptyList(), 200f, 100f, Point(.5f, .5f)))
+    }
+
+    @Test fun unionAndBadges() {
+        assertEquals(Region(0f, 0f, 1f, 1f), Region(0f, 0f, .5f, .5f).union(Region(.2f, .2f, 1f, 1f)))
+        assertEquals("①", badgeLabel(1))
+        assertEquals("(21)", badgeLabel(21))
+        val numbers = badgeNumbers(listOf(Triple("b", 2, .1f), Triple("a", 1, .9f), Triple("c", 1, .2f)))
+        assertEquals(mapOf("c" to 1, "a" to 2, "b" to 3), numbers)
+    }
+}

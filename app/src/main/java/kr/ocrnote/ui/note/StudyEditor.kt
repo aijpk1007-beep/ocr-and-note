@@ -61,7 +61,15 @@ internal class LinkSession(val root: NotesModel) {
     val surfaces = mutableMapOf<String,LayoutCoordinates>()
     var origin by mutableStateOf(Offset.Zero)
     var threads by mutableStateOf<Boolean?>(null)
-    val visible get() = threads ?: !phone
+    // 곡선 실은 "연결 선 보기"를 켰을 때만 그린다. 기본은 같은 번호 배지.
+    val visible get() = threads ?: false
+    var numbers by mutableStateOf<Map<String,Int>>(emptyMap())
+    var rows by mutableStateOf<List<Backlink>>(emptyList())
+    var menu by mutableStateOf<BadgeMenuTarget?>(null)
+    var relink by mutableStateOf<String?>(null)
+    var noteSpot by mutableStateOf<DropTarget?>(null)
+    var listing by mutableStateOf(false)
+    var undoable by mutableStateOf<NotesModel?>(null)
     var chosen by mutableStateOf<String?>(null)
     var finger by mutableStateOf(Offset.Zero)
     var marker by mutableStateOf<Area?>(null)
@@ -91,14 +99,32 @@ internal class LinkSession(val root: NotesModel) {
         selecting = false
         activeNote = false
         ratio = .5f
+        relink = null
+        noteSpot = null
+        menu = null
+        listing = false
+        undoable = null
         surfaces.clear()
     }
 
-    fun pair(model: NotesModel, show: Boolean) {
+    fun pair(model: NotesModel, show: Boolean, noteId: String? = null) {
         if (model.partner.busy || show && model.paired) return
+        val bookId = model.document?.note?.id
+        val first = noteId?.takeIf { id -> members.any { it.member.noteId == id } }
+            ?: bookId?.let { model.views.getString("$it.member", null) }?.takeIf { id -> members.any { it.member.noteId == id } }
+            ?: members.firstOrNull()?.member?.noteId
+        if (show && first == null) return
         reset()
         model.paired = show
-        model.partner.switchTo(if (show) members.first().member.noteId else null)
+        model.partner.switchTo(if (show) first else null)
+    }
+
+    /** 도구 막대 버튼: 한 쪽 ↔ 나란히. 마지막으로 쓴 배치를 기억한다. */
+    fun toggle(model: NotesModel) {
+        val bookId = model.document?.note?.id ?: return
+        val show = !model.paired
+        model.views.edit().putBoolean("$bookId.paired", show).apply()
+        pair(model, show)
     }
 
     fun target(at: Offset): DropTarget? {
@@ -180,6 +206,14 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
     }
     var manage by remember { mutableStateOf(false) }
     val partner = root.partner
+    // 묶음이 있는 교재는 열자마자 나란히 연다(마지막으로 쓴 배치를 따른다).
+    var auto by remember(doc.note.id) { mutableStateOf(false) }
+    LaunchedEffect(doc.note.id, tabs, bundles) {
+        if (auto || !bundles.any { it.bookId == doc.note.id }) return@LaunchedEffect
+        if (session.members.isEmpty()) return@LaunchedEffect
+        auto = true
+        if (!root.paired && root.views.getBoolean("${doc.note.id}.paired", true)) session.pair(root, true)
+    }
     val other = partner.document.takeIf { root.paired }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { if (other != null) partner.flush() }
     if (root.paired) {
@@ -262,7 +296,10 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
                             notes()
                         }
                     }
-                    if (session.exists) StudyMap(session,doc,other,landscape)
+                    if (session.exists) {
+                        StudyMap(session,doc,other,landscape)
+                        BookBadges(session)
+                    }
                     session.drag?.let { rect ->
                         Canvas(Modifier.matchParentSize()) { dashed(rect.translate(-session.origin)) }
                     }
@@ -270,6 +307,9 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
             }
         }
         LinkDialogs(session)
+        BadgeMenu(session)
+        UndoBar(session)
+        if (session.listing) LinkList(session)
         if (manage) ManageBundle(root) { manage = false }
     }
 }
@@ -307,6 +347,8 @@ private fun ManageBundle(root: NotesModel, dismiss: () -> Unit) {
     val colors = notebookColors.values.toList()
     var create by remember { mutableStateOf(false) }
     fun add(note: Note, new: Boolean) {
+        // 새로 묶은 공책은 바로 나란히 연다.
+        if (members.isEmpty()) root.views.edit().putString("$id.member", note.id).putBoolean("$id.paired", true).apply()
         root.manage(Member(id,note.id,colors[members.size % colors.size],
             (members.maxOfOrNull { it.member.position } ?: -1) + 1), new = note.takeIf { new })
     }
@@ -314,7 +356,7 @@ private fun ManageBundle(root: NotesModel, dismiss: () -> Unit) {
     var palette by remember { mutableStateOf<String?>(null) }
     StudyCard(dismiss, dim = false) {
         Panel(Modifier.verticalScroll(rememberScrollState())) {
-            SectionTitle("묶음 관리")
+            SectionTitle(if (members.isEmpty()) "같이 볼 공책 고르기" else "묶음 관리")
             for (tab in members) {
                 val m = tab.member
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -341,6 +383,7 @@ private fun ManageBundle(root: NotesModel, dismiss: () -> Unit) {
             }
             SmallAction("새 공책 추가",!root.busy) { create = true }
             if (members.isNotEmpty()) PrimaryButton("나란히 보기",enabled = !root.partner.busy) {
+                root.views.edit().putBoolean("$id.paired", true).apply()
                 root.links.pair(root,true)
                 dismiss()
             }
