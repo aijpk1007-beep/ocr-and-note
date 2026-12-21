@@ -729,6 +729,25 @@ class ScreenPhotoTest {
     }
 
     @Test
+    fun textbookPreviewReusesOnlyMatchingPagesAtSufficientResolution() {
+        val renderer = BookRenderer()
+        val source = File("book.pdf")
+        renderer.open = { object : PdfImages {
+            override val count = 2
+            override fun render(index: Int, edge: Int) =
+                Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888)
+            override fun close() = Unit
+        } }
+        val original = renderer.render(source, 0, 800)
+        check(renderer.cachedPreview(source, 0, 400) === original)
+        check(renderer.cachedPreview(source, 1, 400) == null)
+        check(renderer.cachedPreview(File("other.pdf"), 0, 400) == null)
+        check(renderer.cachedPreview(source, 0, 801) == null)
+        renderer.release()
+        check(renderer.cachedPreview(source, 0, 400) == null)
+    }
+
+    @Test
     @Config(sdk = [35])
     fun textbook() {
         openTextbook()
