@@ -9,7 +9,11 @@
 | 태블릿 세로 | [보기](033-portrait-light.png) | [보기](033-portrait-dark.png) |
 | 휴대폰 서랍 | [보기](033-drawer-light.png) | [보기](033-drawer-dark.png) |
 | 만들기 메뉴 | [보기](add-light.png) | [보기](add-dark.png) |
+| 새 공책 · 표지 | [보기](create-light.png) | [보기](create-dark.png) |
 | 새 공책 · 공부 | [보기](033-study-light.png) | [보기](033-study-dark.png) |
+| 여행 일지 사진 표지 | [보기](photo-covers-light.png) | [보기](photo-covers-dark.png) |
+| 편집기 도구 막대 | [보기](toolbar-light.png) | [보기](toolbar-dark.png) |
+| 펜 패널 | [보기](pen-panel-light.png) | [보기](pen-panel-dark.png) |
 
 ## 기기에서 확인할 항목
 

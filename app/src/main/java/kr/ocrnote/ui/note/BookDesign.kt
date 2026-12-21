@@ -11,7 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
@@ -39,17 +41,86 @@ import kr.ocrnote.ui.*
 internal val Note.displayTitle get() = title.ifBlank { "제목 없음" }
 
 private enum class Cover(val key: String, val label: String, val color: Color) {
-    NAVY("plain", "남색", Color(0xFF253953)),
-    MOSS("moss", "이끼", Color(0xFF294C40)),
-    ROSE("rose", "장미", Color(0xFF703940)),
-    SAND("sand", "모래", Color(0xFFBC9465)),
-    STRIPE("stripe", "줄무늬", Color(0xFF383A40)),
-    DOT("dot", "물방울", Color(0xFFE1DFD5)),
-    GRID("grid", "격자", Color(0xFF607D92)),
-    BAND("band", "띠", Color(0xFF70764D));
+    SEA("plain", "바다", Color(0xFF5B9BEA)),
+    MOSS("moss", "민트", Color(0xFF8ED9C2)),
+    ROSE("rose", "체리", Color(0xFFFF94AD)),
+    SAND("sand", "레몬", Color(0xFFFFD873)),
+    STRIPE("stripe", "라벤더", Color(0xFFBBA8F7)),
+    DOT("dot", "크림", Color(0xFFFFF4DA)),
+    GRID("grid", "하늘", Color(0xFFA9D5FF)),
+    BAND("band", "연두", Color(0xFFBFE47F)),
+    ORANGE("orange", "오렌지", Color(0xFFFFB45E)),
+    SUNSET("sunset", "노을", Color(0xFFFFC2A6)),
+    LEAVES("leaves", "잎사귀", Color(0xFFDFF3D2)),
+    CONFETTI("confetti", "색종이", Color.White);
 
     companion object {
-        fun find(key: String?) = entries.firstOrNull { it.key == key } ?: NAVY
+        fun find(key: String?) = entries.firstOrNull { it.key == key } ?: SEA
+    }
+}
+
+private val pastels = listOf(Cover.ROSE.color, Cover.GRID.color, Cover.BAND.color, Cover.SAND.color)
+
+private fun DrawScope.pattern(style: Cover) {
+    val w = size.width
+    val h = size.height
+    val white = Color.White.copy(.68f)
+    val line = w * .008f
+    when (style) {
+        Cover.SEA -> drawRect(Brush.verticalGradient(listOf(style.color, Color(0xFF7FB6F2))))
+        Cover.MOSS -> for (y in listOf(.68f * h, .75f * h)) {
+            val wave = Path().apply {
+                moveTo(0f, y)
+                for (i in 0..1) {
+                    val x = i * w / 2
+                    cubicTo(x + .17f*w, y - .12f*h, x + .33f*w, y + .12f*h, x + .5f*w, y)
+                }
+            }
+            drawPath(wave, white, style = Stroke(line * 2))
+        }
+        Cover.ROSE -> for (i in -10..8) {
+            val x = w * i / 8
+            drawLine(Color.White.copy(.24f), Offset(x, h), Offset(x + w, 0f), w * .035f)
+        }
+        Cover.SAND, Cover.DOT -> for (j in 0..8) for (i in 0..5) {
+            val color = if (style == Cover.SAND) white else pastels[(i + j * 3) % 4]
+            drawCircle(color, w * .027f, Offset((i + .3f + j % 2 * .5f) * w / 6, (j + .5f) * h / 9))
+        }
+        Cover.STRIPE, Cover.GRID -> {
+            for (i in 1..9) drawLine(white, Offset(w*i/10, 0f), Offset(w*i/10, h), line)
+            if (style == Cover.GRID) for (i in 1..14)
+                drawLine(white, Offset(0f, w*i/10), Offset(w, w*i/10), line)
+        }
+        Cover.BAND -> drawRect(Color.White, Offset(0f, h * .43f), Size(w, h * .14f))
+        Cover.ORANGE -> {
+            drawCircle(Color(0xFFFF913F), w * .62f, Offset(w, h))
+            drawCircle(Cover.SAND.color, w * .49f, Offset.Zero)
+            drawCircle(white, w * .26f, Offset(.12f*w, h))
+        }
+        Cover.SUNSET -> {
+            drawRect(Brush.verticalGradient(listOf(style.color, Color(0xFFD9C8FF))))
+            drawCircle(Color(0xFFFFF2BA), w * .19f, Offset(.64f*w, .66f*h))
+        }
+        Cover.LEAVES -> {
+            val stem = Offset(.51f*w, .83f*h)
+            for (angle in listOf(-52f, 0f, 52f)) rotate(angle, stem) {
+                val leaf = Path().apply {
+                    moveTo(stem.x, stem.y)
+                    relativeCubicTo(-.14f*w, -.1f*w, -.11f*w, -.26f*w, 0f, -.4f*w)
+                    relativeCubicTo(.11f*w, .14f*w, .14f*w, .3f*w, 0f, .4f*w)
+                }
+                drawPath(leaf, if (angle == 0f) Color(0xFF4FAB79) else Color(0xFF88CB76))
+            }
+        }
+        Cover.CONFETTI -> {
+            val random = kotlin.random.Random(33)
+            repeat(52) {
+                val point = Offset(random.nextFloat()*w, random.nextFloat()*h)
+                rotate(random.nextFloat()*180, point) {
+                    drawRect(pastels[it % 4], point, Size(w * .025f, w * .066f))
+                }
+            }
+        }
     }
 }
 
@@ -58,11 +129,10 @@ internal fun BookCover(key: String, title: String?, modifier: Modifier = Modifie
     val style = Cover.find(key)
     val photo = key.startsWith("photo:") || key.startsWith("pending:")
     val shape = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
-    val cream = Color(0xFFF4ECD6)
+    val label = RoundedCornerShape(8.dp)
     val context = LocalContext.current
-    Box(modifier.aspectRatio(.71f).padding(2.dp).shadow(4.dp, shape).background(Color(0xFF998F7C))) {
-        Box(Modifier.matchParentSize().padding(end = 1.dp, bottom = 1.dp).background(cream, shape)
-            .border(.5.dp, Color(0xFFC9BEAB), shape))
+    Box(modifier.aspectRatio(.71f).padding(2.dp).softCard(3.dp).background(PaperColors.sheet, shape)
+        .border(.5.dp, PaperColors.rule, shape)) {
         Box(Modifier.matchParentSize().padding(end = 2.dp, bottom = 3.dp).clip(shape).background(style.color)) {
             if (key.startsWith("photo:")) {
                 val path = key.removePrefix("photo:")
@@ -74,71 +144,17 @@ internal fun BookCover(key: String, title: String?, modifier: Modifier = Modifie
                 draft?.let { Image(it.asImageBitmap(), "사진 표지", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
             Canvas(Modifier.matchParentSize()) {
-                val w = size.width
-                val h = size.height
-                val light = Color.White.copy(.09f)
-                val shade = Color.Black.copy(.14f)
-                val random = kotlin.random.Random(style.ordinal)
-                if (!photo) when (style) {
-                    Cover.NAVY, Cover.MOSS -> {
-                        for (i in 1..100) {
-                            val x = i * w / 100
-                            val y = i * h / 100
-                            drawLine(light, Offset(x, 0f), Offset(x, h))
-                            drawLine(shade, Offset(0f, y), Offset(w, y))
-                        }
-                    }
-                    Cover.ROSE, Cover.STRIPE, Cover.SAND -> repeat(650) {
-                        val p = Offset(random.nextFloat() * w, random.nextFloat() * h)
-                        val ink = if (it % 2 == 0) light else shade
-                        if (style == Cover.SAND) drawLine(ink, p, p + Offset(w * .024f, random.nextFloat() * 4 - 2))
-                        else drawOval(ink, p, Size(w * .013f, w * .008f))
-                    }
-                    else -> Unit
-                }
-                val step = w / 9
-                when (style) {
-                    Cover.STRIPE -> for (i in -13..9)
-                        drawLine(light, Offset(i * step, h), Offset(i * step + h, 0f), step / 4)
-                    Cover.DOT -> for (i in 1..8) for (j in 1..12)
-                        drawCircle(shade, step / 10, Offset(i * step, j * step))
-                    Cover.GRID -> {
-                        for (i in 1..8) drawLine(light, Offset(i * step, 0f), Offset(i * step, h))
-                        for (j in 1..12) drawLine(light, Offset(0f, j * step), Offset(w, j * step))
-                    }
-                    Cover.BAND -> drawRect(light, Offset(0f, h * .7f), Size(w, h * .13f))
-                    else -> Unit
-                }
-                drawRect(Brush.verticalGradient(listOf(light, Color.Transparent, Color.Black.copy(.1f))))
-                val seam = w * .085f
-                when (style) {
-                    Cover.DOT, Cover.GRID -> repeat(12) {
-                        val y = h * (it + .5f) / 12
-                        drawCircle(Color(0xFF383636), w * .026f, Offset(seam, y))
-                        val origin = Offset(-w * .035f, y - w * .045f)
-                        val ring = Size(w * .12f, w * .09f)
-                        drawArc(Color.DarkGray, 0f, -125f, false, origin, ring, style = Stroke(w * .032f))
-                        drawArc(cream, 0f, -125f, false, origin, ring, style = Stroke(w * .012f))
-                    }
-                    Cover.MOSS, Cover.SAND -> repeat(21) {
-                        val y = h * (it + .3f) / 21
-                        drawLine(cream.copy(.78f), Offset(seam, y), Offset(seam, y + h / 36), 1.dp.toPx())
-                    }
-                    else -> {
-                        drawRect(Color.Black.copy(.22f), size = Size(seam, h))
-                        drawLine(Color.Black.copy(.35f), Offset(seam, 0f), Offset(seam, h), 1.dp.toPx())
-                        drawLine(cream.copy(.32f), Offset(seam + 2, 0f), Offset(seam + 2, h))
-                    }
-                }
+                if (!photo) pattern(style)
+                drawRect(PaperColors.ink.copy(.09f), size = Size(size.width * .05f, size.height))
             }
-            val stamped = style == Cover.ROSE || style == Cover.MOSS || style == Cover.STRIPE
-            if (title != null) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.fillMaxHeight(.22f))
-                Box(Modifier.fillMaxWidth(.78f).offset(x = 2.dp)
-                    .then(if (stamped) Modifier else Modifier.background(cream).padding(2.dp)
-                        .border(.5.dp, Color(0xFFAA9675))).padding(3.dp), contentAlignment = Alignment.Center) {
-                    Text(title.ifBlank { "제목 없음" }, color = if (stamped) cream else PaperColors.ink,
-                        style = MaterialTheme.typography.labelSmall, fontSize = 9.sp, lineHeight = 12.sp, letterSpacing = 0.sp,
+            if (title != null) BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                val compact = maxWidth < 86.dp
+                Box(Modifier.fillMaxWidth(if (compact) .94f else .84f)
+                    .offset(x = if (compact) 1.dp else 2.dp, y = maxHeight * .22f).softCard(8.dp)
+                    .background(PaperColors.sheet, label).padding(horizontal = if (compact) 1.dp else 4.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+                    Text(title.ifBlank { "제목 없음" }, color = PaperColors.ink,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        style = MaterialTheme.typography.labelSmall, fontSize = 13.5.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }

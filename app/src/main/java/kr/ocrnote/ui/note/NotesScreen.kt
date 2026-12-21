@@ -185,7 +185,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             model.picked = null
             if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
         }
-        if (vertical) HorizontalDivider() else if (slots > 8) VerticalDivider(Modifier.padding(horizontal = 5.dp).height(24.dp))
+        if (vertical) Spacer(Modifier.height(8.dp)) else if (slots > 8) Spacer(Modifier.width(10.dp))
         Item(8, Icons.Default.FileOpen, "가져오기", enabled) {
             model.ink.exitSpecial()
             model.picked = null
@@ -456,7 +456,7 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
         val selection = model.picked.takeIf { lasso }
         val shapeId = model.ink.shapeId.takeIf { model.ink.shapes && model.ink.shapeMenu && !model.ink.shapePanel }
         if (lasso && selection == null) {
-            SelectionTools(model, Modifier.align(Alignment.TopCenter).padding(top = 6.dp).shadow(4.dp))
+            SelectionTools(model, Modifier.align(Alignment.TopCenter).padding(top = 6.dp).softCard())
         } else if (shapeId != null || selection != null || (!lasso && model.selected != null && !model.ink.shapes)) {
             val info = list.layoutInfo
             for (item in info.visibleItemsInfo) {
@@ -483,7 +483,7 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
                             menu.place(x.coerceIn(0, limits.maxWidth - menu.width),
                                 y.coerceIn(0, limits.maxHeight - menu.height))
                         }
-                    }.widthIn(max = 344.dp).shadow(4.dp)
+                    }.widthIn(max = 344.dp).softCard()
                     if (shape != null) ShapeMenu(model, sheet, bubble)
                     else if (element != null) ElementTools(model, sheet, element, bubble)
                     else SelectionTools(model, bubble)

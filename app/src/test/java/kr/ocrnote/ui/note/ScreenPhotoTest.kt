@@ -1078,7 +1078,7 @@ class ScreenPhotoTest {
         start()
         ui.onNodeWithContentDescription("추가").performClick()
         ui.onNodeWithText("새 공책").performClick()
-        val choices = listOf("장미", "속지", "모눈", "B5", "가로")
+        val choices = listOf("체리", "속지", "모눈", "B5", "가로")
         choices.forEach { ui.onNodeWithText(it).performClick() }
         ui.onNodeWithText("만들기").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
@@ -1102,7 +1102,7 @@ class ScreenPhotoTest {
         ui.onAllNodesWithText("기록")[0].assertIsDisplayed()
         ui.onNodeWithContentDescription("추가").performClick()
         ui.onNode(hasText("새 공책") and hasAnyAncestor(isPopup())).performClick()
-        ui.onNodeWithText("장미").assertIsSelected()
+        ui.onNodeWithText("체리").assertIsSelected()
         ui.onNodeWithText("속지").performClick()
         choices.drop(1).forEach { ui.onNodeWithText(it).assertIsSelected() }
     }
@@ -1116,11 +1116,15 @@ class ScreenPhotoTest {
     private fun libraryPhoto(device: String) {
         start()
         runBlocking(Dispatchers.IO) {
-            listOf("plain", "moss", "rose", "stripe").forEachIndexed { i, key ->
-                model.store.save(Document(Note(title = listOf("독서", "수학", "일기", "과학")[i], cover = key)))
+            val covers = listOf("plain", "moss", "rose", "sand", "stripe", "dot", "grid", "band",
+                "orange", "sunset", "leaves", "confetti")
+            val titles = listOf("독서", "수학", "일기", "과학", "영어", "아이디어", "여행 계획", "생물",
+                "요리", "하루 기록", "식물 관찰", "미술")
+            covers.forEachIndexed { i, key ->
+                model.store.save(Document(Note(title = titles[i], cover = key, createdAt = 1760000000000L - i * 86400000L)))
             }
         }
-        ui.waitUntil(10000) { ui.onAllNodesWithText("과학").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(10000) { ui.onAllNodesWithText("독서").fetchSemanticsNodes().isNotEmpty() }
         photos("033-$device", "내 공책")
     }
 

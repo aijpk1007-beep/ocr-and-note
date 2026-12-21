@@ -190,8 +190,8 @@ private fun BoxScope.Suggestion(session: LinkSession, proposal: Proposal, other:
     }
     val region = match ?: return
     val number = source.position+1
-    Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp).widthIn(max=440.dp),
-        shape=MaterialTheme.shapes.medium,shadowElevation=6.dp) {
+    Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp).widthIn(max=440.dp).softCard(),
+        shape=MaterialTheme.shapes.medium) {
         Panel(Modifier.padding(8.dp)) {
             Text("이 내용은 교재 p.${number}에 있어요. 실로 이을까요?")
             Row {

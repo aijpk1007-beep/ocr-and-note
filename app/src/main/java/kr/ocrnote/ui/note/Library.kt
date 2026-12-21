@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kr.ocrnote.data.*
 import kr.ocrnote.ui.*
+import kr.ocrnote.ui.theme.createCard
 import java.text.DateFormat
 import java.util.Date
 
@@ -242,25 +243,26 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
     if (addingTag) NameDialog("새 태그", "", { addingTag = false }) {
         model.addTag(it.replace('\n', ' ').take(20), accent.toArgb(), tags.size)
     }
+    val home = section == "내 공책" && folderId == null && tag == null
     val navigation: @Composable () -> Unit = {
         Column(Modifier.width(248.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainer)
             .verticalScroll(rememberScrollState()).padding(12.dp)) {
             FolderButton(Icons.Default.Search, "검색") { closeDrawer(); searching = true }
-            FolderButton(Icons.AutoMirrored.Filled.LibraryBooks, "모든 공책 (${books.size})") { navigate() }
-            FolderButton(Icons.Default.CollectionsBookmark, "교재 묶음") { navigate(); tab = "묶음" }
-            FolderButton(Icons.Default.Schedule, "최근") { navigate("최근") }
-            FolderButton(Icons.Default.Star, "즐겨찾기") { navigate("즐겨찾기") }
+            FolderButton(Icons.AutoMirrored.Filled.LibraryBooks, "모든 공책 (${books.size})", home && tab != "묶음") { navigate() }
+            FolderButton(Icons.Default.CollectionsBookmark, "교재 묶음", home && tab == "묶음") { navigate(); tab = "묶음" }
+            FolderButton(Icons.Default.Schedule, "최근", section == "최근") { navigate("최근") }
+            FolderButton(Icons.Default.Star, "즐겨찾기", section == "즐겨찾기") { navigate("즐겨찾기") }
             FolderButton(Icons.Default.Bookmarks, "발췌 모음") { closeDrawer(); shelf2 = true }
             FolderButton(Icons.Default.Repeat, "복습할 것 (${due.size})") { closeDrawer(); reviewing = true }
-            FolderButton(Icons.Default.Delete, "휴지통") { navigate("휴지통") }
-            HorizontalDivider()
+            FolderButton(Icons.Default.Delete, "휴지통", trash) { navigate("휴지통") }
+            Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SmallAction(if (expanded) "폴더 ∧" else "폴더 ∨") { expanded = !expanded }
                 Spacer(Modifier.weight(1f))
                 IconAction(Icons.Default.Add, "폴더 추가") { addFolder = true; expanded = true }
             }
             if (expanded) folders.forEach { item ->
-                FolderButton(Icons.Default.Folder, item.name) { navigate(location = item.id) }
+                FolderButton(Icons.Default.Folder, item.name, folderId == item.id) { navigate(location = item.id) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("태그")
@@ -268,7 +270,7 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
                 IconAction(Icons.Default.Add, "태그 추가") { addingTag = true }
             }
             (tags.map { it.name } + books.flatMap { it.tagNames.lines() }).filter(String::isNotBlank).distinct().forEach {
-                FolderButton(Icons.Default.Tag, it) { navigate(label = it) }
+                FolderButton(Icons.Default.Tag, it, tag == it) { navigate(label = it) }
             }
         }
     }
@@ -357,8 +359,8 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
                                     list -> Modifier.fillMaxWidth().height(80.dp)
                                     else -> Modifier.fillMaxWidth().aspectRatio(.71f)
                                 }
-                                Box(size.drawBehind {
-                                    drawRoundRect(accent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                                Box(size.background(MaterialTheme.colorScheme.createCard, MaterialTheme.shapes.medium).drawBehind {
+                                    drawRoundRect(accent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()),
                                         style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(),
                                             pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
                                 }.clickable { menu = true }, contentAlignment = Alignment.Center) {
