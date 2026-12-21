@@ -68,7 +68,12 @@ class FileImageSourceShadow {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenPhotoTest {
 
-    @Test fun tapeReviewPhotos() {
+    @Test fun tapeReviewPhotos() = tapeReviewPhotos("")
+
+    @Test @Config(qualifiers = "ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
+    fun tapeReviewTabletPhotos() = tapeReviewPhotos("-tablet")
+
+    private fun tapeReviewPhotos(suffix: String) {
         start()
         runBlocking(Dispatchers.IO) {
             val note = Note(title = "과학")
@@ -86,15 +91,20 @@ class ScreenPhotoTest {
         }
         ui.waitUntil(15000) { ui.onNodeWithText("오늘 복습 1").isDisplayed() }
         ui.onNodeWithText("오늘 복습 1").performClick()
-        ui.waitUntil(15000) { ui.onNodeWithText("눌러서 확인").isDisplayed() }
-        photos("review-tape-front", "눌러서 확인")
-        ui.onNodeWithText("눌러서 확인").performClick()
-        photos("review-tape-back", "모름")
+        ui.waitUntil(15000) { ui.onNodeWithText("눌러서 답 보기").isDisplayed() }
+        photos("review-tape-front" + suffix, "눌러서 답 보기")
+        ui.onNodeWithText("눌러서 답 보기").performClick()
+        photos("review-tape-back" + suffix, "모름")
         ui.onNodeWithText("원래 자리로").performClick()
         ui.waitUntil(15000) { ui.runOnIdle { model.document != null && !model.busy } }
     }
 
-    @Test fun reviewPhotos() {
+    @Test fun reviewPhotos() = reviewPhotos("")
+
+    @Test @Config(qualifiers = "ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
+    fun reviewTabletPhotos() = reviewPhotos("-tablet")
+
+    private fun reviewPhotos(suffix: String) {
         start()
         runBlocking(Dispatchers.IO) {
             val source = Document(Note(title = "과학")).insert(0,
@@ -103,37 +113,44 @@ class ScreenPhotoTest {
             val sheet = source.sheets.first()
             val excerpt = model.store.createExcerpt(source.note, sheet.page, emptyList(),
                 sheet.elements, "", emptyList())!!
-            db.reviews().select(excerpt.id, true)
+            db.reviews().save(kr.ocrnote.data.Review(excerpt.id, true, 0, 7))
         }
         fun visible(text: String) = ui.waitUntil(15000) { ui.onNodeWithText(text).isDisplayed() }
         visible("오늘 복습 1")
-        photos("review-library", "오늘 복습 1")
+        photos("review-library" + suffix, "오늘 복습 1")
         ui.onNodeWithContentDescription("설정").performClick()
-        photos("review-settings", "복습 알림")
+        photos("review-settings" + suffix, "복습 알림")
         ui.onNodeWithText("취소").performClick()
         ui.onNodeWithText("오늘 복습 1").performClick()
-        visible("눌러서 확인")
-        photos("review-front", "눌러서 확인")
-        ui.onNodeWithText("눌러서 확인").performClick()
-        photos("review-back-choices", "헷갈림")
+        visible("눌러서 답 보기")
+        photos("review-front" + suffix, "눌러서 답 보기")
+        ui.onNodeWithText("눌러서 답 보기").performClick()
+        photos("review-back-choices" + suffix, "헷갈림")
+        for (label in listOf("내일", "3일 뒤", "14일 뒤")) ui.onNodeWithText(label).assertIsDisplayed()
         ui.onNodeWithText("앎").performClick()
         visible("오늘 남은 복습이 없습니다.")
     }
 
-    @Test fun backupPhotos() {
+    @Test fun backupPhotos() = backupPhotos("")
+
+    @Test @Config(qualifiers = "ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
+    fun backupTabletPhotos() = backupPhotos("-tablet")
+
+    private fun backupPhotos(suffix: String) {
         start()
         ui.onNodeWithContentDescription("설정").performClick()
         ui.onNodeWithText("백업").performClick()
-        photos("backup-menu", "전체 백업")
+        photos("backup-menu" + suffix, "전체 백업")
         fun show(page: BackupPage, message: String) {
             ui.runOnIdle {
                 model.backups.message = message
                 model.backups.page = page
             }
-            photos("backup-$page", page.label)
+            photos("backup-$page" + suffix, page.label)
         }
         show(BackupPage.BUSY, "백업 중")
         show(BackupPage.PREVIEW, "공책 3권\n2026. 12. 20. 오후 2:00")
+        ui.onNodeWithText("새 공책으로 더하기").assertIsDisplayed()
         ui.onNodeWithText("전부 바꾸기").performClick()
         ui.onNodeWithText("계속").performClick()
         ui.onNodeWithText("모두 삭제하고 복원").assertExists()

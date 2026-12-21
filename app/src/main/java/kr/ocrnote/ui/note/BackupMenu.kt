@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -196,7 +197,8 @@ internal fun BackupMenu(model: NotesModel, books: List<Note>): () -> Unit {
                         }
                         BackupPage.PREVIEW -> {
                             Muted(state.message)
-                            PrimaryButton("새 공책으로 더하기") { restore(false) }
+                            Spacer(Modifier.height(16.dp))
+                            PrimaryButton("새 공책으로 더하기", Modifier.widthIn(max = 240.dp)) { restore(false) }
                             if (!state.incoming) SmallAction("전부 바꾸기") { state.page = BackupPage.FIRST }
                         }
                         BackupPage.FIRST -> {

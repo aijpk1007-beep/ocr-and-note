@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import kr.ocrnote.core.note.Recall
+import kr.ocrnote.core.note.nextInterval
 import kr.ocrnote.data.*
 import kr.ocrnote.ui.*
 
@@ -116,18 +117,18 @@ internal fun ReviewScreen(model: NotesModel, due: List<ReviewCard>, close: () ->
                 BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 160.dp).padding(12.dp),
                     contentAlignment = Alignment.Center) {
                     if (sheet == null) Muted("불러오는 중")
-                    else if (card.snapshot != null && !revealed) SectionTitle("눌러서 확인")
+                    else if (card.snapshot != null && !revealed) SectionTitle("눌러서 답 보기")
                     else {
                         val width = minOf(maxWidth, 420.dp * (sheet.page.width / sheet.page.height))
                         PaperSheet(sheet, model, width, preview = true, review = TapeReview(card.id, revealed))
                     }
                 }
             }
-            if (!revealed && card.snapshot == null && sheet != null) SmallAction("눌러서 확인") { revealed = true }
+            if (!revealed && card.snapshot == null && sheet != null) SmallAction("눌러서 답 보기") { revealed = true }
             if (revealed && sheet != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Recall.entries.forEach { recall ->
-                        PrimaryButton(recall.label, Modifier.weight(1f), !model.busy) {
+                        ReviewButton(recall, nextInterval(card.days, recall), !model.busy) {
                             val day = LocalDate.now().toEpochDay()
                             model.reviewAction { it.rate(card.id, day, recall) }
                         }
