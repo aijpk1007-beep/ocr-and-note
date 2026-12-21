@@ -170,11 +170,11 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
     }
     val settings = BackupMenu(model, books)
     AppBar(folder?.name ?: "내 공책", back = back) {
-        IconAction(Icons.Default.Settings, "설정", action = settings)
-        IconAction(Icons.Default.Search, "검색") { searching = true }
-        IconAction(Icons.Default.Bookmarks, "발췌 모음") { shelf2 = true }
+        ToolIcon(Icons.Default.Settings, "설정", action = settings)
+        ToolIcon(Icons.Default.Search, "검색") { searching = true }
+        ToolIcon(Icons.Default.Bookmarks, "발췌 모음") { shelf2 = true }
         Box {
-            IconAction(when (mode) {
+            ToolIcon(when (mode) {
                 ViewMode.COVER -> Icons.Default.GridView
                 ViewMode.PAGE -> Icons.Default.Description
                 ViewMode.LIST -> Icons.AutoMirrored.Filled.ViewList
@@ -205,9 +205,15 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (folderId == null) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    if (due.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         Panel(Modifier.fillMaxWidth().clickable { reviewing = true }) {
-                            Row(Modifier.padding(12.dp)) { SectionTitle("오늘 복습 ${due.size}") }
+                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Repeat, null, tint = MaterialTheme.colorScheme.primary)
+                                SectionTitle("오늘 복습 ${due.size}")
+                                Spacer(Modifier.weight(1f))
+                                Icon(Icons.Default.ChevronRight, null)
+                            }
                         }
                     }
                     if (books.isNotEmpty()) {
@@ -262,7 +268,8 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
                     Column(Modifier.padding(horizontal = 32.dp, vertical = 120.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Muted("아직 공책이 없습니다.")
-                        PrimaryButton("새 공책") { creating = true }
+                        if (model.backups.page == null) PrimaryButton("새 공책") { creating = true }
+                        else Spacer(Modifier.height(52.dp))
                     }
                 }
             }
