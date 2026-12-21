@@ -5,7 +5,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.*
 
-data class BackupInfo(val date: Long, val count: Int, val version: Int = 2)
+data class BackupInfo(val date: Long, val count: Int, val version: Int = 3)
 
 class BackupIds(private val occupied: (String, String) -> Boolean) {
     private val changes = mutableMapOf<Pair<String, String>, String>()
@@ -43,7 +43,7 @@ fun ZipFile.preview(): BackupInfo {
     return verified("format") { stream ->
         val input = DataInputStream(stream)
         val version = input.readInt()
-        require(version in 1..2)
+        require(version in 1..3)
         BackupInfo(input.readLong(), input.readInt(), version).also { require(it.count >= 0) }
     }
 }
@@ -71,16 +71,17 @@ fun InputStream.backupHash(tick: () -> Unit): String {
     return hash.digest().joinToString("") { "%02x".format(it) }
 }
 
-// 첫 형식은 Room 8에 해당한다. 2부터 여백과 다시 풀기 상태를 함께 보관한다.
-fun BackupInfo.migrationDefaults(table: String): Map<String, Int?> = when {
-    version != 1 -> emptyMap()
-    table == "Page" -> mapOf("rightMargin" to 0, "bottomMargin" to 0, "retryFrom" to null)
-    table == "Layer" -> mapOf("hiddenForRetry" to 0)
-    else -> emptyMap()
+// 첫 형식은 Room 8에 해당한다. 2부터 여백과 다시 풀기 상태를, 3부터 녹음 시점을 함께 보관한다.
+fun BackupInfo.migrationDefaults(table: String): Map<String, Int?> = buildMap {
+    if (version == 1) when (table) {
+        "Page" -> putAll(mapOf("rightMargin" to 0, "bottomMargin" to 0, "retryFrom" to null))
+        "Layer" -> put("hiddenForRetry", 0)
+    }
+    if (version < 3 && (table == "Stroke" || table == "Element")) putAll(mapOf("recordingId" to null, "recordingMs" to 0))
 }
 
 private val references = mapOf("folderId" to "Folder", "noteId" to "Note", "bookId" to "Note",
     "snapshotId" to "Note", "src_bookId" to "Note", "pageId" to "Page", "src_pageId" to "Page",
-    "layerId" to "Layer", "retryFrom" to "Layer", "excerptId" to "Excerpt", "tagId" to "Tag")
+    "layerId" to "Layer", "recordingId" to "Recording", "retryFrom" to "Layer", "excerptId" to "Excerpt", "tagId" to "Tag")
 
 fun BackupIds.reference(key: String, id: String): String? = references[key]?.let { map(it, id) }

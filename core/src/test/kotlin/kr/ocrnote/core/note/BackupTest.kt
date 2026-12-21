@@ -15,9 +15,16 @@ class BackupTest {
         assertEquals("a", ids.reference("src_pageId", "a"))
         assertEquals(0, BackupInfo(0, 1, 1).migrationDefaults("Page")["rightMargin"])
         assertTrue(BackupInfo(0, 1).migrationDefaults("Page").isEmpty())
+        assertEquals(null, BackupInfo(0, 1, 2).migrationDefaults("Stroke")["recordingId"])
+        assertTrue(BackupInfo(0, 1, 2).migrationDefaults("Stroke").containsKey("recordingId"))
+        assertTrue(BackupInfo(0, 1, 2).migrationDefaults("Page").isEmpty())
+        assertEquals(0, BackupInfo(0, 1, 1).migrationDefaults("Element")["recordingMs"])
+        assertTrue(BackupInfo(0, 1, 3).migrationDefaults("Stroke").isEmpty())
+        assertEquals(ids.map("Note", "a"), ids.reference("noteId", "a"))
+        assertEquals("r", ids.reference("recordingId", "r"))
         val file = File.createTempFile("test", ".zip")
         try {
-            for (version in 1..3) {
+            for (version in 1..4) {
                 val info = BackupInfo(123, 4, version)
                 ZipOutputStream(file.outputStream()).use { zip ->
                     zip.header(info)
@@ -25,7 +32,7 @@ class BackupTest {
                     zip.part("end") {}
                 }
                 ZipFile(file).use { zip ->
-                    if (version <= 2) assertEquals(info, zip.preview())
+                    if (version <= 3) assertEquals(info, zip.preview())
                     else assertThrows(IllegalArgumentException::class.java) { zip.preview() }
                 }
             }

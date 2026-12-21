@@ -60,6 +60,8 @@ data class Element(
     val text: String = "", val imagePath: String? = null,
     @ColumnInfo(defaultValue = "1.0") val textScale: Float = 1f,
     @Embedded(prefix = "src_") val link: SourceLink? = null,
+    val recordingId: String? = null,
+    @ColumnInfo(defaultValue = "0") val recordingMs: Long = 0,
 )
 
 enum class InkTool { PEN, HIGHLIGHTER, SHAPE, TAPE }
@@ -75,7 +77,32 @@ data class Stroke(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val layerId: String, val z: Int, val tool: InkTool, val color: Int, val width: Float,
     val points: InkPoints, val createdAt: Long = System.currentTimeMillis(),
+    val recordingId: String? = null,
+    @ColumnInfo(defaultValue = "0") val recordingMs: Long = 0,
 )
+
+// 녹음 파일은 filesDir/recordings/<id>.m4a. 획·글상자의 recordingId에는 외래 키를 걸지 않는다
+// (쪽 저장 때 획을 지우고 다시 넣기 때문). 녹음을 지울 때 시점만 지운다.
+@Entity(foreignKeys = [ForeignKey(Note::class, ["id"], ["noteId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("noteId")])
+data class Recording(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val noteId: String, val startedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0") val durationMs: Long = 0,
+)
+
+object RecordingMigration : androidx.room.migration.Migration(10, 11) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE Recording (id TEXT NOT NULL PRIMARY KEY, noteId TEXT NOT NULL,
+            startedAt INTEGER NOT NULL, durationMs INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY(noteId) REFERENCES Note(id) ON UPDATE NO ACTION ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_Recording_noteId ON Recording(noteId)")
+        for (table in listOf("Stroke", "Element")) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN recordingId TEXT")
+            db.execSQL("ALTER TABLE $table ADD COLUMN recordingMs INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+}
 
 data class Summary(@Embedded val note: Note, val preview: String?, val picture: String?)
 
@@ -151,11 +178,18 @@ interface NoteDao {
     @Query("DELETE FROM Stroke WHERE id=:id") fun deleteStroke(id: String)
     @Query("DELETE FROM Page WHERE noteId=:id") fun clear(id: String)
     @Query("DELETE FROM Note WHERE id=:id") fun delete(id: String)
+    @Query("SELECT * FROM Recording WHERE noteId=:id ORDER BY startedAt") fun recordings(id: String): List<Recording>
+    @Query("SELECT * FROM Recording WHERE id=:id") fun recording(id: String): Recording?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun put(recording: Recording)
+    @Query("UPDATE Recording SET durationMs=:ms WHERE id=:id") fun setDuration(id: String, ms: Long)
+    @Query("DELETE FROM Recording WHERE id=:id") fun deleteRecording(id: String)
+    @Query("UPDATE Stroke SET recordingId=NULL, recordingMs=0 WHERE recordingId=:id") fun forgetStrokes(id: String)
+    @Query("UPDATE Element SET recordingId=NULL, recordingMs=0 WHERE recordingId=:id") fun forgetElements(id: String)
 }
 
 @TypeConverters(InkConverter::class)
 @Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class, StudyBundle::class, Member::class,
-    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class, Review::class, ReviewLog::class], version = 10, exportSchema = true)
+    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class, Review::class, ReviewLog::class, Recording::class], version = 11, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
     abstract fun search(): SearchDao

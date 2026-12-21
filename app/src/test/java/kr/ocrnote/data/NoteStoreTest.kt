@@ -2,6 +2,7 @@ package kr.ocrnote.data
 
 import kr.ocrnote.core.note.*
 import android.content.Context
+import java.io.File
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
@@ -25,6 +26,7 @@ class NoteStoreTest {
         }
         helper.runMigrationsAndValidate("practice", 9, true, PracticeMigration).close()
         helper.runMigrationsAndValidate("practice", 10, true, ReviewMigration).close()
+        helper.runMigrationsAndValidate("practice", 11, true, RecordingMigration).close()
         val db = Room.databaseBuilder(context, NoteDatabase::class.java, "practice").allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
@@ -47,6 +49,47 @@ class NoteStoreTest {
         } finally { db.close() }
     }
 
+
+    @Test fun recordingMigrationAndForgettingStamps() {
+        helper.createDatabase("lecture", 10).apply {
+            execSQL("INSERT INTO Note VALUES ('n','공책',1,2,'plain','GRID',NULL)")
+            execSQL("INSERT INTO Page(id,noteId,position,paper,width,height) VALUES ('p','n',0,'GRID',400,600)")
+            execSQL("INSERT INTO Layer VALUES ('l','p',0,'필기',1,0)")
+            close()
+        }
+        helper.runMigrationsAndValidate("lecture", 11, true, RecordingMigration).close()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "lecture").allowMainThreadQueries().build()
+        try {
+            val store = NoteStore(db, context.filesDir)
+            val doc = store.load("n")!!
+            val id = "123e4567-e89b-12d3-a456-426614174111"
+            val file = File(context.filesDir, recordingPath(id)).apply { parentFile!!.mkdirs(); writeText("audio") }
+            store.addRecording(Recording(id, "n", 5, 9000))
+            val line = Stroke(layerId = "l", z = 0, tool = InkTool.PEN, color = 1, width = 2f,
+                points = InkPoints(listOf(InkPoint(1f, 1f), InkPoint(5f, 5f))), recordingId = id, recordingMs = 1234)
+            val text = Element(layerId = "l", z = 1, type = BlockType.TEXT, x = 0f, y = 0f, w = 10f, h = 10f,
+                text = "a", recordingId = id, recordingMs = 77)
+            val old = doc.sheets.single()
+            store.save(doc.copy(sheets = listOf(old.copy(strokes = listOf(line), elements = listOf(text)))))
+            val loaded = store.load("n")!!.sheets.single()
+            assertEquals(id to 1234L, loaded.strokes.single().let { it.recordingId to it.recordingMs })
+            assertEquals(id to 77L, loaded.elements.single().let { it.recordingId to it.recordingMs })
+            assertEquals(listOf(id), store.recordings("n").map { it.id })
+
+            store.deleteRecording(id)
+            assertFalse(file.exists())
+            assertTrue(store.recordings("n").isEmpty())
+            val after = store.load("n")!!.sheets.single()
+            assertEquals(1, after.strokes.size)
+            assertEquals(null to 0L, after.strokes.single().let { it.recordingId to it.recordingMs })
+            assertEquals(null, after.elements.single().recordingId)
+
+            store.addRecording(Recording(id, "n"))
+            file.writeText("audio")
+            store.delete("n")
+            assertFalse(file.exists())
+        } finally { db.close() }
+    }
 
     @Test fun pdfRetainedUntilLastReference() {
         val db = Room.inMemoryDatabaseBuilder(context, NoteDatabase::class.java).allowMainThreadQueries().build()
@@ -92,7 +135,7 @@ class NoteStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("scale", 7, true, LinkMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "scale").addMigrations(SearchMigration, PracticeMigration, ReviewMigration).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "scale").addMigrations(SearchMigration, PracticeMigration, ReviewMigration, RecordingMigration).allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
             val doc = store.load("n")!!
@@ -190,7 +233,7 @@ class NoteStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("books", 3, true, FolderMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "books").addMigrations(StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration, PracticeMigration, ReviewMigration).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "books").addMigrations(StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration, PracticeMigration, ReviewMigration, RecordingMigration).allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
             val expected = Document(Note("n", "기록", 1, 2, paper = Paper.DOT), listOf(
@@ -216,7 +259,7 @@ class NoteStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("ink", 4, true, StrokeMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "ink").addMigrations(TextScaleMigration, PdfMigration, LinkMigration, SearchMigration, PracticeMigration, ReviewMigration).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "ink").addMigrations(TextScaleMigration, PdfMigration, LinkMigration, SearchMigration, PracticeMigration, ReviewMigration, RecordingMigration).allowMainThreadQueries().build()
         try {
             val expected = Document(Note("n", "기록", 1, 2, "moss", Paper.GRID, "f"), listOf(
                 Sheet(Page("p", "n", 0, Paper.GRID, 709f, 499f), Layer("l", "p", name = "문제"),
@@ -279,7 +322,7 @@ class NoteStoreTest {
         }
         helper.runMigrationsAndValidate("old", 2, true, PaperMigration(context.filesDir)).close()
         helper.runMigrationsAndValidate("old", 3, true, FolderMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "old").addMigrations(StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration, PracticeMigration, ReviewMigration).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "old").addMigrations(StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration, PracticeMigration, ReviewMigration, RecordingMigration).allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
             val doc = store.load("a")!!

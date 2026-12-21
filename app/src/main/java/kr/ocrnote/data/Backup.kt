@@ -14,6 +14,7 @@ data class BackupScope(val note: String? = null, val bundle: Boolean = false)
 private val tables = linkedMapOf(
     "Folder" to "id IN (SELECT folderId FROM Note WHERE id IN chosen)",
     "Note" to "id IN chosen",
+    "Recording" to "noteId IN chosen",
     "Page" to "noteId IN chosen",
     "Layer" to "pageId IN sheets",
     "Element" to "layerId IN layers",
@@ -77,6 +78,10 @@ fun NoteDatabase.backup(root: File, scope: BackupScope, output: OutputStream, ti
                             if (!row.isNull("imagePath")) picture(row.getString("imagePath"))
                             val cover = row.optString("cover")
                             if (cover.startsWith("photo:")) picture(cover.removePrefix("photo:"))
+                            if (table == "Recording") {
+                                val path = recordingPath(row.getString("id"))
+                                if (File(root, path).isFile) files.add(path)
+                            }
                             if (!row.isNull("pdfId")) files.add(pdfFile(root, row.getString("pdfId")).relativeTo(root).path)
                             writer.write(row.put("_table", table).toString())
                             writer.newLine()
@@ -118,13 +123,17 @@ fun NoteDatabase.restore(root: File, source: File, replace: Boolean, tick: () ->
                             obsolete.add(File(root, "$path.original"))
                         }
                     }
+                    sql.query("SELECT id FROM Recording").use {
+                        while (it.moveToNext()) obsolete.add(File(root, recordingPath(it.getString(0))))
+                    }
                     sql.query("SELECT DISTINCT pdfId FROM Page WHERE pdfId IS NOT NULL").use {
                         while (it.moveToNext()) obsolete.add(pdfFile(root, it.getString(0)))
                     }
                     tables.keys.reversed().forEach { sql.execSQL("DELETE FROM $it") }
                 }
                 val ids = BackupIds { table, id ->
-                    !replace && sql.query("SELECT 1 FROM $table WHERE id=?", arrayOf(id)).use { it.moveToFirst() }
+                    (table == "Recording" && File(root, recordingPath(id)).exists()) ||
+                        !replace && sql.query("SELECT 1 FROM $table WHERE id=?", arrayOf(id)).use { it.moveToFirst() }
                 }
                 val columns = tables.keys.associateWith { sql.columns(it) }
                 val inserts = columns.mapValues { (table, keys) ->
@@ -151,6 +160,10 @@ fun NoteDatabase.restore(root: File, source: File, replace: Boolean, tick: () ->
                                 key == "id" && table == "SearchEntry" -> {
                                     if (!replace && sql.query("SELECT 1 FROM SearchEntry WHERE id=?", arrayOf(value))
                                             .use { it.moveToFirst() }) null else value
+                                }
+                                key == "id" && table == "Recording" -> {
+                                    val old = recordingPath(value as String)
+                                    ids.map(table, value).also { if (zip.getEntry(old) != null) paths[old] = recordingPath(it) }
                                 }
                                 key == "id" -> ids.map(table, value as String)
                                 key == "imagePath" -> picture(value as String)
