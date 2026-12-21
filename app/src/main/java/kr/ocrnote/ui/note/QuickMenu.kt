@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush as Gradient
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -172,7 +173,11 @@ internal fun QuickMenu(model: NotesModel) {
     val density = LocalDensity.current
     var anchor by remember(model) { mutableStateOf<Offset?>(null) }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    var bounds by remember { mutableStateOf(Rect.Zero) }
+    var disc by remember { mutableStateOf(Rect.Zero) }
+    var stripBox by remember { mutableStateOf(Rect.Zero) }
+    // The round menu plus any row opened next to it.
+    fun bounds() = if (stripBox == Rect.Zero) disc else Rect(minOf(disc.left, stripBox.left), minOf(disc.top, stripBox.top),
+        maxOf(disc.right, stripBox.right), maxOf(disc.bottom, stripBox.bottom))
     var page by remember { mutableStateOf(Page.MAIN) }
     val state = remember { RadialMenuState() }
     var leaving by remember { mutableStateOf(false) }
@@ -203,7 +208,7 @@ internal fun QuickMenu(model: NotesModel) {
         // Starting to write outside closes the menu; the stroke itself still reaches the page.
         button.penDown = { point ->
             leaving = false
-            if (anchor != null && state.penDown(point in bounds)) close()
+            if (anchor != null && state.penDown(point in bounds())) close()
         }
         // The menu is centred on the pen tip, so far from its centre means the pen has moved away.
         button.hover = { point ->
@@ -211,7 +216,7 @@ internal fun QuickMenu(model: NotesModel) {
                 if (point == null) leaving = true
                 else {
                     leaving = false
-                    state.resize(maxOf(bounds.width, bounds.height) / 2f)
+                    state.resize(maxOf(bounds().width, bounds().height) / 2f)
                     if (state.hover(point.x, point.y)) close()
                 }
             }
@@ -233,30 +238,13 @@ internal fun QuickMenu(model: NotesModel) {
             change()
             settings.panel = false
         }
-        val round = page == Page.MAIN || page == Page.COLORS || page == Page.WIDTH
-        val shape = if (round) CircleShape else RoundedCornerShape(28.dp)
-        val progress = remember(page) { Animatable(0f) }
-        LaunchedEffect(page) { progress.animateTo(1f, tween(120)) }
-        Box(Modifier.layout { measurable, bounds ->
-            val content = measurable.measure(bounds.copy(minWidth = 0, minHeight = 0))
-            // The pen tip is the centre of every page; only the screen edge pushes it inward.
-            val (x, y) = roundMenuCenter(point.x.roundToInt(), point.y.roundToInt(), slot,
-                bounds.maxWidth, bounds.maxHeight)
-            layout(bounds.maxWidth, bounds.maxHeight) {
-                val cx = (x - content.width / 2).coerceIn(0, (bounds.maxWidth - content.width).coerceAtLeast(0))
-                val cy = (y - content.height / 2).coerceIn(0, (bounds.maxHeight - content.height).coerceAtLeast(0))
-                content.place(cx, cy)
-            }
-        }.graphicsLayer {
-            alpha = .3f + .7f * progress.value
-            scaleX = .85f + .15f * progress.value
-            scaleY = scaleX
-        }.onGloballyPositioned { bounds = it.boundsInWindow() }
-            .semantics { contentDescription = "빠른 메뉴" }
-            .clip(shape).background(MaterialTheme.colorScheme.surface.copy(alpha = .5f), shape)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .25f), shape)
-            .pointerInput(Unit) { detectTapGestures {} }) {
-            when (page) {
+        val strip = page == Page.PENS || page == Page.FAVORITES || page == Page.WHEEL
+        // A row opens beside the round menu, which stays where it is; the ring and arc replace the disc.
+        val discPage = if (strip) Page.MAIN else page
+        val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+        Layout(content = {
+            MenuSurface(discPage, CircleShape, Modifier.semantics { contentDescription = "빠른 메뉴" }, { disc = it }) {
+                when (discPage) {
                 Page.MAIN -> Disc(MenuSize) {
                     PenArt(brush.activeNib, Color(brush.color), Modifier.size(60.dp).align(Alignment.Center)
                         .semantics { contentDescription = "펜 종류 펼치기"; role = Role.Button
@@ -285,6 +273,32 @@ internal fun QuickMenu(model: NotesModel) {
                     Dot("빠른 지우개", Modifier.align(Alignment.Center).at(50.0, DotRadius), selected = settings.erasing,
                         tap = { apply { settings.erasing = true }; close() }) { Icon(EraserIcon, null) }
                 }
+                Page.COLORS -> {
+                    val colors = (settings.recent + settings.custom + PaperColors.palette).distinct().take(10)
+                    Disc(RingSize) {
+                        Dot("펜 모양으로 돌아가기", Modifier.align(Alignment.Center), 58.dp, tap = ::back) {
+                            PenArt(brush.activeNib, Color(brush.color), Modifier.size(46.dp))
+                        }
+                        colors.forEachIndexed { i, color ->
+                            Dot("고리 색 ${i + 1}", Modifier.align(Alignment.Center).at(-90.0 + i * 30.0, RingRadius), 26.dp,
+                                color == brush.color, tap = { apply { settings.applyBrush(settings.brush.copy(color = color)) }; close() }) {
+                                Box(Modifier.size(18.dp).background(Color(color), CircleShape))
+                            }
+                        }
+                        Dot("무지개 색 고르기", Modifier.align(Alignment.Center).at(-90.0 + colors.size * 30.0, RingRadius), 26.dp,
+                            tap = { page = Page.WHEEL }) {
+                            Box(Modifier.size(18.dp).background(Gradient.sweepGradient(
+                                (0..6).map { Color.hsv(it * 60f, 1f, 1f) }), CircleShape))
+                        }
+                    }
+                }
+                Page.WIDTH -> WidthArc(settings, ::back)
+                    else -> Unit
+                }
+            }
+            if (strip) MenuSurface(page, RoundedCornerShape(28.dp), Modifier, { stripBox = it }) {
+                DisposableEffect(Unit) { onDispose { stripBox = Rect.Zero } }
+                when (page) {
                 Page.PENS -> Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     var preview by remember { mutableStateOf<Nib?>(null) }
@@ -317,25 +331,6 @@ internal fun QuickMenu(model: NotesModel) {
                             apply { settings.applyBrush(item) }
                             close()
                         }) { PenArt(item.activeNib, Color(item.color), Modifier.size(30.dp)) }
-                    }
-                }
-                Page.COLORS -> {
-                    val colors = (settings.recent + settings.custom + PaperColors.palette).distinct().take(10)
-                    Disc(RingSize) {
-                        Dot("펜 모양으로 돌아가기", Modifier.align(Alignment.Center), 58.dp, tap = ::back) {
-                            PenArt(brush.activeNib, Color(brush.color), Modifier.size(46.dp))
-                        }
-                        colors.forEachIndexed { i, color ->
-                            Dot("고리 색 ${i + 1}", Modifier.align(Alignment.Center).at(-90.0 + i * 30.0, RingRadius), 26.dp,
-                                color == brush.color, tap = { apply { settings.applyBrush(settings.brush.copy(color = color)) }; close() }) {
-                                Box(Modifier.size(18.dp).background(Color(color), CircleShape))
-                            }
-                        }
-                        Dot("무지개 색 고르기", Modifier.align(Alignment.Center).at(-90.0 + colors.size * 30.0, RingRadius), 26.dp,
-                            tap = { page = Page.WHEEL }) {
-                            Box(Modifier.size(18.dp).background(Gradient.sweepGradient(
-                                (0..6).map { Color.hsv(it * 60f, 1f, 1f) }), CircleShape))
-                        }
                     }
                 }
                 Page.WHEEL -> Column(Modifier.padding(16.dp).width(184.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -371,16 +366,49 @@ internal fun QuickMenu(model: NotesModel) {
                         }
                     }
                 }
-                Page.WIDTH -> WidthArc(settings, ::back)
+                    else -> Unit
+                }
+            }
+        }, Modifier.fillMaxSize()) { items, c ->
+            val loose = c.copy(minWidth = 0, minHeight = 0)
+            val round = items[0].measure(loose)
+            val w = c.maxWidth
+            val h = c.maxHeight
+            val (x, y) = roundMenuCenter(point.x.roundToInt(), point.y.roundToInt(), maxOf(slot, round.width, round.height), w, h)
+            layout(w, h) {
+                val rx = (x - round.width / 2).coerceIn(0, (w - round.width).coerceAtLeast(0))
+                val ry = (y - round.height / 2).coerceIn(0, (h - round.height).coerceAtLeast(0))
+                round.place(rx, ry)
+                if (items.size > 1) {
+                    val row = items[1].measure(loose)
+                    val rowX = (rx + round.width / 2 - row.width / 2).coerceIn(0, (w - row.width).coerceAtLeast(0))
+                    val above = ry - gap - row.height
+                    val rowY = if (above >= 0) above else (ry + round.height + gap).coerceAtMost((h - row.height).coerceAtLeast(0))
+                    row.place(rowX, rowY)
+                }
             }
         }
         if (hint) Text("펜을 올려두면 펼쳐지고, 멀어지면 닫혀요",
-            Modifier.offset { IntOffset((bounds.center.x - origin.x).roundToInt() - 110.dp.roundToPx(),
-                (bounds.bottom - origin.y).roundToInt() + 8.dp.roundToPx()) }
+            Modifier.offset { IntOffset((disc.center.x - origin.x).roundToInt() - 110.dp.roundToPx(),
+                (disc.bottom - origin.y).roundToInt() + 8.dp.roundToPx()) }
                 .width(220.dp).background(MaterialTheme.colorScheme.surface.copy(alpha = .75f), RoundedCornerShape(12.dp))
                 .padding(8.dp),
             style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
+}
+
+@Composable
+private fun MenuSurface(key: Any, shape: Shape, modifier: Modifier, onBounds: (Rect) -> Unit, content: @Composable BoxScope.() -> Unit) {
+    val progress = remember(key) { Animatable(0f) }
+    LaunchedEffect(key) { progress.animateTo(1f, tween(120)) }
+    Box(modifier.graphicsLayer {
+        alpha = .3f + .7f * progress.value
+        scaleX = .85f + .15f * progress.value
+        scaleY = scaleX
+    }.onGloballyPositioned { onBounds(it.boundsInWindow()) }
+        .clip(shape).background(MaterialTheme.colorScheme.surface.copy(alpha = .5f), shape)
+        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .25f), shape)
+        .pointerInput(Unit) { detectTapGestures {} }, content = content)
 }
 
 @Composable

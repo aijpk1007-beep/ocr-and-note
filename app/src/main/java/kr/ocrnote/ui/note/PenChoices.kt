@@ -11,7 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush as Gradient
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
@@ -109,23 +111,48 @@ internal fun StrokePreview(brush: Brush, modifier: Modifier = Modifier) {
     }
 }
 
-/** A thin bar with a round handle and ticks; the value is shown on the right. */
+/** A thin line with a round handle in a soft box: the name on the left, the value on the right, faint ticks below. */
 @Composable
 internal fun ValueSlider(label: String, value: String, fraction: Float, ticks: Int,
                          change: (Float) -> Unit, modifier: Modifier = Modifier) {
-    val tick = MaterialTheme.colorScheme.outline
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Muted(label, Modifier.width(78.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 11.dp)) {
-                for (i in 0..ticks) {
-                    val x = size.width * i / ticks
-                    drawLine(tick.copy(alpha = .6f), Offset(x, size.height * .72f), Offset(x, size.height), 1.dp.toPx())
-                }
-            }
-            Slider(fraction, change, Modifier.semantics { contentDescription = "$label $value" }, valueRange = 0f..1f)
+    val accent = MaterialTheme.colorScheme.primary
+    val empty = MaterialTheme.colorScheme.onSurface.copy(alpha = .14f)
+    val tick = MaterialTheme.colorScheme.onSurface.copy(alpha = .22f)
+    val update by rememberUpdatedState(change)
+    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f), RoundedCornerShape(16.dp))
+        .padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            Text(value, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Muted(value, Modifier.width(66.dp), )
+        Canvas(Modifier.fillMaxWidth().height(28.dp)
+            .semantics {
+                contentDescription = "$label $value"
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress { update(it.coerceIn(0f, 1f)); true }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val pad = 8.dp.toPx()
+                    fun pick(x: Float) = update(((x - pad) / (size.width - 2 * pad)).coerceIn(0f, 1f))
+                    down.consume()
+                    pick(down.position.x)
+                    drag(down.id) { it.consume(); pick(it.position.x) }
+                }
+            }) {
+            val pad = 8.dp.toPx()
+            val y = size.height * .42f
+            val line = 3.dp.toPx()
+            val x = pad + (size.width - 2 * pad) * fraction.coerceIn(0f, 1f)
+            drawLine(empty, Offset(pad, y), Offset(size.width - pad, y), line, StrokeCap.Round)
+            drawLine(accent, Offset(pad, y), Offset(x, y), line, StrokeCap.Round)
+            for (i in 0..ticks) {
+                val tx = pad + (size.width - 2 * pad) * i / ticks
+                drawLine(tick, Offset(tx, size.height * .82f), Offset(tx, size.height), 1.dp.toPx())
+            }
+            drawCircle(accent, 8.dp.toPx(), Offset(x, y))
+        }
     }
 }
 
