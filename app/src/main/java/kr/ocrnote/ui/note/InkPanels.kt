@@ -234,10 +234,16 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
             SmallAction("S펜 버튼") { buttons = !buttons }
             if (buttons) {
                 Muted("한 번 누르기")
-                ChoiceRow(PenAction.entries, settings.singlePress, true, { it.label }, true) { settings.buttonAction(false, it) }
-                Muted("길게 누르기 (0.5초)")
-                ChoiceRow(PenAction.entries, settings.longPress, true, { it.label }, true) { settings.buttonAction(true, it) }
+                ChoiceRow(PenAction.entries, settings.singlePress, true, { it.label }, true) { settings.buttonAction(it) }
                 Muted("설정 → 유용한 기능 → S펜 → 에어 커맨드에서 펜 버튼으로 열기를 끄세요")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Muted("필기할 때 시스템 막대 숨기기", Modifier.weight(1f))
+                Switch(settings.hideBars, { settings.hideSystemBars(navigation = it) })
+            }
+            if (settings.hideBars) Row(verticalAlignment = Alignment.CenterVertically) {
+                Muted("위 상태 바도 숨기기", Modifier.weight(1f))
+                Switch(settings.hideStatus, { settings.hideSystemBars(status = it) })
             }
         }
     }

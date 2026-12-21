@@ -46,16 +46,24 @@ private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
 
 internal class InkSettings(context: Context) {
     private val prefs = context.getSharedPreferences("ink", Context.MODE_PRIVATE)
-    private fun action(key: String, default: PenAction) =
-        PenAction.entries.find { it.name == prefs.getString(key, null) } ?: default
-    var singlePress by mutableStateOf(action("singlePress", PenAction.ERASE))
-        private set
-    var longPress by mutableStateOf(action("longPress", PenAction.MENU))
+    var singlePress by mutableStateOf(
+        PenAction.entries.find { it.name == prefs.getString("singlePress", null) } ?: PenAction.MENU)
         private set
 
-    fun buttonAction(long: Boolean, action: PenAction) {
-        if (long) longPress = action else singlePress = action
-        prefs.edit { putString(if (long) "longPress" else "singlePress", action.name) }
+    fun buttonAction(action: PenAction) {
+        singlePress = action
+        prefs.edit { putString("singlePress", action.name) }
+    }
+
+    var hideBars by mutableStateOf(prefs.getBoolean("hideBars", true))
+        private set
+    var hideStatus by mutableStateOf(prefs.getBoolean("hideStatus", false))
+        private set
+
+    fun hideSystemBars(navigation: Boolean = hideBars, status: Boolean = hideStatus) {
+        hideBars = navigation
+        hideStatus = status
+        prefs.edit { putBoolean("hideBars", navigation).putBoolean("hideStatus", status) }
     }
 
     var bar by mutableStateOf(BarPosition(

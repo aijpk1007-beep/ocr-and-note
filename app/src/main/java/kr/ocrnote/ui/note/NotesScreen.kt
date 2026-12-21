@@ -72,6 +72,7 @@ fun NotesScreen(model: NotesModel = viewModel(), startReview: Boolean = false) {
     }
     val doc = model.document
     BackHandler(enabled = doc != null || model.busy) { model.close() }
+    if (doc != null && model.ink.hideBars) HideSystemBars(true, model.ink.hideStatus)
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         model.error?.let { Muted(it) }
         if (doc == null) NoteList(model, startReview) { scanning = true }
