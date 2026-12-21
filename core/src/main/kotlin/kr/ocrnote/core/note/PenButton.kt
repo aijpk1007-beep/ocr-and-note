@@ -1,27 +1,43 @@
 package kr.ocrnote.core.note
 
-enum class PenAction(val label: String) {
-    MENU("둥근 메뉴"), ERASE("지우개 전환"), NONE("없음")
+/** What the S Pen side button does: [erases] while held on the paper, [opens] the menu on a short press. */
+enum class PenButtonMode(val label: String, val erases: Boolean, val opens: Boolean) {
+    BOTH("누른 채 쓰기 = 지우개, 짧게 누르기 = 메뉴", true, true),
+    ERASE("지우개만", true, false),
+    MENU("메뉴만", false, true),
+    NONE("끄기", false, false)
 }
 
-// Only a hover press opens anything, and it does so on the press itself: waiting for a
-// long press or a double press would make the menu late. Contact owns the button until release.
-class PenButton {
-    private var held = false
+/** A release after a longer press than this does nothing: the user meant to erase and gave up. */
+const val PEN_SHORT_PRESS_MS = 350L
 
-    /** True exactly when the button goes down while the pen hovers. */
-    fun update(down: Boolean, contact: Boolean): Boolean {
-        if (contact) {
-            held = down
-            return false
+/** A button press reported this soon after the pen touched still turns that stroke into an eraser. */
+const val PEN_LATE_BUTTON_MS = 200L
+
+// Nothing happens on the press itself: the same press may be the start of erasing.
+// Only the release of a short press that never touched the screen counts.
+class PenButton {
+    var held = false
+        private set
+    private var used = false
+    private var since = 0L
+
+    /** True exactly when a short press without contact is released. */
+    fun update(down: Boolean, contact: Boolean, time: Long): Boolean {
+        if (down && !held) {
+            held = true
+            used = false
+            since = time
         }
-        if (held == down) return false
-        held = down
-        return down
+        if (contact) used = true
+        if (down || !held) return false
+        held = false
+        return !used && time - since <= PEN_SHORT_PRESS_MS
     }
 
-    fun reset() {
-        held = false
+    /** The current press already did something (or was cancelled); releasing it opens nothing. */
+    fun use() {
+        used = true
     }
 }
 

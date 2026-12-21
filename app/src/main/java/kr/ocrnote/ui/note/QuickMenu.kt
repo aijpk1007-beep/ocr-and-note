@@ -47,7 +47,7 @@ import kotlin.math.roundToInt
 
 internal val LocalHover = staticCompositionLocalOf<HoverButton?> { null }
 
-// The menu opens on the press itself: BUTTON_PRESS can arrive without a HOVER_MOVE on a stationary pen.
+// The menu opens when a short press is released: BUTTON_RELEASE can arrive without a HOVER_MOVE on a stationary pen.
 internal class HoverButton {
     private var button = PenButton()
     private var point = Offset.Zero
@@ -58,6 +58,8 @@ internal class HoverButton {
             reset()
             field = value
         }
+    // A hover press puts an open menu away at once, so the stroke that may follow reaches the page.
+    var dismiss: (() -> Boolean)? = null
     // Called for every pen contact start, before the canvas sees it.
     var penDown: ((Offset) -> Unit)? = null
     // Pen hovering over the screen: a position, or null when the pen left the hover range.
@@ -84,15 +86,24 @@ internal class HoverButton {
         val down = event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> touching = true
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> touching = false
+            // Also sent just before the pen touches, so it is never taken as a release.
             MotionEvent.ACTION_HOVER_EXIT -> {
                 lastPen = Long.MIN_VALUE
-                if (down || touching) reset()
                 return
             }
-            MotionEvent.ACTION_CANCEL -> return reset()
+            MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                button.use()
+                return
+            }
         }
         val up = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
-        if (button.update(down, touching || up)) shortcut?.invoke(point)
+        val contact = touching || up
+        val began = down && !button.held
+        val released = button.update(down, contact, event.eventTime)
+        if (began && !contact && dismiss?.invoke() == true) button.use()
+        if (released) shortcut?.invoke(point)
         if (up) touching = false
     }
 }
@@ -189,21 +200,22 @@ internal fun QuickMenu(model: NotesModel) {
     }
     DisposableEffect(model, button) {
         button.shortcut = { point ->
-            if (!model.busy) when (settings.singlePress) {
-                PenAction.MENU -> if (anchor != null) close() else {
-                    settings.exitSpecial()
-                    focus.clearFocus()
-                    model.clearSelection()
-                    page = Page.MAIN
-                    anchor = point - origin
-                    leaving = false
-                    state.open(point.x, point.y, with(density) { MenuSize.toPx() } / 2f)
-                    hint = !settings.menuHintSeen
-                    if (hint) settings.seeMenuHint()
-                }
-                PenAction.ERASE -> settings.erasing = !settings.erasing
-                PenAction.NONE -> Unit
+            if (!model.busy && settings.penButton.opens) {
+                settings.exitSpecial()
+                focus.clearFocus()
+                model.clearSelection()
+                page = Page.MAIN
+                anchor = point - origin
+                leaving = false
+                state.open(point.x, point.y, with(density) { MenuSize.toPx() } / 2f)
+                hint = !settings.menuHintSeen
+                if (hint) settings.seeMenuHint()
             }
+        }
+        button.dismiss = {
+            val open = anchor != null
+            if (open) close()
+            open
         }
         // Starting to write outside closes the menu; the stroke itself still reaches the page.
         button.penDown = { point ->
@@ -221,7 +233,7 @@ internal fun QuickMenu(model: NotesModel) {
                 }
             }
         }
-        onDispose { button.shortcut = null; button.penDown = null; button.hover = null }
+        onDispose { button.shortcut = null; button.dismiss = null; button.penDown = null; button.hover = null }
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
         val point = anchor ?: return@Box
