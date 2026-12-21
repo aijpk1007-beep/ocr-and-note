@@ -44,7 +44,9 @@ internal fun BoxScope.StudyMap(session: LinkSession, doc: Document, other: Docum
     }
     SideEffect {
         session.rows = rows
-        session.numbers = numbers
+        // 지금 보이는 연결만 새 번호로 바꾸고 나머지는 남긴다. 교재를 닫는 중에는 DB 결과(saved)가
+        // 늦게 올 수 있어, 통째로 덮어쓰면 뒤이어 연 공책의 번호 배지가 가끔 사라진다.
+        session.numbers = session.numbers + numbers
     }
     fun color(row: Backlink) = tabs[row.noteId]?.member?.color?.let { Color(it) } ?: PaperColors.selection
     val bounds = session.bookBounds
