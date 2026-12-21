@@ -13,6 +13,7 @@ import androidx.ink.authoring.InProgressStrokesView
 import kr.ocrnote.HIGHLIGHT_ALPHA
 import kr.ocrnote.LivePen
 import kr.ocrnote.PenSurface
+import kr.ocrnote.chiselOutline
 import kr.ocrnote.inkStrokes
 import android.graphics.Matrix
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
@@ -122,7 +123,10 @@ internal fun Stroke.trace(finished: InkStroke? = null) = Trace(width, points.sen
         path.rewind()
     }
     if (tool == InkTool.TAPE) outline(points.tapeOutline(width))
-    else if (points.nib != null) {
+    else if (points.nib == Nib.CALLIGRAPHY) for (polygon in chiselOutline()) {
+        polygon.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
+        path.close()
+    } else if (points.nib != null) {
         meshes = inkStrokes(finished)
     } else if (points.band && points.style == LineStyle.SOLID) outline(points.bandOutline(width))
     else for (list in points.paths(width)) {
@@ -166,7 +170,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     }
 
     private fun points() = snapped ?: InkPoints(samples, brush.sensitivity, nib = brush.activeNib.takeUnless { brush.tool == InkTool.TAPE },
-        smoothing = brush.smoothing)
+        smoothing = brush.smoothing, angle = brush.angle)
 
     // 형광펜 글자 맞춤·직선·밑줄은 칠하는 동안에도 최종 결과(줄마다 한 칸)만 보여 준다.
     // 임시 자유 획을 따로 그리면 맞춤 결과와 겹쳐 진하게 보인다.
@@ -197,8 +201,8 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     private var pen = view?.takeIf {
         !erase && !selecting && shape == null && settings.brush.tool != InkTool.TAPE && settings.brush.style == LineStyle.SOLID &&
             !(settings.brush.tool == InkTool.HIGHLIGHTER && settings.brush.mode != MarkerMode.FREE) &&
-            // 형광펜은 앞 버퍼 대신 일반 그리기로 보여 줘서 젖은 획도 저장된 획과 같은 한 겹으로 그린다.
-            settings.brush.activeNib != Nib.HIGHLIGHT
+            // 형광펜과 서예펜은 앞 버퍼 대신 일반 그리기로 보여 줘서 젖은 획도 저장된 획과 똑같이 그린다.
+            settings.brush.activeNib != Nib.HIGHLIGHT && settings.brush.activeNib != Nib.CALLIGRAPHY
     }?.let { LivePen(it, settings.brush.activeNib, settings.brush.sensitivity, origin) }
     val frontBuffered get() = pen != null && snapped == null
     val editingShape get() = target != null

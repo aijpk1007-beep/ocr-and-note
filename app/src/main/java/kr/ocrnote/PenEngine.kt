@@ -17,6 +17,7 @@ import kr.ocrnote.core.note.*
 import kr.ocrnote.data.Stroke
 
 internal const val HIGHLIGHT_ALPHA = 105
+private const val PRESSURE_BLEND = .5f
 
 internal fun Nib.inkColor(color: Int) =
     when (this) {
@@ -36,21 +37,19 @@ private fun Nib.family(smoothing: Int): BrushFamily {
             add(BrushBehavior(source, Target.SIZE_MULTIPLIER, 0f, end, from, to))
         }
         size(Source.NORMALIZED_PRESSURE, 1f, 0f, 2.5f)
-        if (taper < 1f) {
-            size(Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE, 1.2f, taper, 1f)
-            size(Source.DISTANCE_REMAINING_IN_MULTIPLES_OF_BRUSH_SIZE, 2f, taper, 1f)
-        }
+        if (startSize != 1f) size(Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE, startLength, startSize, 1f)
+        if (taper < 1f) size(Source.DISTANCE_REMAINING_IN_MULTIPLES_OF_BRUSH_SIZE, endLength, taper, 1f)
     }
     val tip = when (this) {
-        Nib.CALLIGRAPHY -> BrushTip(scaleY = .5f, rotationDegrees = -15f, cornerRounding = .2f, behaviors = effects)
         Nib.FOUNTAIN -> BrushTip(scaleY = .62f, rotationDegrees = -35f, cornerRounding = .65f, behaviors = effects)
         Nib.HIGHLIGHT -> BrushTip(scaleX = .58f, cornerRounding = .5f, behaviors = effects)
         Nib.MARKER -> BrushTip(scaleX = .48f, cornerRounding = .18f, rotationDegrees = 20f, behaviors = effects)
         else -> BrushTip(behaviors = effects)
     }
     // Ink 1.0.0 uses the outline renderer for DISCARD on both live and finished ink.
-    // Avoid packed GPU mesh precision artifacts. Preserve translucent brushes' overlap.
-    val overlap = if (this == Nib.PENCIL || this == Nib.HIGHLIGHT) SelfOverlap.ANY else SelfOverlap.DISCARD
+    // Avoid packed GPU mesh precision artifacts, and never darken where one stroke covers itself.
+    // The highlighter is instead merged into one translucent layer per stroke (Trace.draw).
+    val overlap = if (this == Nib.HIGHLIGHT) SelfOverlap.ANY else SelfOverlap.DISCARD
     return BrushFamily(tip, paint = BrushPaint(selfOverlap = overlap),
         inputModel = BrushFamily.SlidingWindowModel(5L + smoothing / 3, 240))
 }
@@ -67,6 +66,7 @@ internal class PenInputs(private val nib: Nib, private val sensitivity: Int) {
     private var elapsed = 0L
     private var anchor: InkPoint? = null
     private var held = 1f
+    private var pressed = -1f
     fun input(p: InkPoint, prediction: Boolean = false, out: StrokeInput = StrokeInput()): StrokeInput {
         val time = elapsed + p.dt.coerceAtLeast(1)
         if (!prediction) elapsed = time
@@ -77,9 +77,12 @@ internal class PenInputs(private val nib: Nib, private val sensitivity: Int) {
             held = dynamics
             if (from == null || kotlin.math.hypot(p.x - from.x, p.y - from.y) >= Nib.MIN_DIRECTION) anchor = p
         }
+        // Blend with the previous width so one noisy sample cannot make a stripe.
+        val target = nib.normalized(p, sensitivity, time, dynamics)
+        val blended = if (pressed < 0) target else pressed + (target - pressed) * PRESSURE_BLEND
+        if (!prediction) pressed = blended
         return out.apply {
-            update(p.x, p.y, time, InputToolType.STYLUS,
-                pressure = nib.normalized(p, sensitivity, time, dynamics), tiltRadians = p.tilt)
+            update(p.x, p.y, time, InputToolType.STYLUS, pressure = blended, tiltRadians = p.tilt)
         }
     }
 }
@@ -193,8 +196,13 @@ private fun InkStroke.matches(points: InkPoints, brush: Brush): Boolean {
     }
 }
 
+// 서예펜은 Ink 붓 대신 우리가 계산한 윤곽선으로 그린다. 젖은 획·저장된 획·PDF가 함께 쓴다.
+internal fun Stroke.chiselOutline(): List<List<InkPoint>> = points.paths(width).flatMap {
+    Chisel.outline(it, width * Nib.CALLIGRAPHY.scale, points.sensitivity, points.smoothing, points.angle)
+}
+
 internal fun Stroke.inkStrokes(finished: InkStroke? = null): List<InkStroke> {
-    val nib = points.nib ?: return emptyList()
+    val nib = points.nib?.takeUnless { it == Nib.CALLIGRAPHY } ?: return emptyList()
     val brush = nib.pen(width, color, points.smoothing)
     if (finished != null && finished.matches(points, brush)) return listOf(finished)
     return points.paths(width).mapNotNull { path ->
@@ -207,6 +215,13 @@ internal fun Stroke.inkStrokes(finished: InkStroke? = null): List<InkStroke> {
 }
 
 internal fun Stroke.outlines(move: (Float, Float) -> Unit, line: (Float, Float) -> Unit, close: () -> Unit) {
+    if (points.nib == Nib.CALLIGRAPHY) {
+        for (polygon in chiselOutline()) {
+            polygon.forEachIndexed { i, p -> if (i == 0) move(p.x, p.y) else line(p.x, p.y) }
+            close()
+        }
+        return
+    }
     val vertex = MutableVec()
     for (stroke in inkStrokes()) {
         val mesh = stroke.shape
