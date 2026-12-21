@@ -85,6 +85,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         }
     }
 
+    val textbooks = db.notes().textbooks().inModel()
     val books = db.notes().books().inModel()
     val folders = db.notes().folders().inModel()
     var folder by mutableStateOf(state.get<String>("folder"))
@@ -285,7 +286,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         replaceSheet(doc, sheet.copy(page = sheet.page.copy(bookmark = title)))
     }
 
-    internal fun bookPdf(uri: Uri?) {
+    internal fun bookPdf(uri: Uri?, draft: Note? = null) {
         if (uri == null || busy) return
         val app = getApplication<Application>()
         val after = current
@@ -314,27 +315,27 @@ class NotesModel private constructor(app: Application, private val state: SavedS
                             ensureActive()
                             if (i > 0 && i % 50 == 0) importing = ImportStep.Progress("PDF 쪽 읽는 중 $i/$count")
                         }
-                        val doc = original ?: Document(Note(title = "PDF 교재", folderId = folder), emptyList())
+                        val doc = original ?: Document(draft ?: Note(title = "PDF 교재", folderId = folder), emptyList())
                         doc.insertPdf(if (original == null) -1 else after, pages)
                             .copy(note = doc.note.copy(updatedAt = System.currentTimeMillis()))
                     }
                 }
                 importing = ImportStep.Progress("저장 중", false)
                 writes.withLock {
-                    withContext(Dispatchers.IO + NonCancellable) {
+                    val imported = withContext(Dispatchers.IO + NonCancellable) {
                         val file = pdfFile(app.filesDir, id)
                         file.parentFile!!.mkdirs()
                         if (!file.exists()) check(temp.renameTo(file))
                         try {
-                            store.save(next)
+                            withCover(next.note) { note -> next.copy(note = note).also(store::save) }
                         } catch (e: Exception) {
                             store.discardUnusedPdf(id)
                             throw e
                         }
                     }
                     state["noteId"] = next.note.id
-                    saved = next
-                    document = next
+                    saved = imported
+                    document = imported
                     clearSelection()
                     scrollTo = if (original == null) 0 else after + 1
                     importing = null
@@ -566,11 +567,39 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         }
     }
 
-    internal fun open(id: String? = null, newBook: Document? = null, page: String? = null, spot: Flash? = null) = perform("노트를 열 수 없습니다.") {
+    fun copyBook(id: String) = perform("공책을 복제할 수 없습니다.") {
+        withContext(Dispatchers.IO) { store.copyBook(id) }
+    }
+
+    fun setFavorite(notes: List<Note>, on: Boolean) = perform("즐겨찾기를 변경할 수 없습니다.") {
+        withContext(Dispatchers.IO) { notes.forEach { store.update(it.copy(favorite = on)) } }
+    }
+
+    internal fun open(id: String? = null, newBook: Document? = null, page: String? = null, spot: Flash? = null, image: Uri? = null) = perform("노트를 열 수 없습니다.") {
         val loaded = withContext(Dispatchers.IO) {
             if (id == null) {
                 val draft = newBook ?: Document(Note())
-                withCover(draft.note) { draft.copy(note = it).also(store::save) }
+                withCover(draft.note) { note ->
+                    val clean = draft.copy(note = note)
+                    if (image == null) clean.also(store::save) else {
+                        val path = checkNotNull(getApplication<Application>().contentResolver.openInputStream(image))
+                            .use(store::copyImage)
+                        try {
+                            val page = clean.sheets.first().page
+                            val base = Layer(pageId = page.id, name = "속지")
+                            val ink = Layer(pageId = page.id, position = 1)
+                            val ratio = imageRatio(store.image(path))
+                            val w = minOf(page.width, page.height * ratio)
+                            val h = w / ratio
+                            val picture = Element(layerId = base.id, z = 0, type = BlockType.IMAGE,
+                                x = (page.width - w) / 2, y = (page.height - h) / 2, w = w, h = h, imagePath = path)
+                            Document(note, listOf(Sheet(page, listOf(base, ink), listOf(picture)))).also(store::save)
+                        } catch (e: Exception) {
+                            store.image(path).delete()
+                            throw e
+                        }
+                    }
+                }
             }
             else store.load(id)
         } ?: return@perform
@@ -788,7 +817,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         val doc = document ?: return
         val p = doc.sheets[after].page
         val blank = Sheet(Page(noteId = doc.note.id, position = after + 1, paper = paper,
-            width = p.width - p.rightMargin, height = p.height - p.bottomMargin))
+            width = p.width - p.rightMargin, height = p.height - p.bottomMargin, paperColor = p.paperColor))
         updatePages(doc, doc.sheets.toMutableList().apply { add(after + 1, blank) })
         scrollTo = after + 1
     }

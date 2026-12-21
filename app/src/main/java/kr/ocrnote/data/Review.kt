@@ -35,13 +35,13 @@ abstract class ReviewDao {
             IFNULL(r.due,0) AS due, IFNULL(r.days,0) AS days
         FROM Excerpt e LEFT JOIN Review r ON r.id=e.id
         LEFT JOIN Page p ON p.id=e.pageId AND p.noteId=e.noteId
-        WHERE r.enabled=1 OR (r.enabled IS NULL AND :auto AND EXISTS (
+        WHERE NOT EXISTS (SELECT 1 FROM Note WHERE id=e.noteId AND trashed=1) AND (r.enabled=1 OR (r.enabled IS NULL AND :auto AND EXISTS (
             SELECT 1 FROM ExcerptTag et JOIN Tag t ON t.id=et.tagId
-            WHERE et.excerptId=e.id AND t.name='오답'))
+            WHERE et.excerptId=e.id AND t.name='오답')))
         UNION ALL
         SELECT r.id, NULL, p.noteId, p.id, r.due, r.days FROM Review r
         JOIN Stroke s ON s.id=r.id JOIN Layer l ON l.id=s.layerId JOIN Page p ON p.id=l.pageId
-        WHERE r.enabled=1 AND s.tool='TAPE' ORDER BY due, 1""")
+        WHERE NOT EXISTS (SELECT 1 FROM Note WHERE id=p.noteId AND trashed=1) AND r.enabled=1 AND s.tool='TAPE' ORDER BY due, 1""")
     abstract fun cards(auto: Boolean): Flow<List<ReviewCard>>
 
     @Query("SELECT * FROM Review WHERE id=:id")

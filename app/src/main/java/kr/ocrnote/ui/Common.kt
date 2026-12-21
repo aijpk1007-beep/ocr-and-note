@@ -1,5 +1,6 @@
 package kr.ocrnote.ui
 
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -277,5 +278,17 @@ fun RowScope.SelectionAction(icon: ImageVector, label: String, enabled: Boolean 
         Icon(icon, null, Modifier.size(20.dp), tint)
         Text(label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun PaperDot(name: String, color: androidx.compose.ui.graphics.Color, active: Boolean, action: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.CircleShape
+    Box(Modifier.size(48.dp).selectable(active, onClick = action).padding(10.dp)
+        .background(color, shape).border(if (active) 3.dp else 1.dp,
+            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape),
+        contentAlignment = Alignment.Center) {
+        Icon(androidx.compose.material.icons.Icons.Default.Check, name, Modifier.size(16.dp),
+            tint = if (active) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
     }
 }

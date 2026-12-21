@@ -28,12 +28,7 @@ private fun PracticeDialog(title: String, close: () -> Unit, content: @Composabl
 internal fun BlankDialog(model: NotesModel, after: Int, close: () -> Unit, inserted: () -> Unit = {}) {
     PracticeDialog("${after + 1}쪽 뒤에 빈 쪽 끼우기", close) {
         Paper.entries.forEach { paper ->
-            SmallAction(when (paper) {
-                Paper.BLANK -> "빈 종이"
-                Paper.LINED -> "줄"
-                Paper.GRID -> "모눈"
-                Paper.DOT -> "점"
-            }, !model.busy) {
+            SmallAction(if (paper == Paper.LINED) "줄" else paper.label, !model.busy) {
                 model.insertBlank(after, paper)
                 close()
                 inserted()

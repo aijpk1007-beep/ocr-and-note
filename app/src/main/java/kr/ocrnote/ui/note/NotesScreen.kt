@@ -516,21 +516,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
                 if (page.bottomMargin > 0) drawLine(edge, Offset(0f, y), Offset(x, y), 1.dp.toPx(), pathEffect = dash)
             }
             if (page.pdfId != null) PdfBackground(page, width, preview, model, ink) else Canvas(Modifier.matchParentSize()) {
-                val step = scale.screen(LINE)
-                val color = PaperColors.rule
-                if (page.paper != Paper.BLANK) {
-                    var y = step
-                    while (y < size.height) {
-                        if (page.paper != Paper.DOT) drawLine(color, Offset(0f, y), Offset(size.width, y))
-                        var x = step
-                        while (x < size.width) {
-                            if (page.paper == Paper.DOT) drawCircle(color, scale.screen(1.4f), Offset(x, y))
-                            if (page.paper == Paper.GRID && y == step) drawLine(color, Offset(x, 0f), Offset(x, size.height))
-                            x += step
-                        }
-                        y += step
-                    }
-                }
+                drawPaper(page.paper, page.paperColor, page.width, page.height)
             }
             val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
             val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else

@@ -38,11 +38,11 @@ class BackupTest {
             with(db.notes()) {
                 insert(Folder("f", "folder", position = 0))
                 put(Note("book", cover = "photo:$picture", folderId = "f"))
-                put(Note("member"))
+                put(Note("member", favorite = true, language = "영어", tagNames = "강의"))
                 put(Note("snap"))
                 put(Note("extra"))
                 insert(Page("p", "book", 0, Paper.GRID, pdfId = hash, pdfPage = 0))
-                insert(Page("q", "member", 0, Paper.BLANK, retryFrom = "l"))
+                insert(Page("q", "member", 0, Paper.CORNELL, retryFrom = "l", paperColor = -100))
                 insert(Layer("l", "q"))
                 insert(listOf(Element("e", "l", 0, BlockType.IMAGE, 1f, 2f, 3f, 4f, imagePath = picture,
                     link = SourceLink("book", "p", 1, 1f, 2f, 3f, 4f, "link"))))
@@ -62,6 +62,8 @@ class BackupTest {
             val file = File(root, "backup")
             db.backup(root, BackupScope(), file.outputStream())
             copy.restore(target, file, true)
+            check(copy.notes().note("member")?.let { it.favorite && it.language == "영어" && it.tagNames == "강의" } == true)
+            check(copy.notes().firstPage("member")?.let { it.paper == Paper.CORNELL && it.paperColor == -100 } == true)
             copy.openHelper.readableDatabase.query("SELECT tool, width, points FROM Stroke WHERE id='pen'").use {
                 check(it.moveToFirst())
                 check(it.getString(0) == InkTool.PEN.name && it.getFloat(1) == pen.width)
