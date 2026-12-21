@@ -8,6 +8,12 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
+import kr.ocrnote.core.note.InkPoint
+import kr.ocrnote.core.note.InkPoints
+import kr.ocrnote.data.Stroke
+import kr.ocrnote.outlines
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.scale
 import kr.ocrnote.core.note.LineStyle
 import kr.ocrnote.core.note.Nib
 import kr.ocrnote.core.note.MarkerMode
@@ -116,6 +122,24 @@ private fun Adjustment(label: String, value: Int, change: (Int) -> Unit) {
 }
 
 @Composable
+private fun NibPreview(nib: Nib) {
+    val color = MaterialTheme.colorScheme.onSurface
+    val path = remember(nib, color) {
+        val samples = List(49) { i ->
+            val t = i / 48f
+            InkPoint(5f + i, 11f - 5f * kotlin.math.sin(t * 6.28f),
+                .15f + .8f * kotlin.math.sin(t * 3.14f), 4, .4f)
+        }
+        val stroke = Stroke(layerId = "", z = 0, tool = InkTool.PEN, color = color.toArgb(),
+            width = 4f, points = InkPoints(samples, nib = nib))
+        androidx.compose.ui.graphics.Path().apply { stroke.outlines(::moveTo, ::lineTo, ::close) }
+    }
+    Canvas(Modifier.size(58.dp, 22.dp)) {
+        scale(density, density, Offset.Zero) { drawPath(path, color) }
+    }
+}
+
+@Composable
 internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
     val brush = settings.brush
     Panel(modifier.widthIn(max = 432.dp).fillMaxWidth()) {
@@ -137,9 +161,12 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                 }
             } else {
                 if (brush.tool == InkTool.PEN) {
-                    for (row in Nib.pens.chunked(3)) {
-                        ChoiceRow(row, brush.nib, true, { it.label }, compact = true) {
-                            settings.applyBrush(brush.copy(nib = it))
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        for (nib in Nib.pens) {
+                            PreviewChoice(nib == brush.nib, { settings.applyBrush(brush.copy(nib = nib)) }) {
+                                NibPreview(nib)
+                                Muted(nib.label)
+                            }
                         }
                     }
                 }
@@ -153,7 +180,6 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                         }
                     }, compact = true) { settings.applyBrush(brush.copy(mode = it)) }
                 }
-                if (brush.tool != InkTool.TAPE) StyleChoices(settings)
                 if (brush.tool == InkTool.TAPE) Colors(settings, PaperColors.tape) else Palette(settings)
                 if (settings.recent.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Muted("최근 색", Modifier.width(86.dp))
@@ -161,6 +187,7 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                 }
                 WidthChoices(brush, settings::applyBrush)
                 FineWidth(settings)
+                if (brush.tool != InkTool.TAPE) StyleChoices(settings)
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     Muted("즐겨찾기 펜", Modifier.width(86.dp))
                     val saved = brush in settings.favorites
@@ -173,11 +200,15 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                         }
                     }
                 }
-                if (brush.tool != InkTool.TAPE) Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
-                Adjustment("손떨림 보정", brush.smoothing) { settings.applyBrush(brush.copy(smoothing = it)) }
-                if (brush.tool == InkTool.PEN) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Muted("멈추면 도형 고치기", Modifier.weight(1f))
-                    Switch(settings.straighten, settings::autoShape)
+                var details by remember(brush.tool) { mutableStateOf(false) }
+                SmallAction(if (details) "세부 설정 ▴" else "세부 설정 ▾") { details = !details }
+                if (details) {
+                    if (brush.tool != InkTool.TAPE) Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
+                    Adjustment("손떨림 보정", brush.smoothing) { settings.applyBrush(brush.copy(smoothing = it)) }
+                    if (brush.tool == InkTool.PEN) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Muted("멈추면 도형 고치기", Modifier.weight(1f))
+                        Switch(settings.straighten, settings::autoShape)
+                    }
                 }
             }
         }

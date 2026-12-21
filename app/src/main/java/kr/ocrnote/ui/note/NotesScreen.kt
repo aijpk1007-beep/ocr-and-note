@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.Offset
@@ -176,20 +175,6 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             model.picked = null
             model.addText()
         }
-        ToolChoice(if (live != null) Icons.Default.Stop else Icons.Default.Mic,
-            if (live != null) "녹음 끝내기" else if (model.micDenied) "녹음 (마이크 권한 필요)" else "녹음",
-            enabled && !model.micDenied && (live == null || live.noteId == doc.note.id), live != null) {
-            model.ink.exitSpecial()
-            if (live != null) Recorder.stop(context)
-            else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED) record()
-            else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
-        }
-        ToolChoice(Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
-            model.ink.exitSpecial()
-            model.player.open = !model.player.open
-            if (!model.player.open) model.player.release()
-        }
         ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
             model.ink.exitSpecial()
             model.picked = null
@@ -201,32 +186,61 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             model.picked = null
             if (model.writable()) model.importing = ImportStep.Sources
         }
-        ToolChoice(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null) {
+    }
+    var overflow by remember { mutableStateOf(false) }
+    val secondary: @Composable (Boolean) -> Unit = { menuMode ->
+        @Composable
+        fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+                 available: Boolean, active: Boolean, action: () -> Unit) {
+            if (menuMode) DropdownMenuItem(
+                text = { Text(label) },
+                leadingIcon = { Icon(icon, null) },
+                enabled = available,
+                onClick = { overflow = false; action() }
+            ) else ToolChoice(icon, label, available, active, action)
+        }
+        item(if (live != null) Icons.Default.Stop else Icons.Default.Mic,
+            if (live != null) "녹음 끝내기" else if (model.micDenied) "녹음 (마이크 권한 필요)" else "녹음",
+            enabled && !model.micDenied && (live == null || live.noteId == doc.note.id), live != null) {
+            model.ink.exitSpecial()
+            if (live != null) Recorder.stop(context)
+            else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) record()
+            else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+        item(Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
+            model.ink.exitSpecial()
+            model.player.open = !model.player.open
+            if (!model.player.open) model.player.release()
+        }
+        item(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null, false) {
             focus.clearFocus()
             model.ink.exitSpecial()
             model.picked = null
             layers = true
         }
-        ToolChoice(Icons.Default.AddCircleOutline, "쪽 추가", enabled) {
+        item(Icons.Default.AddCircleOutline, "쪽 추가", enabled, false) {
             model.ink.exitSpecial()
             model.picked = null
             model.addPage()
         }
-        ToolChoice(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled) { book() }
+        item(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled, false) { book() }
+        if (menuMode) item(Icons.Default.PictureAsPdf, EXPORT, enabled, false) {
+            model.export.open(doc.note.id, false, doc, model.current)
+        }
     }
     val tools: @Composable RowScope.() -> Unit = {
-        BarHandle(root.ink, vertical = false)
-        InkTools(model, enabled)
-        val tools = rememberScrollState()
-        val surface = MaterialTheme.colorScheme.surface
-        Row(Modifier.weight(1f).drawWithContent {
-            drawContent()
-            val edge = 24.dp.toPx()
-            val clear = surface.copy(alpha = 0f)
-            if (tools.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(surface, clear), 0f, edge))
-            if (tools.canScrollForward) drawRect(Brush.horizontalGradient(listOf(clear, surface), size.width - edge, size.width))
-        }.horizontalScroll(tools).wrapContentWidth(Alignment.Start), verticalAlignment = Alignment.CenterVertically) {
-            extra()
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val compact = maxWidth < 680.dp || root.paired
+            FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
+                BarHandle(root.ink, vertical = false)
+                InkTools(model, enabled)
+                extra()
+                if (compact) Box {
+                    ToolChoice(Icons.Default.MoreHoriz, "도구 더보기", true) { overflow = true }
+                    DropdownMenu(overflow, { overflow = false }) { secondary(true) }
+                } else secondary(false)
+            }
         }
     }
     val header: @Composable RowScope.(Boolean) -> Unit = { wide ->
@@ -321,6 +335,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             BarHandle(root.ink, vertical = true)
             InkTools(model, enabled)
             extra()
+            secondary(false)
         }, pages = pages)
 }
 
