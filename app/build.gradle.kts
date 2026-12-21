@@ -82,6 +82,7 @@ dependencies {
         implementation("androidx.ink:ink-$module:1.0.0")
     }
     implementation(libs.room.runtime)
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     ksp(libs.room.compiler)
     implementation(project(":core"))
     implementation(platform(libs.compose.bom))

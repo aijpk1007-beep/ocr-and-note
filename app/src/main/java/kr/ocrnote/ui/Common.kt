@@ -22,7 +22,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import kr.ocrnote.core.note.Recall
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +83,23 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
 }
 
 @Composable
+fun RowScope.ReviewButton(recall: Recall, days: Int, enabled: Boolean, action: () -> Unit) {
+    val background = when (recall) {
+        Recall.FORGOT -> Color(0xFFFFDAD6)
+        Recall.UNSURE -> Color(0xFFFFEDB3)
+        Recall.KNOWN -> Color(0xFFC6EFD6)
+    }
+    Button(action, Modifier.weight(1f), enabled, shape = MaterialTheme.shapes.medium,
+        colors = ButtonDefaults.buttonColors(containerColor = background, contentColor = PaperColors.ink),
+        contentPadding = PaddingValues(6.dp, 10.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(recall.label, style = MaterialTheme.typography.titleMedium)
+            Text(if (days == 1) "내일" else "${days}일 뒤", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
 fun SecondaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
     OutlinedButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled, shape = MaterialTheme.shapes.medium) {
         Text(text)
@@ -128,7 +147,7 @@ fun EditField(value: String, hint: String, enabled: Boolean, singleLine: Boolean
 @Composable
 fun SmallAction(label: String, enabled: Boolean = true, action: () -> Unit) {
     TextButton(onClick = action, enabled = enabled) {
-        Text(label, color = if (label == "삭제") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, color = if (label == "삭제" || label == "전부 바꾸기") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -40,7 +40,10 @@ import kr.ocrnote.data.*
 import kr.ocrnote.pdf.openBookPdf
 import kr.ocrnote.pdf.cacheText
 import kr.ocrnote.pdf.cachedRows
+import kr.ocrnote.core.note.InkPoint
+import kr.ocrnote.core.note.InkPoints
 import kr.ocrnote.core.note.LineStyle
+import kr.ocrnote.ui.PaperColors
 import kr.ocrnote.ui.theme.OcrNoteTheme
 import org.junit.After
 import org.junit.Rule
@@ -224,6 +227,95 @@ class ScreenPhotoTest {
             check(!render(before[other].trace()).sameAs(replay))
             check(render(before[i].trace(completed[other])).sameAs(replay))
         }
+    }
+
+    @Test fun tapeReviewPhotos() = tapeReviewPhotos("")
+
+    @Test @Config(qualifiers = "ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
+    fun tapeReviewTabletPhotos() = tapeReviewPhotos("-tablet")
+
+    private fun tapeReviewPhotos(suffix: String) {
+        start()
+        runBlocking(Dispatchers.IO) {
+            val note = Note(title = "과학")
+            val sheet = Sheet(Page(noteId = note.id, position = 0, paper = Paper.LINED))
+            fun line(top: Float, text: String) = Element(layerId = sheet.activeId, z = 0,
+                type = BlockType.TEXT, x = 48f, y = top, w = 490f, h = 30f, text = text)
+            fun tape(top: Float) = Stroke(layerId = sheet.activeId, z = 1, tool = InkTool.TAPE,
+                color = PaperColors.tape.first(), width = 32f,
+                points = InkPoints(listOf(InkPoint(180f, top), InkPoint(292f, top))))
+            val target = tape(90f)
+            model.store.save(Document(note, listOf(sheet.copy(
+                elements = listOf(line(76f, "물의 끓는점            100℃"), line(132f, "물의 어는점            0℃")),
+                strokes = listOf(target, tape(146f))))))
+            db.reviews().select(target.id, true)
+        }
+        ui.waitUntil(15000) { ui.onNodeWithText("오늘 복습 1").isDisplayed() }
+        ui.onNodeWithText("오늘 복습 1").performClick()
+        ui.waitUntil(15000) { ui.onNodeWithText("눌러서 답 보기").isDisplayed() }
+        photos("review-tape-front" + suffix, "눌러서 답 보기")
+        ui.onNodeWithText("눌러서 답 보기").performClick()
+        photos("review-tape-back" + suffix, "모름")
+        ui.onNodeWithText("원래 자리로").performClick()
+        ui.waitUntil(15000) { ui.runOnIdle { model.document != null && !model.busy } }
+    }
+
+    @Test fun reviewPhotos() = reviewPhotos("")
+
+    @Test @Config(qualifiers = "ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
+    fun reviewTabletPhotos() = reviewPhotos("-tablet")
+
+    private fun reviewPhotos(suffix: String) {
+        start()
+        runBlocking(Dispatchers.IO) {
+            val source = Document(Note(title = "과학")).insert(0,
+                listOf(kr.ocrnote.core.note.Content("물의 끓는점은 1기압에서 100℃이다."))).first
+            model.store.save(source)
+            val sheet = source.sheets.first()
+            val excerpt = model.store.createExcerpt(source.note, sheet.page, emptyList(),
+                sheet.elements, "", emptyList())!!
+            db.reviews().save(kr.ocrnote.data.Review(excerpt.id, true, 0, 7))
+        }
+        fun visible(text: String) = ui.waitUntil(15000) { ui.onNodeWithText(text).isDisplayed() }
+        visible("오늘 복습 1")
+        photos("review-library" + suffix, "오늘 복습 1")
+        ui.onNodeWithContentDescription("설정").performClick()
+        photos("review-settings" + suffix, "복습 알림")
+        ui.onNodeWithText("취소").performClick()
+        ui.onNodeWithText("오늘 복습 1").performClick()
+        visible("눌러서 답 보기")
+        photos("review-front" + suffix, "눌러서 답 보기")
+        ui.onNodeWithText("눌러서 답 보기").performClick()
+        photos("review-back-choices" + suffix, "헷갈림")
+        for (label in listOf("내일", "3일 뒤", "14일 뒤")) ui.onNodeWithText(label).assertIsDisplayed()
+        ui.onNodeWithText("앎").performClick()
+        visible("오늘 남은 복습이 없습니다.")
+    }
+
+    @Test fun backupPhotos() = backupPhotos("")
+
+    @Test @Config(qualifiers = "ko-rKR-sw800dp-w1200dp-h800dp-land-mdpi")
+    fun backupTabletPhotos() = backupPhotos("-tablet")
+
+    private fun backupPhotos(suffix: String) {
+        start()
+        ui.onNodeWithContentDescription("설정").performClick()
+        ui.onNodeWithText("백업").performClick()
+        photos("backup-menu" + suffix, "전체 백업")
+        fun show(page: BackupPage, message: String) {
+            ui.runOnIdle {
+                model.backups.message = message
+                model.backups.page = page
+            }
+            photos("backup-$page" + suffix, page.label)
+        }
+        show(BackupPage.BUSY, "백업 중")
+        show(BackupPage.PREVIEW, "공책 3권\n2026. 12. 20. 오후 2:00")
+        ui.onNodeWithText("새 공책으로 더하기").assertIsDisplayed()
+        ui.onNodeWithText("전부 바꾸기").performClick()
+        ui.onNodeWithText("계속").performClick()
+        ui.onNodeWithText("모두 삭제하고 복원").assertExists()
+        show(BackupPage.DONE, "공책을 복원했습니다.")
     }
 
     @Test fun tapeStylusAndPalm() {

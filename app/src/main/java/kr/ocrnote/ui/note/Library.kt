@@ -39,7 +39,7 @@ internal fun NameDialog(label: String, initial: String, cancel: () -> Unit, save
 }
 
 private enum class Action(val label: String) {
-    MENU("공책"), NAME("이름 바꾸기"), COVER("표지 바꾸기"), MOVE("폴더로 옮기기"), DELETE("삭제"), PDF(EXPORT), PRINTER(PRINT)
+    MENU("공책"), NAME("이름 바꾸기"), COVER("표지 바꾸기"), MOVE("폴더로 옮기기"), DELETE("삭제"), PDF(EXPORT), PRINTER(PRINT), SHARE(".ocrnote로 공유")
 }
 
 @Composable
@@ -59,7 +59,10 @@ private fun BookActions(note: Note, folders: List<Folder>, model: NotesModel, ca
                     when (action) {
                         Action.MENU -> Action.entries.drop(1).forEach { option ->
                             SmallAction(option.label) {
-                                if (option == Action.PDF || option == Action.PRINTER) {
+                                if (option == Action.SHARE) {
+                                    cancel()
+                                    model.shareBook = note.id
+                                } else if (option == Action.PDF || option == Action.PRINTER) {
                                     cancel()
                                     model.export.open(note.id, option == Action.PRINTER)
                                 } else action = option
@@ -109,7 +112,7 @@ private enum class ViewMode(val label: String) {
 private enum class Order(val label: String) { MODIFIED("수정일"), CREATED("만든 날"), TITLE("제목") }
 
 @Composable
-internal fun NoteList(model: NotesModel, scan: () -> Unit) {
+internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit) {
     val book = bookPicker(model)
     val pages by model.studyPages.collectAsStateWithLifecycle(emptyList())
     val tabs by model.tabs.collectAsStateWithLifecycle(emptyList())
@@ -137,6 +140,12 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
     val folder = folders.find { it.id == folderId }
     val back: (() -> Unit)? = if (folderId == null) null else ({ model.enter(null) })
     BackHandler(back != null) { model.enter(null) }
+    var reviewing by rememberSaveable { mutableStateOf(startReview) }
+    val due = dueReviews(model)
+    if (reviewing) {
+        ReviewScreen(model, due) { reviewing = false }
+        return
+    }
     if (creating) {
         NewBook(model) { creating = false }
         return
@@ -159,11 +168,13 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
             Order.TITLE -> filtered.sortedBy { it.displayTitle }
         }
     }
+    val settings = BackupMenu(model, books)
     AppBar(folder?.name ?: "내 공책", back = back) {
-        IconAction(Icons.Default.Search, "검색") { searching = true }
-        IconAction(Icons.Default.Bookmarks, "발췌 모음") { shelf2 = true }
+        ToolIcon(Icons.Default.Settings, "설정", action = settings)
+        ToolIcon(Icons.Default.Search, "검색") { searching = true }
+        ToolIcon(Icons.Default.Bookmarks, "발췌 모음") { shelf2 = true }
         Box {
-            IconAction(when (mode) {
+            ToolIcon(when (mode) {
                 ViewMode.COVER -> Icons.Default.GridView
                 ViewMode.PAGE -> Icons.Default.Description
                 ViewMode.LIST -> Icons.AutoMirrored.Filled.ViewList
@@ -194,6 +205,17 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (folderId == null) {
+                    if (due.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                        Panel(Modifier.fillMaxWidth().clickable { reviewing = true }) {
+                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Repeat, null, tint = MaterialTheme.colorScheme.primary)
+                                SectionTitle("오늘 복습 ${due.size}")
+                                Spacer(Modifier.weight(1f))
+                                Icon(Icons.Default.ChevronRight, null)
+                            }
+                        }
+                    }
                     if (books.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { Muted("최근", Modifier.padding(top = 8.dp)) }
                         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -246,7 +268,8 @@ internal fun NoteList(model: NotesModel, scan: () -> Unit) {
                     Column(Modifier.padding(horizontal = 32.dp, vertical = 120.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Muted("아직 공책이 없습니다.")
-                        PrimaryButton("새 공책") { creating = true }
+                        if (model.backups.page == null) PrimaryButton("새 공책") { creating = true }
+                        else Spacer(Modifier.height(52.dp))
                     }
                 }
             }

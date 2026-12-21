@@ -10,7 +10,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
-import androidx.room.Room
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
@@ -42,14 +41,14 @@ internal fun Context.coverBitmap(key: String): Bitmap = withImportFile { file ->
 }
 
 class NotesModel private constructor(app: Application, private val state: SavedStateHandle,
-    private val db: NoteDatabase, private val parent: NotesModel?) : AndroidViewModel(app) {
+    internal val db: NoteDatabase, private val parent: NotesModel?) : AndroidViewModel(app) {
     constructor(app: Application, state: SavedStateHandle) : this(
-        app, state, Room.databaseBuilder(app, NoteDatabase::class.java, "notes.db")
-            .addMigrations(PaperMigration(app.filesDir), FolderMigration, StrokeMigration, TextScaleMigration, PdfMigration, LinkMigration, SearchMigration, PracticeMigration)
-            .build()
+        app, state, app.notesDatabase()
     )
     internal constructor(app: Application, state: SavedStateHandle, db: NoteDatabase) : this(app, state, db, null)
 
+    internal var shareBook by mutableStateOf<String?>(null)
+    internal val backups = BackupState()
     private val modelJob = viewModelScope.coroutineContext.job
     internal lateinit var cleanup: Job
         private set
@@ -58,6 +57,31 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     // viewModelScope의 자식이므로 DB를 닫기 전에 진행 중인 쿼리까지 기다릴 수 있다.
     private fun <T> Flow<T>.inModel() = flow {
         emitAll(this@inModel.produceIn(viewModelScope))
+    }
+
+    internal var autoReview by mutableStateOf(app.reviewPrefs.getBoolean("auto", false))
+    internal fun reviews(auto: Boolean) = db.reviews().cards(auto).inModel()
+    internal fun reviewAction(block: (ReviewDao) -> Unit) = perform("복습을 저장하지 못했습니다.") {
+        withContext(Dispatchers.IO) { block(db.reviews()) }
+    }
+
+    internal suspend fun reviewContent(card: ReviewCard) = readFromScreen {
+        db.runInTransaction<ReviewContent?> {
+            if (card.snapshot != null) {
+                val e = db.search().excerpt(card.id) ?: return@runInTransaction null
+                val sheet = store.firstSheet(card.snapshot) ?: return@runInTransaction null
+                ReviewContent(sheet, card.page?.let { Flash(it, e.x, e.y, e.w, e.h) },
+                    "${e.noteTitle.ifBlank { "발췌" }} · ${e.pageNumber}쪽")
+            } else {
+                val page = card.page?.let(db.notes()::page) ?: return@runInTransaction null
+                val sheet = store.readSheet(page)
+                val tape = sheet.strokes.find { it.id == card.id } ?: return@runInTransaction null
+                val box = Picked(strokes = listOf(tape)).bounds
+                ReviewContent(sheet.copy(layers = sheet.layers.map {
+                    if (it.id == tape.layerId) it.copy(visible = true) else it
+                }), Flash(page.id, box.x, box.y, box.w, box.h), "가리개 · ${page.position + 1}쪽")
+            }
+        }
     }
 
     val books = db.notes().books().inModel()
@@ -957,6 +981,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         // 메인 스레드는 취소된 작업의 복귀에 필요하므로 여기서 차단하지 않는다.
         cleanup = CoroutineScope(Dispatchers.IO).launch {
             modelJob.join()
+            backups.close()
             partnerCleanup?.join()
             try {
                 withContext(renderer.worker) { renderer.release() }

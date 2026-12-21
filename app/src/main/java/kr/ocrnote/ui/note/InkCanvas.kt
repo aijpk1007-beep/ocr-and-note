@@ -474,7 +474,7 @@ internal class PageInk {
     }
 
     @Composable
-    fun Content(scope: BoxScope, model: NotesModel, original: Sheet, scale: PageScale, picked: Picked?, interactive: Boolean, element: @Composable (Element) -> Unit) = with(scope) {
+    fun Content(scope: BoxScope, model: NotesModel, original: Sheet, scale: PageScale, picked: Picked?, interactive: Boolean, review: TapeReview? = null, element: @Composable (Element) -> Unit) = with(scope) {
         val current = live
         if (current?.recognize == true) LaunchedEffect(current) {
             snapshotFlow { current.anchor }.collectLatest { anchor ->
@@ -522,7 +522,9 @@ internal class PageInk {
             }
         }
         val tapes = sheet.tapes()
-        val (open, closed) = tapes.partition { model.openedTapes[it.id] == true }
+        val (open, closed) = tapes.partition {
+            if (review == null) model.openedTapes[it.id] == true else review.revealed && it.id == review.id
+        }
         if (open.isNotEmpty()) Canvas(Modifier.matchParentSize()) {
             val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -534,6 +536,19 @@ internal class PageInk {
             }
         }
         Vectors(closed, cache, surface, scale, current?.takeIf { !it.erase && !it.selecting && it.brush.tool == InkTool.TAPE })
+        // 같은 쪽의 다른 가리개는 닫아 두고 이번 문제만 표시한다.
+        review?.let { target -> tapes.find { it.id == target.id } }?.let { target ->
+            Canvas(Modifier.matchParentSize()) {
+                val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = PaperColors.selection.toArgb()
+                    strokeWidth = scale.points(2.dp.toPx())
+                }
+                scale(scale.pixelsPerPoint, pivot = Offset.Zero) {
+                    drawContext.canvas.nativeCanvas.drawPath(cache.get(target).path, border)
+                }
+            }
+        }
         if (interactive && LocalFrontBuffer.current && LocalView.current.isHardwareAccelerated) {
             FrontBuffer()
         }
