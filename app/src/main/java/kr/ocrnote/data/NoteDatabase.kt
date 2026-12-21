@@ -24,10 +24,30 @@ data class Note(
     @ColumnInfo(defaultValue = "'plain'") val cover: String = "plain",
     @ColumnInfo(defaultValue = "'BLANK'") val paper: Paper = Paper.BLANK,
     val folderId: String? = null,
+    @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val trashed: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val tagNames: String = "",
+    @ColumnInfo(defaultValue = "'한국어'") val language: String = "한국어",
 )
 
 enum class BlockType { TEXT, IMAGE }
-enum class Paper { BLANK, LINED, GRID, DOT }
+enum class Paper {
+    BLANK, LINED, BOLD, GRID, DOT, CORNELL, WIDE, TOP, ERRORS, WORDS, STUDY, DAY, WEEK, TODO, WRITING, MUSIC;
+    private val template get() = Stationery.valueOf(name)
+    val label get() = template.label
+    val category get() = template.category
+    fun draw(w: Float, h: Float, line: (Float, Float, Float, Float) -> Unit) = template.draw(w, h, line)
+}
+
+object LibraryMigration : androidx.room.migration.Migration(12, 13) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Note ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Note ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Note ADD COLUMN tagNames TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE Note ADD COLUMN language TEXT NOT NULL DEFAULT '한국어'")
+        db.execSQL("ALTER TABLE Page ADD COLUMN paperColor INTEGER NOT NULL DEFAULT -1")
+    }
+}
 
 @Entity(foreignKeys = [ForeignKey(Note::class, ["id"], ["noteId"], onDelete = ForeignKey.CASCADE)],
     indices = [Index("noteId", "position")])
@@ -41,6 +61,7 @@ data class Page(
     @ColumnInfo(defaultValue = "0") val rightMargin: Float = 0f,
     @ColumnInfo(defaultValue = "0") val bottomMargin: Float = 0f,
     val retryFrom: String? = null,
+    @ColumnInfo(defaultValue = "-1") val paperColor: Int = -1,
 )
 
 @Entity(foreignKeys = [ForeignKey(Page::class, ["id"], ["pageId"], onDelete = ForeignKey.CASCADE)],
@@ -141,6 +162,7 @@ interface NoteDao {
     @Query("SELECT DISTINCT pdfId FROM Page WHERE noteId=:id AND pdfId IS NOT NULL") fun sources(id: String): List<String>
     @Query("SELECT EXISTS(SELECT 1 FROM Page WHERE pdfId=:id)") fun referencesPdf(id: String): Boolean
     @Query("SELECT * FROM Folder ORDER BY position, createdAt") fun folders(): Flow<List<Folder>>
+    @Query("SELECT DISTINCT noteId FROM Page WHERE pdfId IS NOT NULL") fun textbooks(): Flow<List<String>>
     @Query("SELECT * FROM Note WHERE id NOT IN (SELECT snapshotId FROM Excerpt) ORDER BY updatedAt DESC") fun books(): Flow<List<Note>>
     @Insert fun insert(folder: Folder)
     @Update fun update(note: Note)
@@ -152,7 +174,7 @@ interface NoteDao {
         (SELECT e.imagePath FROM Layer l JOIN Element e ON l.id=e.layerId
          WHERE l.pageId=p.id AND l.visible=1 AND e.type='IMAGE' ORDER BY e.y,e.x LIMIT 1) AS picture
         FROM Note LEFT JOIN Page p ON p.noteId=Note.id AND p.position=0
-        WHERE Note.id NOT IN (SELECT snapshotId FROM Excerpt) ORDER BY updatedAt DESC
+        WHERE Note.trashed=0 AND Note.id NOT IN (SELECT snapshotId FROM Excerpt) ORDER BY updatedAt DESC
     """)
     fun summaries(): Flow<List<Summary>>
 
@@ -196,7 +218,7 @@ interface NoteDao {
 
 @TypeConverters(InkConverter::class)
 @Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class, StudyBundle::class, Member::class,
-    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class, Review::class, ReviewLog::class, Recording::class], version = 12, exportSchema = true)
+    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class, Review::class, ReviewLog::class, Recording::class], version = 13, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
     abstract fun search(): SearchDao

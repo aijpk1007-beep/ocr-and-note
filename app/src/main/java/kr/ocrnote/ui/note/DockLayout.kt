@@ -3,7 +3,6 @@ package kr.ocrnote.ui.note
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -15,6 +14,8 @@ import androidx.compose.ui.layout.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import kr.ocrnote.core.note.*
+import kr.ocrnote.ui.softCard
+import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 
 private class BarDrag {
@@ -64,19 +65,19 @@ internal fun DockLayout(settings: InkSettings, model: NotesModel, header: @Compo
             drag.size = it.size
         }) {
             Column {
-                header()
+                Column(Modifier.fillMaxWidth().zIndex(1f).softCard(0.dp).background(MaterialTheme.colorScheme.surface)) { header() }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     val side = 64.dp
                     Box(Modifier.padding(start = if (bar.dock == Dock.LEFT) side else 0.dp,
                         end = if (bar.dock == Dock.RIGHT) side else 0.dp)) { pages() }
                     if (bar.dock == Dock.LEFT || bar.dock == Dock.RIGHT) {
                         Column(Modifier.align(if (bar.dock == Dock.LEFT) Alignment.TopStart else Alignment.TopEnd)
-                            .width(side).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                            .width(side).softCard(0.dp).background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                             verticalTools()
                         }
                     }
                 }
-                if (bar.dock == Dock.BOTTOM) horizontal()
+                if (bar.dock == Dock.BOTTOM) Box(Modifier.softCard(0.dp).background(MaterialTheme.colorScheme.surface)) { horizontal() }
             }
             if (bar.dock == Dock.FLOAT) {
                 BoxWithConstraints(Modifier.matchParentSize()) {
@@ -91,7 +92,7 @@ internal fun DockLayout(settings: InkSettings, model: NotesModel, header: @Compo
                                     .coerceIn(0, constraints.maxHeight - tools.height)
                             )
                         }
-                    }, shape = MaterialTheme.shapes.medium, shadowElevation = 6.dp) { horizontal() }
+                    }.softCard(), shape = MaterialTheme.shapes.medium) { horizontal() }
                 }
             }
             drag.pointer?.let { p ->
@@ -107,7 +108,7 @@ internal fun DockLayout(settings: InkSettings, model: NotesModel, header: @Compo
                     val (x, y) = panelPosition(anchor.center.x.roundToInt(), anchor.top.roundToInt(),
                         anchor.bottom.roundToInt(), limits.maxWidth, limits.maxHeight, panel.width, panel.height)
                     layout(limits.maxWidth, limits.maxHeight) { panel.place(x, y) }
-                }.widthIn(max = 432.dp).shadow(4.dp)
+                }.widthIn(max = 432.dp)
                     .pointerInput(Unit) { detectTapGestures {} }) {
                     if (ink.shapePanel) Box(Modifier.verticalScroll(rememberScrollState())) { ShapeTools(ink) }
                     else BrushPanel(ink, Modifier)

@@ -1,5 +1,9 @@
 package kr.ocrnote.ui.note
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.material.icons.filled.Check
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -7,7 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
@@ -35,17 +41,86 @@ import kr.ocrnote.ui.*
 internal val Note.displayTitle get() = title.ifBlank { "제목 없음" }
 
 private enum class Cover(val key: String, val label: String, val color: Color) {
-    NAVY("plain", "남색", Color(0xFF253953)),
-    MOSS("moss", "이끼", Color(0xFF294C40)),
-    ROSE("rose", "장미", Color(0xFF703940)),
-    SAND("sand", "모래", Color(0xFFBC9465)),
-    STRIPE("stripe", "줄무늬", Color(0xFF383A40)),
-    DOT("dot", "물방울", Color(0xFFE1DFD5)),
-    GRID("grid", "격자", Color(0xFF607D92)),
-    BAND("band", "띠", Color(0xFF70764D));
+    SEA("plain", "바다", Color(0xFF5B9BEA)),
+    MOSS("moss", "민트", Color(0xFF8ED9C2)),
+    ROSE("rose", "체리", Color(0xFFFF94AD)),
+    SAND("sand", "레몬", Color(0xFFFFD873)),
+    STRIPE("stripe", "라벤더", Color(0xFFBBA8F7)),
+    DOT("dot", "크림", Color(0xFFFFF4DA)),
+    GRID("grid", "하늘", Color(0xFFA9D5FF)),
+    BAND("band", "연두", Color(0xFFBFE47F)),
+    ORANGE("orange", "오렌지", Color(0xFFFFB45E)),
+    SUNSET("sunset", "노을", Color(0xFFFFC2A6)),
+    LEAVES("leaves", "잎사귀", Color(0xFFDFF3D2)),
+    CONFETTI("confetti", "색종이", Color.White);
 
     companion object {
-        fun find(key: String?) = entries.firstOrNull { it.key == key } ?: NAVY
+        fun find(key: String?) = entries.firstOrNull { it.key == key } ?: SEA
+    }
+}
+
+private val pastels = listOf(Cover.ROSE.color, Cover.GRID.color, Cover.BAND.color, Cover.SAND.color)
+
+private fun DrawScope.pattern(style: Cover) {
+    val w = size.width
+    val h = size.height
+    val white = Color.White.copy(.68f)
+    val line = w * .008f
+    when (style) {
+        Cover.SEA -> drawRect(Brush.verticalGradient(listOf(style.color, Color(0xFF7FB6F2))))
+        Cover.MOSS -> for (y in listOf(.68f * h, .75f * h)) {
+            val wave = Path().apply {
+                moveTo(0f, y)
+                for (i in 0..1) {
+                    val x = i * w / 2
+                    cubicTo(x + .17f*w, y - .12f*h, x + .33f*w, y + .12f*h, x + .5f*w, y)
+                }
+            }
+            drawPath(wave, white, style = Stroke(line * 2))
+        }
+        Cover.ROSE -> for (i in -10..8) {
+            val x = w * i / 8
+            drawLine(Color.White.copy(.24f), Offset(x, h), Offset(x + w, 0f), w * .035f)
+        }
+        Cover.SAND, Cover.DOT -> for (j in 0..8) for (i in 0..5) {
+            val color = if (style == Cover.SAND) white else pastels[(i + j * 3) % 4]
+            drawCircle(color, w * .027f, Offset((i + .3f + j % 2 * .5f) * w / 6, (j + .5f) * h / 9))
+        }
+        Cover.STRIPE, Cover.GRID -> {
+            for (i in 1..9) drawLine(white, Offset(w*i/10, 0f), Offset(w*i/10, h), line)
+            if (style == Cover.GRID) for (i in 1..14)
+                drawLine(white, Offset(0f, w*i/10), Offset(w, w*i/10), line)
+        }
+        Cover.BAND -> drawRect(Color.White, Offset(0f, h * .43f), Size(w, h * .14f))
+        Cover.ORANGE -> {
+            drawCircle(Color(0xFFFF913F), w * .62f, Offset(w, h))
+            drawCircle(Cover.SAND.color, w * .49f, Offset.Zero)
+            drawCircle(white, w * .26f, Offset(.12f*w, h))
+        }
+        Cover.SUNSET -> {
+            drawRect(Brush.verticalGradient(listOf(style.color, Color(0xFFD9C8FF))))
+            drawCircle(Color(0xFFFFF2BA), w * .19f, Offset(.64f*w, .66f*h))
+        }
+        Cover.LEAVES -> {
+            val stem = Offset(.51f*w, .83f*h)
+            for (angle in listOf(-52f, 0f, 52f)) rotate(angle, stem) {
+                val leaf = Path().apply {
+                    moveTo(stem.x, stem.y)
+                    relativeCubicTo(-.14f*w, -.1f*w, -.11f*w, -.26f*w, 0f, -.4f*w)
+                    relativeCubicTo(.11f*w, .14f*w, .14f*w, .3f*w, 0f, .4f*w)
+                }
+                drawPath(leaf, if (angle == 0f) Color(0xFF4FAB79) else Color(0xFF88CB76))
+            }
+        }
+        Cover.CONFETTI -> {
+            val random = kotlin.random.Random(33)
+            repeat(52) {
+                val point = Offset(random.nextFloat()*w, random.nextFloat()*h)
+                rotate(random.nextFloat()*180, point) {
+                    drawRect(pastels[it % 4], point, Size(w * .025f, w * .066f))
+                }
+            }
+        }
     }
 }
 
@@ -54,11 +129,10 @@ internal fun BookCover(key: String, title: String?, modifier: Modifier = Modifie
     val style = Cover.find(key)
     val photo = key.startsWith("photo:") || key.startsWith("pending:")
     val shape = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
-    val cream = Color(0xFFF4ECD6)
+    val label = RoundedCornerShape(8.dp)
     val context = LocalContext.current
-    Box(modifier.aspectRatio(.71f).padding(2.dp).shadow(4.dp, shape).background(Color(0xFF998F7C))) {
-        Box(Modifier.matchParentSize().padding(end = 1.dp, bottom = 1.dp).background(cream, shape)
-            .border(.5.dp, Color(0xFFC9BEAB), shape))
+    Box(modifier.aspectRatio(.71f).padding(2.dp).softCard(3.dp).background(PaperColors.sheet, shape)
+        .border(.5.dp, PaperColors.rule, shape)) {
         Box(Modifier.matchParentSize().padding(end = 2.dp, bottom = 3.dp).clip(shape).background(style.color)) {
             if (key.startsWith("photo:")) {
                 val path = key.removePrefix("photo:")
@@ -70,71 +144,17 @@ internal fun BookCover(key: String, title: String?, modifier: Modifier = Modifie
                 draft?.let { Image(it.asImageBitmap(), "사진 표지", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
             Canvas(Modifier.matchParentSize()) {
-                val w = size.width
-                val h = size.height
-                val light = Color.White.copy(.09f)
-                val shade = Color.Black.copy(.14f)
-                val random = kotlin.random.Random(style.ordinal)
-                if (!photo) when (style) {
-                    Cover.NAVY, Cover.MOSS -> {
-                        for (i in 1..100) {
-                            val x = i * w / 100
-                            val y = i * h / 100
-                            drawLine(light, Offset(x, 0f), Offset(x, h))
-                            drawLine(shade, Offset(0f, y), Offset(w, y))
-                        }
-                    }
-                    Cover.ROSE, Cover.STRIPE, Cover.SAND -> repeat(650) {
-                        val p = Offset(random.nextFloat() * w, random.nextFloat() * h)
-                        val ink = if (it % 2 == 0) light else shade
-                        if (style == Cover.SAND) drawLine(ink, p, p + Offset(w * .024f, random.nextFloat() * 4 - 2))
-                        else drawOval(ink, p, Size(w * .013f, w * .008f))
-                    }
-                    else -> Unit
-                }
-                val step = w / 9
-                when (style) {
-                    Cover.STRIPE -> for (i in -13..9)
-                        drawLine(light, Offset(i * step, h), Offset(i * step + h, 0f), step / 4)
-                    Cover.DOT -> for (i in 1..8) for (j in 1..12)
-                        drawCircle(shade, step / 10, Offset(i * step, j * step))
-                    Cover.GRID -> {
-                        for (i in 1..8) drawLine(light, Offset(i * step, 0f), Offset(i * step, h))
-                        for (j in 1..12) drawLine(light, Offset(0f, j * step), Offset(w, j * step))
-                    }
-                    Cover.BAND -> drawRect(light, Offset(0f, h * .7f), Size(w, h * .13f))
-                    else -> Unit
-                }
-                drawRect(Brush.verticalGradient(listOf(light, Color.Transparent, Color.Black.copy(.1f))))
-                val seam = w * .085f
-                when (style) {
-                    Cover.DOT, Cover.GRID -> repeat(12) {
-                        val y = h * (it + .5f) / 12
-                        drawCircle(Color(0xFF383636), w * .026f, Offset(seam, y))
-                        val origin = Offset(-w * .035f, y - w * .045f)
-                        val ring = Size(w * .12f, w * .09f)
-                        drawArc(Color.DarkGray, 0f, -125f, false, origin, ring, style = Stroke(w * .032f))
-                        drawArc(cream, 0f, -125f, false, origin, ring, style = Stroke(w * .012f))
-                    }
-                    Cover.MOSS, Cover.SAND -> repeat(21) {
-                        val y = h * (it + .3f) / 21
-                        drawLine(cream.copy(.78f), Offset(seam, y), Offset(seam, y + h / 36), 1.dp.toPx())
-                    }
-                    else -> {
-                        drawRect(Color.Black.copy(.22f), size = Size(seam, h))
-                        drawLine(Color.Black.copy(.35f), Offset(seam, 0f), Offset(seam, h), 1.dp.toPx())
-                        drawLine(cream.copy(.32f), Offset(seam + 2, 0f), Offset(seam + 2, h))
-                    }
-                }
+                if (!photo) pattern(style)
+                drawRect(PaperColors.ink.copy(.09f), size = Size(size.width * .05f, size.height))
             }
-            val stamped = style == Cover.ROSE || style == Cover.MOSS || style == Cover.STRIPE
-            if (title != null) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.fillMaxHeight(.22f))
-                Box(Modifier.fillMaxWidth(.78f).offset(x = 2.dp)
-                    .then(if (stamped) Modifier else Modifier.background(cream).padding(2.dp)
-                        .border(.5.dp, Color(0xFFAA9675))).padding(3.dp), contentAlignment = Alignment.Center) {
-                    Text(title.ifBlank { "제목 없음" }, color = if (stamped) cream else PaperColors.ink,
-                        style = MaterialTheme.typography.labelSmall, fontSize = 9.sp, lineHeight = 12.sp, letterSpacing = 0.sp,
+            if (title != null) BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                val compact = maxWidth < 86.dp
+                Box(Modifier.fillMaxWidth(if (compact) .94f else .84f)
+                    .offset(x = if (compact) 1.dp else 2.dp, y = maxHeight * .22f).softCard(8.dp)
+                    .background(PaperColors.sheet, label).padding(horizontal = if (compact) 1.dp else 4.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+                    Text(title.ifBlank { "제목 없음" }, color = PaperColors.ink,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        style = MaterialTheme.typography.labelSmall, fontSize = 13.5.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -143,16 +163,14 @@ internal fun BookCover(key: String, title: String?, modifier: Modifier = Modifie
 }
 
 @Composable
-internal fun Covers(title: String, key: String, choose: (String) -> Unit) {
+internal fun Covers(title: String, key: String, grid: Boolean = false, choose: (String) -> Unit) {
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) choose("pending:$uri")
     }
     val photo = key.contains(':')
     val options = Cover.entries
-    val state = androidx.compose.foundation.lazy.rememberLazyListState(Cover.find(key).ordinal)
-    LaunchedEffect(photo) { if (photo) state.scrollToItem(0) }
-    androidx.compose.foundation.lazy.LazyRow(state = state) {
-        item {
+    val preview: @Composable (Int) -> Unit = { index ->
+        if (index == 0) {
             PreviewChoice(photo, { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) {
                 if (photo) BookCover(key, title, Modifier.fillMaxWidth())
                 else Box(Modifier.fillMaxWidth().aspectRatio(.71f).background(MaterialTheme.colorScheme.surfaceContainer),
@@ -161,35 +179,124 @@ internal fun Covers(title: String, key: String, choose: (String) -> Unit) {
                 }
                 Muted("사진으로")
             }
-        }
-        items(options.size) { index ->
-            val cover = options[index]
+        } else {
+            val cover = options[index - 1]
             PreviewChoice(cover.key == key, { choose(cover.key) }) {
-                BookCover(cover.key, title, Modifier.fillMaxWidth())
+                Box {
+                    BookCover(cover.key, title, Modifier.fillMaxWidth())
+                    if (cover.key == key) PreviewCheck()
+                }
                 Muted(cover.label)
             }
         }
     }
-}
-
-private enum class Format(val label: String, val w: Float, val h: Float) {
-    A4("A4", 595f, 842f), B5("B5", 499f, 709f), LETTER("편지 (Letter)", 612f, 792f)
+    if (grid) BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = (maxWidth / 86.dp).toInt().coerceAtLeast(1)
+        Column {
+            (0..options.size).chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { row.forEach { preview(it) } }
+            }
+        }
+    } else {
+        val state = androidx.compose.foundation.lazy.rememberLazyListState(Cover.find(key).ordinal)
+        LaunchedEffect(photo) { if (photo) state.scrollToItem(0) }
+        androidx.compose.foundation.lazy.LazyRow(state = state) {
+            items(options.size + 1) { preview(it) }
+        }
+    }
 }
 
 @Composable
-private fun PaperPreview(paper: Paper) {
-    Canvas(Modifier.fillMaxWidth().aspectRatio(.8f).background(PaperColors.sheet)
-        .border(1.dp, PaperColors.rule)) {
-        val step = size.width / 8
-        for (i in 1..9) {
-            val y = step * i
-            if (paper == Paper.LINED || paper == Paper.GRID)
-                drawLine(PaperColors.rule, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-            if (paper == Paper.GRID && i < 8)
-                drawLine(PaperColors.rule, Offset(y, 0f), Offset(y, size.height), 1.dp.toPx())
-            if (paper == Paper.DOT) for (j in 1..7)
-                drawCircle(PaperColors.rule, 1.dp.toPx(), Offset(j * step, y))
+private fun BoxScope.PreviewCheck() {
+    Icon(Icons.Default.Check, "선택됨", Modifier.align(Alignment.TopEnd)
+        .background(MaterialTheme.colorScheme.primary), tint = MaterialTheme.colorScheme.onPrimary)
+}
+
+private enum class Format(val label: String, val w: Float, val h: Float) {
+    A4("A4", 595f, 842f), B5("B5", 499f, 709f), LETTER("레터", 612f, 792f), PHONE("폰 화면", 390f, 844f)
+}
+
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPaper(paper: Paper, tint: Int, w: Float, h: Float) {
+    drawRect(Color(tint))
+    val color = if (tint == android.graphics.Color.BLACK) Color.Gray else PaperColors.rule
+    val sx = size.width / w
+    val sy = size.height / h
+    val thickness = (if (paper == Paper.BOLD) 1.8f * sx else .6f * sx).coerceAtLeast(1f)
+    paper.draw(w, h) { x, y, right, bottom ->
+        val from = Offset(x * sx, y * sy)
+        if (paper == Paper.DOT) drawCircle(color, maxOf(1f, sx * 1.4f), from)
+        else drawLine(color, from, Offset(right * sx, bottom * sy), thickness)
+    }
+}
+
+@Composable
+internal fun BookTags(model: NotesModel, initial: String, close: () -> Unit, save: (String) -> Unit) {
+    val tags by model.tags.collectAsStateWithLifecycle(emptyList())
+    var selected by rememberSaveable { mutableStateOf(initial) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    val names = selected.lines().filter(String::isNotBlank)
+    val color = MaterialTheme.colorScheme.primary.toArgb()
+    GuardedAlert(onDismissRequest = close, title = { SectionTitle("태그") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            SmallAction("+ 새 태그") { adding = true }
+            (tags.map { it.name } + names).distinct().forEach { name ->
+                SmallAction(if (name in names) "✓ $name" else name) {
+                    selected = (if (name in names) names - name else names + name).joinToString("\n")
+                }
+            }
         }
+    }, confirmButton = { SmallAction("확인") { save(selected); close() } },
+        dismissButton = { SmallAction("취소", action = close) })
+    if (adding) NameDialog("새 태그", "", { adding = false }) {
+        val name = it.replace('\n', ' ').take(20)
+        model.addTag(name, color, tags.size)
+        selected = (names + name).distinct().joinToString("\n")
+    }
+}
+
+@Composable
+private fun PaperPreview(paper: Paper, tint: Int, w: Float, h: Float) {
+    Box(Modifier.fillMaxWidth().height(102.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.aspectRatio(w / h).border(1.dp, PaperColors.rule)) { drawPaper(paper, tint, w, h) }
+    }
+}
+
+@Composable
+private fun CustomPreview(uri: android.net.Uri, pdf: Boolean) {
+    val resolver = LocalContext.current.contentResolver
+    val bitmap by produceState<android.graphics.Bitmap?>(null, uri, pdf) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                if (pdf) {
+                    checkNotNull(resolver.openFileDescriptor(uri, "r")).use { fd ->
+                        android.graphics.pdf.PdfRenderer(fd).use { renderer ->
+                            renderer.openPage(0).use { page ->
+                                val scale = 320f / maxOf(page.width, page.height)
+                                android.graphics.Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1),
+                                    (page.height * scale).toInt().coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888).apply {
+                                    eraseColor(android.graphics.Color.WHITE)
+                                    page.render(this, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                }
+                            }
+                        }
+                    }
+                } else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    resolver.loadThumbnail(uri, android.util.Size(320, 320), null)
+                } else {
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                    bounds.inJustDecodeBounds = false
+                    bounds.inSampleSize = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / 320)
+                    resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                }
+            } catch (_: java.io.IOException) { null }
+            catch (_: SecurityException) { null }
+            catch (_: IllegalArgumentException) { null }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(102.dp), contentAlignment = Alignment.Center) {
+        bitmap?.let { Image(it.asImageBitmap(), "속지 미리보기", Modifier.fillMaxSize()) }
+            ?: Muted("미리보기 없음")
     }
 }
 
@@ -201,43 +308,125 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
     var paper by rememberSaveable { mutableStateOf(Paper.entries.find { it.name == prefs.getString("paper", null) } ?: Paper.BLANK) }
     var format by rememberSaveable { mutableStateOf(Format.entries.find { it.name == prefs.getString("format", null) } ?: Format.A4) }
     var landscape by rememberSaveable { mutableStateOf(prefs.getBoolean("landscape", false)) }
+    var useCover by rememberSaveable { mutableStateOf(true) }
+    var editingCover by rememberSaveable { mutableStateOf(true) }
+    var tags by rememberSaveable { mutableStateOf("") }
+    var tagging by rememberSaveable { mutableStateOf(false) }
+    var language by rememberSaveable { mutableStateOf("한국어") }
+    var category by rememberSaveable { mutableStateOf(paper.category) }
+    var source by rememberSaveable { mutableStateOf("서식") }
+    var custom by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    var pdf by rememberSaveable { mutableStateOf(false) }
+    val file = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) { custom = it; pdf = true } }
+    val image = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) { custom = it; pdf = false } }
+    var tint by rememberSaveable { mutableIntStateOf(-1) }
+    val w = if (landscape) format.h else format.w
+    val h = if (landscape) format.w else format.h
+    if (tagging) BookTags(model, tags, { tagging = false }) { tags = it }
     BackHandler(onBack = cancel)
     Column {
-        AppBar("새 공책", close = cancel)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            EditField(title, "제목 없음", true, true) { title = it }
-            SectionTitle("표지")
-            Covers(title, cover) { cover = it }
-            SectionTitle("속지")
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                Paper.entries.forEach { option ->
-                    PreviewChoice(option == paper, { paper = option }) {
-                        PaperPreview(option)
-                        Muted(when (option) {
-                            Paper.BLANK -> "빈 종이"
-                            Paper.LINED -> "줄"
-                            Paper.GRID -> "모눈"
-                            Paper.DOT -> "점"
-                        })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            SmallAction("취소", action = cancel)
+            SectionTitle("새 공책")
+            SmallAction("만들기", !model.busy && model.importing == null) {
+                val defaults = prefs.edit()
+                if (!cover.startsWith("pending:")) defaults.putString("cover", cover)
+                defaults.putString("paper", paper.name).putString("format", format.name)
+                    .putBoolean("landscape", landscape).apply()
+                val note = Note(title = title.trim(), cover = if (useCover) cover else "none", paper = paper,
+                    folderId = model.folder, tagNames = tags, language = language)
+                val page = Page(noteId = note.id, position = 0, paper = paper, width = w, height = h, paperColor = tint)
+                if (custom != null && pdf) model.bookPdf(custom, note)
+                else model.open(newBook = Document(note, listOf(Sheet(page))), image = custom)
+            }
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
+            val wide = maxWidth >= 600.dp
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val previews: @Composable () -> Unit = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PreviewChoice(editingCover, { editingCover = true; useCover = true }) {
+                            if (useCover) BookCover(cover, title, Modifier.fillMaxWidth())
+                            else Spacer(Modifier.height(102.dp))
+                            Muted("표지")
+                        }
+                        PreviewChoice(!editingCover, { editingCover = false }) {
+                            custom?.let { CustomPreview(it, pdf) } ?: PaperPreview(paper, tint, w, h)
+                            Muted(if (custom == null) "속지" else if (pdf) "PDF 속지" else "그림 속지")
+                        }
+                    }
+                }
+                if (!wide) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { previews() }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    if (wide) previews()
+                    Column(Modifier.weight(1f)) {
+                        EditField(title, "제목 없음", true, true) { title = it }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SmallAction(if (tags.isEmpty()) "태그 +" else "태그 ${tags.lines().size} +") { tagging = true }
+                            Spacer(Modifier.weight(1f))
+                            SmallAction(if (useCover) "✓ 표지 사용" else "표지 사용 안 함") {
+                                useCover = !useCover
+                                editingCover = useCover
+                            }
+                        }
+                        ChoiceRow(Format.entries, format, true, { it.label }, true) { format = it }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(112.dp)) {
+                                ChoiceRow(listOf(false, true), landscape, true, { if (it) "가로" else "세로" }, true) { landscape = it }
+                            }
+                            var languages by remember { mutableStateOf(false) }
+                            Box {
+                                SmallAction("손글씨 인식 · $language ▾") { languages = true }
+                                GuardedMenu(languages, { languages = false }) {
+                                    listOf("한국어", "영어", "일본어", "중국어").forEach {
+                                        DropdownMenuItem({ Text(it) }, { language = it; languages = false })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                when {
+                    editingCover -> Covers(title, cover, grid = true) { cover = it }
+                    source == "받은 종이" -> Muted("받은 종이가 없습니다.")
+                    source == "내가 만든 종이" -> {
+                        SmallAction("PDF를 속지로") { file.launch(arrayOf("application/pdf")) }
+                        SmallAction("그림을 속지로") { image.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                        if (custom != null) SmallAction("선택 해제") { custom = null }
+                    }
+                    else -> {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                            Muted("종이 색")
+                            listOf("흰색" to -1, "미색" to 0xFFFFF6DC.toInt(), "연회색" to 0xFFE6E8EB.toInt(),
+                                "연초록" to 0xFFE1F2DA.toInt(), "검정" to android.graphics.Color.BLACK).forEach { (name, c) ->
+                                PaperDot(name, Color(c), tint == c) { tint = c }
+                            }
+                        }
+                        ChoiceRow(Paper.entries.map { it.category }.distinct(), category, true, { it }, true) { category = it }
+                        Paper.entries.filter { it.category == category }.chunked((this@BoxWithConstraints.maxWidth / 86.dp).toInt().coerceAtLeast(1)).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                row.forEach { option ->
+                                    val selected = option == paper && custom == null
+                                    PreviewChoice(selected, { paper = option; custom = null }) {
+                                        Box {
+                                            PaperPreview(option, tint, w, h)
+                                            if (selected) PreviewCheck()
+                                        }
+                                        Muted(option.label)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            SectionTitle("크기")
-            ChoiceRow(Format.entries, format, true, { it.label }, compact = true) { format = it }
-            SectionTitle("방향")
-            ChoiceRow(listOf(false, true), landscape, true, { if (it) "가로" else "세로" }, compact = true) { landscape = it }
         }
-        PrimaryButton("만들기", Modifier.padding(16.dp), !model.busy) {
-            val defaults = prefs.edit()
-            if (!cover.startsWith("pending:")) defaults.putString("cover", cover)
-            defaults.putString("paper", paper.name)
-                .putString("format", format.name).putBoolean("landscape", landscape).apply()
-            val note = Note(title = title.ifBlank { "" }, cover = cover, paper = paper, folderId = model.folder)
-            val page = Page(noteId = note.id, position = 0, paper = paper,
-                width = if (landscape) format.h else format.w,
-                height = if (landscape) format.w else format.h)
-            model.open(newBook = Document(note, listOf(Sheet(page))))
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            ChoiceRow(listOf("서식", "내가 만든 종이", "받은 종이"), source, true, { it }, true) {
+                source = it
+                editingCover = false
+            }
         }
     }
 }

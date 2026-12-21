@@ -4,7 +4,6 @@ import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material3.*
@@ -134,7 +133,7 @@ internal fun QuickMenu(model: NotesModel) {
             layout(bounds.maxWidth, bounds.maxHeight) {
                 menu.place(left.coerceIn(0, right), top.coerceIn(0, bottom))
             }
-        }.width(width), shape = RoundedCornerShape(36.dp), shadowElevation = 8.dp) {
+        }.width(width).softCard(), shape = MaterialTheme.shapes.medium) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 val brush = settings.brush

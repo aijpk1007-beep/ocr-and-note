@@ -91,6 +91,44 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         }
     }
 
+    // Keep immutable image and PDF references. Cleanup checks for other users.
+    fun copyBook(id: String): String {
+        val source = checkNotNull(load(id))
+        fun fresh() = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val note = source.note.copy(id = fresh(), title = source.note.title.ifBlank { "공책" } + " 복사본",
+            createdAt = now, updatedAt = now)
+        val recordings = dao.recordings(id).associate { it.id to it.copy(id = fresh(), noteId = note.id) }
+        val sheets = source.sheets.map { sheet ->
+            val layers = sheet.layers.associate { it.id to fresh() }
+            val page = sheet.page.copy(id = fresh(), noteId = note.id,
+                retryFrom = sheet.page.retryFrom?.let(layers::get))
+            Sheet(page, sheet.layers.map { it.copy(id = layers.getValue(it.id), pageId = page.id) },
+                sheet.elements.map { it.copy(id = fresh(), layerId = layers.getValue(it.layerId),
+                    recordingId = recordings[it.recordingId]?.id) },
+                sheet.strokes.map { it.copy(id = fresh(), layerId = layers.getValue(it.layerId),
+                    recordingId = recordings[it.recordingId]?.id) })
+        }
+        val copied = mutableListOf<File>()
+        try {
+            for ((old, new) in recordings) {
+                val sourceFile = File(filesDir, recordingPath(old))
+                val destination = File(filesDir, recordingPath(new.id))
+                check(destination.createNewFile())
+                copied += destination
+                sourceFile.inputStream().use { input -> destination.outputStream().use { input.copyTo(it) } }
+            }
+            db.runInTransaction {
+                save(Document(note, sheets))
+                recordings.values.forEach { dao.put(it) }
+            }
+            return note.id
+        } catch (e: Exception) {
+            copied.forEach(File::delete)
+            throw e
+        }
+    }
+
     fun firstSheet(id: String): Sheet? = db.runInTransaction<Sheet?> {
         dao.firstPage(id)?.let(::readSheet)
     }
@@ -335,7 +373,7 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
     fun newSheet(position: Int): Sheet {
         val first = sheets.first().page
         return Sheet(Page(noteId = note.id, position = position, paper = note.paper,
-            width = first.width, height = first.height))
+            width = first.width, height = first.height, paperColor = first.paperColor))
     }
 
     fun insert(index: Int, items: List<Content>): Pair<Document, Int> {

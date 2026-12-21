@@ -66,13 +66,13 @@ interface SearchDao {
 
     @Query("""SELECT s.*, n.title AS title, p.position + 1 AS pageNumber FROM SearchEntry s
         JOIN Note n ON n.id=s.noteId LEFT JOIN Page p ON p.id=s.pageId
-        WHERE s.norm LIKE '%' || :key || '%' ESCAPE '\' AND (:note IS NULL OR s.noteId=:note)
+        WHERE n.trashed=0 AND s.norm LIKE '%' || :key || '%' ESCAPE '\' AND (:note IS NULL OR s.noteId=:note)
         ORDER BY n.updatedAt DESC, s.noteId, p.position, s.y, s.id LIMIT 300""")
     fun byText(key: String, note: String?): List<SearchHit>
 
     @Query("""SELECT s.*, n.title AS title, p.position + 1 AS pageNumber FROM SearchEntry s
         JOIN Note n ON n.id=s.noteId LEFT JOIN Page p ON p.id=s.pageId
-        WHERE s.cho LIKE '%' || :key || '%' ESCAPE '\' AND (:note IS NULL OR s.noteId=:note)
+        WHERE n.trashed=0 AND s.cho LIKE '%' || :key || '%' ESCAPE '\' AND (:note IS NULL OR s.noteId=:note)
         ORDER BY n.updatedAt DESC, s.noteId, p.position, s.y, s.id LIMIT 300""")
     fun byInitials(key: String, note: String?): List<SearchHit>
 

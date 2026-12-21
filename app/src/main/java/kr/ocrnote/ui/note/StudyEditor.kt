@@ -4,7 +4,7 @@ import android.view.MotionEvent
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.activity.compose.BackHandler
@@ -32,7 +32,7 @@ internal data class Area(val page: Page, val region: Region)
 internal data class DropTarget(val page: String, val at: Point)
 
 internal val notebookColors = linkedMapOf(
-    "파랑" to 0xff28559b.toInt(), "주황" to 0xffb5541c.toInt(), "초록" to 0xff2a7050.toInt(),
+    "파랑" to PaperColors.selection.toArgb(), "주황" to 0xffb5541c.toInt(), "초록" to 0xff2a7050.toInt(),
     "보라" to 0xff72548c.toInt(), "분홍" to 0xffa75172.toInt(), "빨강" to 0xffa34141.toInt(),
     "노랑" to 0xff987418.toInt()
 )
@@ -293,7 +293,7 @@ private fun Pane(model: NotesModel, note: Boolean, session: LinkSession, input: 
         }
         val ink = model.ink
         if (ink.panel && session.phone && session.activeNote == note) {
-            BrushPanel(ink, Modifier.align(Alignment.TopCenter).shadow(4.dp)
+            BrushPanel(ink, Modifier.align(Alignment.TopCenter)
                 .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(false) } })
         }
     }

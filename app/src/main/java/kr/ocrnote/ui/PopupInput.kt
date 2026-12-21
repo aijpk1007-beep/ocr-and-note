@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -81,7 +82,8 @@ internal fun popupGuard(close: () -> Unit, input: PanelInput? = null, sheet: Boo
 internal fun GuardedAlert(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null, platformWidth: Boolean = true) {
-    AlertDialog(onDismissRequest, confirmButton, dismissButton = dismissButton, text = text,
+    AlertDialog(onDismissRequest, confirmButton, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        dismissButton = dismissButton, text = text,
         properties = DialogProperties(dismissOnClickOutside = false,
             usePlatformDefaultWidth = platformWidth),
         modifier = Modifier.composed { popupGuard(onDismissRequest) }, title = title)
@@ -89,7 +91,8 @@ internal fun GuardedAlert(onDismissRequest: () -> Unit, title: @Composable () ->
 
 @Composable
 internal fun GuardedMenu(expanded: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    DropdownMenu(expanded, close, properties = PopupProperties(focusable = true, dismissOnClickOutside = false)) {
+    DropdownMenu(expanded, close, containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        properties = PopupProperties(focusable = true, dismissOnClickOutside = false)) {
         val root = LocalView.current.rootView
         val dismiss by rememberUpdatedState(close)
         DisposableEffect(root) {

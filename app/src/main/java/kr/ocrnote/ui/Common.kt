@@ -1,5 +1,13 @@
 package kr.ocrnote.ui
 
+import kr.ocrnote.ui.theme.*
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +38,17 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+internal fun Modifier.softCard(radius: Dp = 16.dp) = drawWithCache {
+    val corner = radius.toPx()
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = softShadow.toArgb()
+        setShadowLayer(8.dp.toPx(), 0f, 2.dp.toPx(), softShadow.toArgb())
+    }
+    onDrawBehind {
+        drawContext.canvas.nativeCanvas.drawRoundRect(0f, 0f, size.width, size.height, corner, corner, paint)
+    }
+}
+
 @Composable
 fun SectionTitle(text: String, lines: Int = Int.MAX_VALUE) =
     Text(text, style = MaterialTheme.typography.titleMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
@@ -48,6 +67,7 @@ fun IconAction(icon: ImageVector, label: String, enabled: Boolean = true, action
 @Composable
 fun AppBar(title: String, back: (() -> Unit)? = null, close: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
+        modifier = Modifier.softCard(0.dp),
         title = { if (title.isNotEmpty()) Text(title) },
         navigationIcon = {
             if (close != null) IconAction(Icons.Default.Close, "닫기", action = close)
@@ -72,12 +92,16 @@ fun RowScope.Tool(icon: ImageVector, label: String, enabled: Boolean = true, act
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer), content = content)
+    Column(modifier.softCard().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer), content = content)
 }
 
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick, modifier.fillMaxWidth().heightIn(min = 52.dp), enabled, shape = MaterialTheme.shapes.medium) {
+    val source = androidx.compose.runtime.remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val fill = if (source.collectIsPressedAsState().value) colors.pressed else colors.primary
+    Button(onClick, modifier.fillMaxWidth().heightIn(min = 52.dp), enabled, interactionSource = source,
+        colors = ButtonDefaults.buttonColors(containerColor = fill), shape = MaterialTheme.shapes.medium) {
         Text(text, style = MaterialTheme.typography.titleMedium)
     }
 }
@@ -85,9 +109,9 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
 @Composable
 fun RowScope.ReviewButton(recall: Recall, days: Int, enabled: Boolean, action: () -> Unit) {
     val background = when (recall) {
-        Recall.FORGOT -> Color(0xFFFFDAD6)
-        Recall.UNSURE -> Color(0xFFFFEDB3)
-        Recall.KNOWN -> Color(0xFFC6EFD6)
+        Recall.FORGOT -> reviewForgot
+        Recall.UNSURE -> reviewUnsure
+        Recall.KNOWN -> reviewKnown
     }
     Button(action, Modifier.weight(1f), enabled, shape = MaterialTheme.shapes.medium,
         colors = ButtonDefaults.buttonColors(containerColor = background, contentColor = PaperColors.ink),
@@ -116,12 +140,13 @@ fun <T> ChoiceRow(options: List<T>, selected: T, enabled: Boolean, label: (T) ->
             val active = option == selected
             Box(
                 Modifier.heightIn(min = 48.dp).padding(vertical = if (compact) 7.dp else 0.dp).widthIn(min = 48.dp).clip(MaterialTheme.shapes.small)
-                    .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer)
+                    .background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                    .then(if (active) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.small) else Modifier)
                     .selectable(active, enabled, role = androidx.compose.ui.semantics.Role.RadioButton) { select(option) }
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label(option), style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall, color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                Text(label(option), style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.chipText)
             }
         }
     }
@@ -208,13 +233,15 @@ fun ToolIcon(icon: ImageVector, label: String, enabled: Boolean = true, action: 
 }
 
 @Composable
-fun FolderButton(icon: ImageVector, name: String, open: () -> Unit) {
-    Row(Modifier.height(48.dp).padding(vertical = 6.dp).clip(MaterialTheme.shapes.small)
-        .background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = open)
+fun FolderButton(icon: ImageVector, name: String, selected: Boolean = false, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = if (selected) colors.primary else colors.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(vertical = 6.dp).clip(MaterialTheme.shapes.small)
+        .background(if (selected) colors.primaryContainer else colors.surfaceContainer).clickable(onClick = open)
         .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(icon, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Muted(name, lines = 1)
+        Icon(icon, null, Modifier.size(17.dp), tint = tint)
+        Text(name, color = tint, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -225,7 +252,7 @@ fun ToolChoice(icon: ImageVector, label: String, enabled: Boolean, selected: Boo
         .background(if (selected) colors.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)) {
         androidx.compose.runtime.CompositionLocalProvider(
             LocalMinimumInteractiveComponentSize provides 40.dp,
-            LocalContentColor provides if (selected) colors.onPrimaryContainer else LocalContentColor.current,
+            LocalContentColor provides if (selected) colors.primary else LocalContentColor.current,
         ) {
             ToolIcon(icon, label, enabled, action)
         }
@@ -277,5 +304,17 @@ fun RowScope.SelectionAction(icon: ImageVector, label: String, enabled: Boolean 
         Icon(icon, null, Modifier.size(20.dp), tint)
         Text(label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun PaperDot(name: String, color: androidx.compose.ui.graphics.Color, active: Boolean, action: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.CircleShape
+    Box(Modifier.size(48.dp).selectable(active, onClick = action).padding(10.dp)
+        .background(color, shape).border(if (active) 3.dp else 1.dp,
+            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape),
+        contentAlignment = Alignment.Center) {
+        Icon(androidx.compose.material.icons.Icons.Default.Check, name, Modifier.size(16.dp),
+            tint = if (active) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
     }
 }
