@@ -87,6 +87,7 @@ internal fun NoteStore.insertSelection(
     index: Int,
     mode: ImportMode,
     selection: Selection,
+    view: Pair<Float, Float>? = null,
 ): Pair<Document, Int> {
     val path = if (mode == ImportMode.TEXT) null else context.withImportFile { file ->
         file.outputStream().use { check(selection.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -94,11 +95,12 @@ internal fun NoteStore.insertSelection(
     }
     try {
         val items = buildList {
-            if (path != null) add(kr.ocrnote.core.note.Content(path = path, ratio = selection.bitmap.width.toFloat() / selection.bitmap.height))
+            if (path != null) add(kr.ocrnote.core.note.Content(path = path, ratio = selection.bitmap.width.toFloat() / selection.bitmap.height,
+                pixels = selection.bitmap.width))
             selection.texts.forEach { add(kr.ocrnote.core.note.Content(it)) }
         }
         val updated = doc.copy(note = doc.note.copy(updatedAt = System.currentTimeMillis()))
-        return updated.insert(index, items).also { save(it.first) }
+        return updated.insert(index, items, view).also { save(it.first) }
     } catch (e: Exception) {
         path?.let { image(it).delete() }
         throw e

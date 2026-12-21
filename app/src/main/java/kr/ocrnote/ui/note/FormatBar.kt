@@ -69,7 +69,19 @@ internal fun FormatBar(model: NotesModel, request: NotesModel.TextEdit, e: Eleme
         if (start < end) save(format.apply(start, end, change))
         menu = ""
     }
+    // 손글씨로 쓴 글자를 고치기 쉽게 지우기와 줄바꿈 단추를 둔다.
+    fun change(result: TextChange?) {
+        if (result == null) return
+        val cursor = minOf(a, result.cursor)
+        request.value = TextFieldValue(result.text, TextRange(result.cursor))
+        model.edit(e.id) {
+            it.withFormatting(result.text, Formatting.read(it.formatting, it.text.length)
+                .edited(it.text, result.text, cursor, request.typing))
+        }
+    }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        SmallAction("⌫ 지우기", e.text.isNotEmpty()) { change(deleteBackward(e.text, a, b)) }
+        SmallAction("↵ 줄바꿈") { change(insertLineBreak(e.text, a, b)) }
         SmallAction("−") { apply { it.copy(size = (it.size - 1).coerceAtLeast(6)) } }
         SmallAction("${style.size} pt") { menu = "크기" }
         SmallAction("+") { apply { it.copy(size = (it.size + 1).coerceAtMost(144)) } }

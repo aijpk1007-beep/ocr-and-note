@@ -83,4 +83,40 @@ class MarkingTest {
         }
         assertEquals(stroke(InkPoint(3f,4f)), decodeInk(bytes.toByteArray()))
     }
+
+    @Test fun reachPaintsOnlyTheLowerPartOfEachRow() {
+        val ink = stroke(InkPoint(2f,2f), InkPoint(38f,28f))
+        val bands = MarkerReach.entries.map { marks(ink, 8f, MarkerMode.FIT, rows, it) }
+        // 줄 높이 10: 전체 10, 아래 절반 5, 아래 1/3. 모두 줄 아래(10, 30)에 붙는다.
+        for ((reach, result) in MarkerReach.entries.zip(bands)) {
+            assertEquals(2, result.size)
+            assertEquals(10f * reach.fraction, result.first().width, .001f)
+            assertEquals(10f, result.first().points.samples.first().y + result.first().width / 2, .001f)
+            assertEquals(30f, result.last().points.samples.first().y + result.last().width / 2, .001f)
+        }
+        val free = stroke(InkPoint(0f,0f), InkPoint(9f,1f))
+        assertEquals(4f, marks(free, 8f, MarkerMode.FREE, rows, MarkerReach.HALF).single().width)
+        assertEquals(8f, marks(free, 8f, MarkerMode.STRAIGHT, rows, MarkerReach.FULL).single().width)
+    }
+
+    // 칠하는 도중(점이 늘어나는 중간 상태)에도 줄마다 한 칸만 나온다: 같은 줄을 오가며 칠해도 겹친 칸이 없다.
+    @Test fun midStrokePreviewIsOneRectanglePerRow() {
+        val samples = listOf(InkPoint(2f,4f), InkPoint(38f,5f), InkPoint(3f,6f), InkPoint(37f,5f), InkPoint(2f,24f), InkPoint(38f,25f))
+        for (n in 1..samples.size) {
+            val result = marks(stroke(*samples.take(n).toTypedArray()), 8f, MarkerMode.FIT, rows)
+            val tops = result.map { it.points.samples.first().y }
+            assertEquals(tops.distinct().size, tops.size)
+            assertTrue(result.size <= 2)
+        }
+    }
+
+    @Test fun tapesTouchingOnTheSameLineOpenTogether() {
+        val tapes = listOf(TapeBox("a", 0f, 0f, 40f, 12f), TapeBox("b", 44f, 1f, 90f, 13f),
+            TapeBox("c", 94f, 0f, 120f, 12f), TapeBox("far", 200f, 0f, 230f, 12f), TapeBox("below", 0f, 40f, 40f, 52f))
+        assertEquals(setOf("a", "b", "c"), tapeGroup(tapes, "c"))
+        assertEquals(setOf("a", "b", "c"), tapeGroup(tapes, "a"))
+        assertEquals(setOf("far"), tapeGroup(tapes, "far"))
+        assertEquals(setOf("below"), tapeGroup(tapes, "below"))
+        assertEquals(setOf("missing"), tapeGroup(tapes, "missing"))
+    }
 }

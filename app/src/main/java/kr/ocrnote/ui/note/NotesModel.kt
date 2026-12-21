@@ -283,6 +283,8 @@ class NotesModel private constructor(app: Application, private val state: SavedS
 
     var zoom by mutableFloatStateOf(1f)
     var scrollTo by mutableStateOf<Int?>(null)
+    // 지금 화면 가운데가 닿은 쪽 번호와 쪽 안 비율(가로, 세로). 그림을 화면 가운데에 놓는 데 쓴다.
+    internal var viewCenter: Pair<Int, Pair<Float, Float>>? = null
     internal var importing by mutableStateOf<ImportStep?>(null)
     private var importJob: Job? = null
     private var pdf: AndroidPages? = null
@@ -532,7 +534,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
             writes.withLock {
                 val doc = checkNotNull(document)
                 val (next, index) = withContext(Dispatchers.IO) {
-                    store.insertSelection(app, doc, current, mode, selection)
+                    store.insertSelection(app, doc, current, mode, selection, viewCenter?.takeIf { it.first == current }?.second)
                 }
                 saved = next
                 document = next
@@ -1012,7 +1014,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     private fun add(content: Content) {
         val doc = document ?: return
         if (!writable()) return
-        val (inserted, index) = doc.insert(current, listOf(content))
+        val (inserted, index) = doc.insert(current, listOf(content), viewCenter?.takeIf { it.first == current }?.second)
         val stamp = stamp()
         val next = if (stamp == null) inserted else inserted.copy(sheets = inserted.sheets.mapIndexed { i, sheet ->
             if (i != index) sheet else sheet.copy(elements = sheet.elements.dropLast(1) +
@@ -1032,7 +1034,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         if (!writable()) return@perform
         val content = withContext(Dispatchers.IO) {
             val path = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri)).use(store::copyImage)
-            Content(path = path, ratio = imageRatio(store.image(path)))
+            Content(path = path, ratio = imageRatio(store.image(path)), pixels = imagePixels(store.image(path)))
         }
         add(content)
         persist()
