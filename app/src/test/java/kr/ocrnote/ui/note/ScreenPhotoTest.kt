@@ -918,9 +918,8 @@ class ScreenPhotoTest {
     @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
     fun setCornellPhotos() {
         start()
-        val water = 0xFFE3EFFA.toInt()   // 물빛: 앱에 이 종이 색 선택지는 없어 사진용으로만 쓴 값
-        val grass = 0xFFE1F2DA.toInt()   // 풀빛: 앱의 '연초록'
-        var doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.CORNELL, count = 10), water)
+        val cornell = kr.ocrnote.core.note.SetKind.CORNELL
+        var doc = openSet(kr.ocrnote.core.note.SetOptions(cornell, count = 10))
         showPage(pageOf(doc, "toc"))
         setShot("cornell-toc")
         showPage(pageOf(doc, "c1"))
@@ -929,7 +928,7 @@ class ScreenPhotoTest {
         setShot("cornell-back-water")
         ui.runOnIdle { model.close() }
         ui.waitUntil(10000) { ui.waitForIdle(); model.document == null && !model.busy }
-        doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.CORNELL, count = 10), grass)
+        doc = openSet(kr.ocrnote.core.note.SetOptions(cornell, count = 10, cornell = kr.ocrnote.core.note.CornellTheme.GRASS))
         showPage(pageOf(doc, "c1"))
         setShot("cornell-chapter-grass")
     }
@@ -937,7 +936,7 @@ class ScreenPhotoTest {
     @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
     fun setLegalPhotos() {
         start()
-        val doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.LEGAL, count = 6, perSection = 4), 0xFFFFF6DC.toInt())
+        val doc = openSet(kr.ocrnote.core.note.SetOptions(kr.ocrnote.core.note.SetKind.LEGAL, count = 6, perSection = 4))
         showPage(pageOf(doc, "s1"))
         setShot("legal-cream")
     }

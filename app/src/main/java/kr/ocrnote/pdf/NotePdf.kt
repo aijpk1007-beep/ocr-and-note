@@ -136,7 +136,7 @@ private fun PDPageContentStream.setRuling(page: Page, spec: PageSpec, font: () -
             color(argb)
             beginText()
             setFont(face, size)
-            setTextMatrix(Matrix(1f, 0f, 0f, -1f, x - width * align / 2, y))
+            setTextMatrix(Matrix(1f, 0f, 0f, -1f, x - width * (align and 3) / 2, y))
             runCatching { showText(text) }
             endText()
         }))
