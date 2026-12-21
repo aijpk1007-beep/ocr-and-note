@@ -54,8 +54,10 @@ private class SystemImages(file: File) : PdfImages {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class BookRenderer {
-    private val images = object : LruCache<String, Bitmap>(32 shl 20) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    private data class ImageKey(val source: File, val index: Int, val edge: Int)
+
+    private val images = object : LruCache<ImageKey, Bitmap>(32 shl 20) {
+        override fun sizeOf(key: ImageKey, value: Bitmap) = value.byteCount
     }
     private var file: File? = null
     internal var open: (File) -> PdfImages = ::SystemImages
@@ -64,7 +66,7 @@ internal class BookRenderer {
     val textWorker = Dispatchers.IO.limitedParallelism(1)
 
     fun render(source: File, index: Int, edge: Int): Bitmap {
-        val key = "$source/$index/$edge"
+        val key = ImageKey(source, index, edge)
         images.get(key)?.let { return it }
         if (file != source) {
             close()
@@ -72,6 +74,14 @@ internal class BookRenderer {
             file = source
         }
         return checkNotNull(renderer).render(index, edge).also { images.put(key, it) }
+    }
+
+    // 본문이나 이전 열 배치에서 이미 그린 쪽은 단일 PDF 작업 큐를 기다리지 않는다.
+    fun cachedPreview(source: File, index: Int, edge: Int): Bitmap? {
+        val key = images.snapshot().keys
+            .filter { it.source == source && it.index == index && it.edge >= edge }
+            .minByOrNull { it.edge } ?: return null
+        return images.get(key)
     }
 
     fun release() {
@@ -94,12 +104,15 @@ internal fun BoxScope.PdfBackground(page: Page, width: Dp, preview: Boolean, mod
     val initial = if (preview) edge.coerceIn(128, 768) else (edge / model.zoom).toInt().coerceIn(256, 1920)
     var bitmap by remember(page.id) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(page.id) { mutableStateOf(false) }
-    LaunchedEffect(page.id, edge) {
-        suspend fun render(size: Int) = withContext(renderer.worker) {
-            renderer.render(pdfFile(context.filesDir, page.pdfId!!), page.pdfPage!!, size)
-        }
+    LaunchedEffect(page.id, edge, preview) {
         try {
-            if (preview || bitmap == null) bitmap = render(initial)
+            val source = pdfFile(context.filesDir, page.pdfId!!)
+            val index = page.pdfPage!!
+            suspend fun render(size: Int) = withContext(renderer.worker) {
+                renderer.render(source, index, size)
+            }
+            if (preview) bitmap = renderer.cachedPreview(source, index, initial) ?: render(initial)
+            else if (bitmap == null) bitmap = render(initial)
             if (!preview) {
                 delay(220)
                 val target = edge.coerceIn(128, 3072)
@@ -188,7 +201,7 @@ internal fun PageBrowser(doc: Document, model: NotesModel, dismiss: () -> Unit) 
         }
     }
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxHeight(.82f).padding(horizontal = 12.dp)) {
+        Column(popupGuard(dismiss, sheet = true).fillMaxHeight(.82f).padding(horizontal = 12.dp)) {
             ChoiceRow(listOf("쪽 미리보기", "목차"), tab, true, { it }) { tab = it }
             if (tab == "쪽 미리보기") {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

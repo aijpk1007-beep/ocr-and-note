@@ -59,7 +59,7 @@ internal fun TagPicker(model: NotesModel, title: String, initial: Set<String>, c
             return
         }
         2 -> {
-            AlertDialog(onDismissRequest = { step = 0 }, title = { SectionTitle("태그 색") }, text = {
+            GuardedAlert(onDismissRequest = { step = 0 }, title = { SectionTitle("태그 색") }, text = {
                 Column {
                     for (line in PaperColors.palette.chunked(4)) Row(Modifier.fillMaxWidth()) {
                         for (c in line) Box(Modifier.weight(1f).heightIn(min = 48.dp).clickable {
@@ -75,7 +75,7 @@ internal fun TagPicker(model: NotesModel, title: String, initial: Set<String>, c
             return
         }
     }
-    AlertDialog(onDismissRequest = cancel, title = { SectionTitle(title) }, text = {
+    GuardedAlert(onDismissRequest = cancel, title = { SectionTitle(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Muted("태그를 여러 개 고를 수 있습니다.")
             for (tag in tags) {
@@ -164,7 +164,7 @@ internal fun ExcerptShelf(model: NotesModel, back: () -> Unit) {
         }
     }
     rows.find { it.excerpt.id == target }?.let { row ->
-        AlertDialog(onDismissRequest = { target = null }, title = { SectionTitle("발췌", 1) }, text = {
+        GuardedAlert(onDismissRequest = { target = null }, title = { SectionTitle("발췌", 1) }, text = {
             Column {
                 if (!row.alive) Muted("원본 없음 — 원래 공책이나 쪽이 지워졌습니다.")
                 ReviewChoice(model, row.excerpt.id) { target = null }

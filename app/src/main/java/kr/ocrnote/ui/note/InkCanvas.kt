@@ -383,7 +383,8 @@ internal class PageInk {
                             continue
                         }
                         val start = pen ?: event.changes.singleOrNull()?.takeIf {
-                            it.type == PointerType.Touch && !it.isConsumed
+                            it.type == PointerType.Touch && !it.isConsumed &&
+                                !(guard.rejectFinger && (model.selected != null || model.picked != null || model.ink.shapeMenu))
                         }
                         if (start != null && start.changedToDownIgnoreConsumed()) {
                             writing = start.id

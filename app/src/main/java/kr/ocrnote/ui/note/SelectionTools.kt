@@ -117,7 +117,7 @@ internal fun SelectionTools(model: NotesModel, modifier: Modifier) {
                     SelectionAction(Icons.Default.Delete, "삭제") { deleting = true }
                     SelectionAction(Icons.Default.MoreHoriz, "더보기") { more = true }
                     Box {
-                        DropdownMenu(more, { more = false }) {
+                        GuardedMenu(more, { more = false }) {
                             DropdownMenuItem({ Text("붙여넣기") }, {
                                 more = false
                                 model.paste()
@@ -187,7 +187,7 @@ internal fun ElementTools(model: NotesModel, sheet: Sheet, e: Element, modifier:
             SelectionAction(Icons.Default.Delete, "삭제") { model.replaceElement(sheet.page.id, e, null) }
             SelectionAction(Icons.Default.MoreHoriz, "더보기") { more = true }
             Box {
-                DropdownMenu(more, { more = false }) {
+                GuardedMenu(more, { more = false }) {
                     DropdownMenuItem({ Text("발췌") }, {
                         more = false
                         model.startExcerpt(sheet.page.id, Picked(elements = listOf(e)))
@@ -244,7 +244,7 @@ internal fun ShapeMenu(model: NotesModel, sheet: Sheet, modifier: Modifier) {
                 }
                 SelectionAction(Icons.Default.MoreHoriz, "더보기") { more = true }
                 Box {
-                    DropdownMenu(more, { more = false }) {
+                    GuardedMenu(more, { more = false }) {
                         DropdownMenuItem({ Text("앞으로") }, {
                             more = false
                             replace(line.copy(z = sheet.nextZ()))

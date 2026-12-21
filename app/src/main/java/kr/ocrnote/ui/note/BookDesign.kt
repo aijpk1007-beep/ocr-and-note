@@ -236,7 +236,7 @@ internal fun BookTags(model: NotesModel, initial: String, close: () -> Unit, sav
     var adding by rememberSaveable { mutableStateOf(false) }
     val names = selected.lines().filter(String::isNotBlank)
     val color = MaterialTheme.colorScheme.primary.toArgb()
-    AlertDialog(onDismissRequest = close, title = { SectionTitle("태그") }, text = {
+    GuardedAlert(onDismissRequest = close, title = { SectionTitle("태그") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SmallAction("+ 새 태그") { adding = true }
             (tags.map { it.name } + names).distinct().forEach { name ->
@@ -378,7 +378,7 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
                             var languages by remember { mutableStateOf(false) }
                             Box {
                                 SmallAction("손글씨 인식 · $language ▾") { languages = true }
-                                DropdownMenu(languages, { languages = false }) {
+                                GuardedMenu(languages, { languages = false }) {
                                     listOf("한국어", "영어", "일본어", "중국어").forEach {
                                         DropdownMenuItem({ Text(it) }, { language = it; languages = false })
                                     }

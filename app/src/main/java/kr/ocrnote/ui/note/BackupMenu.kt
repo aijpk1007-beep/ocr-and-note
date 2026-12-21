@@ -159,7 +159,7 @@ internal fun BackupMenu(model: NotesModel, books: List<Note>): () -> Unit {
         fun cancel() {
             if (page == BackupPage.BUSY) state.job?.cancel() else state.close()
         }
-        AlertDialog(onDismissRequest = ::cancel, title = { SectionTitle(page.label) },
+        GuardedAlert(onDismissRequest = ::cancel, title = { SectionTitle(page.label) },
             dismissButton = { SmallAction(if (page in listOf(BackupPage.DONE, BackupPage.ERROR)) "닫기" else "취소", action = ::cancel) },
             confirmButton = {}, text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {

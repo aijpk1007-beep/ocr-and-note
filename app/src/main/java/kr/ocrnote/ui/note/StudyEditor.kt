@@ -292,7 +292,7 @@ private fun Pane(model: NotesModel, note: Boolean, session: LinkSession, input: 
             Box(Modifier.padding(end=margin)) { key(doc.note.id) { Pages(doc, model) { PanelShield(model.ink, input) } } }
         }
         val ink = model.ink
-        if (ink.panel && session.activeNote == note) {
+        if (ink.panel && session.phone && session.activeNote == note) {
             BrushPanel(ink, Modifier.align(Alignment.TopCenter)
                 .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(false) } })
         }
@@ -363,10 +363,10 @@ private fun BoxScope.PanelShield(ink: InkSettings, input: PanelInput) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val penDown = event.changes.any { it.isPen() && it.changedToDownIgnoreConsumed() }
                     val fingerTap = event.changes.singleOrNull()?.let {
-                        it.type == PointerType.Touch && it.changedToUp() && !input.rejectFinger
+                        it.type == PointerType.Touch && it.changedToUp()
                     } == true
                     event.changes.forEach { it.consume() }
-                    if (penDown || fingerTap) ink.closePanel()
+                    if (outsideDismiss(penDown, fingerTap && !ink.finger, input)) ink.closePanel()
                 }
             }
         })

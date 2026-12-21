@@ -93,7 +93,7 @@ internal fun FormatBar(model: NotesModel, request: NotesModel.TextEdit, e: Eleme
     if (menu == "크기") {
         var size by remember { mutableStateOf(style.size.toString()) }
         val number = size.toIntOrNull()?.takeIf { it in 6..144 }
-        AlertDialog(onDismissRequest = { menu = "" }, title = { SectionTitle("글자 크기 (6~144 pt)") },
+        GuardedAlert(onDismissRequest = { menu = "" }, title = { SectionTitle("글자 크기 (6~144 pt)") },
             text = { EditField(size, "크기", true, singleLine = true) { size = it } },
             confirmButton = { SmallAction("적용", number != null) { apply { it.copy(size = number!!) } } },
             dismissButton = { SmallAction("취소") { menu = "" } })

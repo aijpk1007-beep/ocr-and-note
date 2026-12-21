@@ -1,13 +1,9 @@
 package kr.ocrnote.ui.note
 
-import android.view.MotionEvent
-import android.view.Window
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import kr.ocrnote.core.note.InkPoint
 import kr.ocrnote.core.note.InkPoints
 import kr.ocrnote.data.Stroke
@@ -16,6 +12,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.scale
 import kr.ocrnote.core.note.LineStyle
 import kr.ocrnote.core.note.Nib
+import kr.ocrnote.core.note.PenAction
 import kr.ocrnote.core.note.MarkerMode
 
 import androidx.compose.foundation.*
@@ -39,12 +36,20 @@ import kr.ocrnote.ui.*
 import kotlin.math.roundToInt
 
 // 가로 막대와 더보기가 같은 도구의 상태와 동작을 공유한다.
-internal class ToolStrip(val slots: Int = Int.MAX_VALUE, val dismiss: (() -> Unit)? = null) {
+internal class ToolStrip(val ink: InkSettings, val slots: Int = Int.MAX_VALUE, val dismiss: (() -> Unit)? = null) {
     @Composable
     fun Item(index: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
              enabled: Boolean, selected: Boolean = false, action: () -> Unit) {
         if (dismiss == null) {
-            if (index < slots) ToolChoice(icon, label, enabled, selected, action)
+            if (index < slots) {
+                var bounds by remember { mutableStateOf(Rect.Zero) }
+                Box(Modifier.onGloballyPositioned { bounds = it.boundsInRoot() }) {
+                    ToolChoice(icon, label, enabled, selected) {
+                        ink.anchor = bounds
+                        action()
+                    }
+                }
+            }
         } else if (index >= slots) {
             DropdownMenuItem({ Text(label) }, { dismiss(); action() },
                 leadingIcon = { Icon(icon, null) }, enabled = enabled)
@@ -225,6 +230,15 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                     }
                 }
             }
+            var buttons by remember { mutableStateOf(false) }
+            SmallAction("S펜 버튼") { buttons = !buttons }
+            if (buttons) {
+                Muted("한 번 누르기")
+                ChoiceRow(PenAction.entries, settings.singlePress, true, { it.label }, true) { settings.buttonAction(false, it) }
+                Muted("길게 누르기 (0.5초)")
+                ChoiceRow(PenAction.entries, settings.longPress, true, { it.label }, true) { settings.buttonAction(true, it) }
+                Muted("설정 → 유용한 기능 → S펜 → 에어 커맨드에서 펜 버튼으로 열기를 끄세요")
+            }
         }
     }
 }
@@ -245,48 +259,10 @@ internal fun LayerPanel(sheet: Sheet, model: NotesModel, input: PanelInput, clos
         delete = false
         model.layers(sheet.removeLayer(current.id, merge = false))
     }
-    var bounds by remember { mutableStateOf(Rect.Zero) }
     ModalBottomSheet(onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        // The sheet's scrim receives input in a separate dialog window.
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(window, input) {
-            val original = window?.callback
-            if (window == null || original == null) return@DisposableEffect onDispose {}
-            val filter = object : Window.Callback by original {
-                private var outside = false
-
-                override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-                    input.observe(event)
-                    return original.dispatchGenericMotionEvent(event)
-                }
-
-                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                    input.observe(event)
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        outside = Offset(event.x, event.y) !in bounds
-                    }
-                    if (outside) {
-                        val action = event.actionMasked
-                        val tool = event.getToolType(event.actionIndex)
-                        val penDown = (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) &&
-                            (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)
-                        if (penDown || (action == MotionEvent.ACTION_UP &&
-                                tool == MotionEvent.TOOL_TYPE_FINGER && !input.rejectFinger)) close()
-                        return true
-                    }
-                    return original.dispatchTouchEvent(event)
-                }
-            }
-            window.callback = filter
-            onDispose {
-                if (window.callback === filter) window.callback = original
-                input.resetProximity()
-            }
-        }
-        Column(Modifier.fillMaxWidth().onGloballyPositioned {
-            bounds = (it.parentLayoutCoordinates ?: it).boundsInWindow()
-        }.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        val guard = popupGuard(close, input.takeUnless { model.ink.finger }, sheet = true)
+        Column(Modifier.fillMaxWidth().then(guard).padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { SectionTitle("${sheet.page.position + 1}쪽의 층") }
                 IconAction(Icons.Default.Add, "층 추가") {

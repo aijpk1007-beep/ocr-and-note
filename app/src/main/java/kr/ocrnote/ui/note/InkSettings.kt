@@ -46,6 +46,18 @@ private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
 
 internal class InkSettings(context: Context) {
     private val prefs = context.getSharedPreferences("ink", Context.MODE_PRIVATE)
+    private fun action(key: String, default: PenAction) =
+        PenAction.entries.find { it.name == prefs.getString(key, null) } ?: default
+    var singlePress by mutableStateOf(action("singlePress", PenAction.ERASE))
+        private set
+    var longPress by mutableStateOf(action("longPress", PenAction.MENU))
+        private set
+
+    fun buttonAction(long: Boolean, action: PenAction) {
+        if (long) longPress = action else singlePress = action
+        prefs.edit { putString(if (long) "longPress" else "singlePress", action.name) }
+    }
+
     var bar by mutableStateOf(BarPosition(
         Dock.entries.firstOrNull { it.name == prefs.getString("dock", null) } ?: Dock.TOP,
         prefs.getFloat("x", 0f), prefs.getFloat("y", 0f)))
@@ -79,6 +91,7 @@ internal class InkSettings(context: Context) {
         private set
     val radius get() = listOf(5f, 12f, 24f)[eraserSize]
     var erasing by mutableStateOf(false)
+    var anchor by mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
     var panel by mutableStateOf(false)
     var shapePanel by mutableStateOf(false)
     var selectionOption by mutableStateOf<SelectionOption?>(null)

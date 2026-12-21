@@ -241,14 +241,14 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             val slots = if (compact) ((maxWidth - 72.dp) / 40.dp).toInt().coerceIn(0, 7) else Int.MAX_VALUE
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 BarHandle(root.ink, vertical = false)
-                with(ToolStrip(slots)) {
+                with(ToolStrip(ink, slots)) {
                     InkTools(model, enabled)
                     extra()
                 }
                 if (compact) Box {
                     ToolChoice(Icons.Default.MoreHoriz, "도구 더보기", true) { overflow = true }
-                    DropdownMenu(overflow, { overflow = false }) {
-                        with(ToolStrip(slots) { overflow = false }) {
+                    GuardedMenu(overflow, { overflow = false }) {
+                        with(ToolStrip(ink, slots) { overflow = false }) {
                             InkTools(model, enabled)
                             extra()
                         }
@@ -273,7 +273,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
         Muted(if (model.isSaved) "저장됨" else "저장 중")
         Box {
             ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
-            DropdownMenu(more, { more = false }) {
+            GuardedMenu(more, { more = false }) {
                 if (page.retryFrom == null) DropdownMenuItem({ Text("다시 풀기") }, {
                     more = false
                     practice = "retry"
@@ -343,11 +343,11 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
         model.recordingError?.let { Muted(it) }
         if (model.player.open) PlaybackBar(model)
         if (model.finder.open) NoteFindBar(model, doc.note.id)
-        if (model.ink.shapePanel) ShapeTools(model.ink)
+        if (model.ink.shapePanel && androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600) ShapeTools(model.ink)
     }, horizontal = { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { tools() } },
         verticalTools = {
             BarHandle(root.ink, vertical = true)
-            with(ToolStrip()) {
+            with(ToolStrip(ink)) {
                 InkTools(model, enabled)
                 extra()
             }

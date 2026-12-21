@@ -3,7 +3,6 @@ package kr.ocrnote.ui.note
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Gesture
@@ -11,11 +10,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.*
-import kr.ocrnote.core.note.Nib
+import kr.ocrnote.core.note.*
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import kr.ocrnote.data.InkTool
 import kr.ocrnote.ui.*
 import kotlin.math.roundToInt
@@ -24,21 +25,46 @@ internal val LocalHover = staticCompositionLocalOf<HoverButton?> { null }
 
 // BUTTON_PRESS can arrive without a HOVER_MOVE on a stationary pen.
 internal class HoverButton {
-    var open: ((Offset) -> Unit)? = null
-    private var hovering = false
-    private var held = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var button = PenButton()
+    private var point = Offset.Zero
+    private var touching = false
+    var shortcut: ((PenPress, Offset) -> Unit)? = null
+        set(value) {
+            reset()
+            field = value
+        }
+    private val timer = Runnable {
+        button.tick(SystemClock.uptimeMillis())?.let { shortcut?.invoke(it, point) }
+    }
+
+    private fun reset() {
+        handler.removeCallbacks(timer)
+        button = PenButton()
+        touching = false
+    }
 
     fun observe(event: MotionEvent) {
+        if (shortcut == null) return
         val i = event.actionIndex
         if (event.getToolType(i) != MotionEvent.TOOL_TYPE_STYLUS) return
         val down = event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0
-        when (event.actionMasked) {
-            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> hovering = true
-            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> Unit
-            else -> hovering = false
+        val action = event.actionMasked
+        when (action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> touching = true
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                // Leaving range after a click must not discard its pending single action.
+                if (down || touching) reset()
+                return
+            }
+            MotionEvent.ACTION_CANCEL -> return reset()
         }
-        if (hovering && down && !held) open?.invoke(Offset(event.getX(i), event.getY(i)))
-        held = down
+        val up = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
+        point = Offset(event.getX(i), event.getY(i))
+        handler.removeCallbacks(timer)
+        button.update(event.eventTime, down, touching || up)?.let { shortcut?.invoke(it, point) }
+        if (up) touching = false
+        button.deadline?.let { handler.postAtTime(timer, it) }
     }
 }
 
@@ -50,8 +76,27 @@ internal fun QuickMenu(model: NotesModel) {
     var anchor by remember(model) { mutableStateOf<Offset?>(null) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     DisposableEffect(model, button) {
-        button.open = { if (!model.busy) anchor = it - origin }
-        onDispose { button.open = null }
+        button.shortcut = { press, point ->
+            val action = when (press) {
+                PenPress.SINGLE -> settings.singlePress
+                PenPress.LONG -> settings.longPress
+                PenPress.DOUBLE -> PenAction.MENU
+            }
+            if (!model.busy && action != PenAction.NONE) {
+                settings.exitSpecial()
+                focus.clearFocus()
+                model.clearSelection()
+                anchor = null
+                when (action) {
+                    PenAction.MENU -> anchor = point - origin
+                    PenAction.ERASE -> settings.erasing = !settings.erasing
+                    PenAction.LASSO -> { settings.erasing = false; settings.lasso = true }
+                    PenAction.MARK -> { settings.choose(InkTool.HIGHLIGHTER); settings.panel = false }
+                    PenAction.NONE -> Unit
+                }
+            }
+        }
+        onDispose { button.shortcut = null }
     }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
         val point = anchor ?: return@BoxWithConstraints
@@ -66,7 +111,7 @@ internal fun QuickMenu(model: NotesModel) {
             dismiss()
         }
         BackHandler { dismiss() }
-        Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
+        Box(Modifier.matchParentSize().penOutside { dismiss() })
         val width = minOf(maxWidth, 328.dp)
         Surface(Modifier.layout { measurable, bounds ->
             val menu = measurable.measure(bounds)
