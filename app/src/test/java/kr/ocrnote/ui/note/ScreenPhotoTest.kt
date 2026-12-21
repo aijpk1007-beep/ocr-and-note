@@ -1,6 +1,10 @@
 package kr.ocrnote.ui.note
 
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.fillMaxSize
+import kr.ocrnote.core.note.Formatting
+import kr.ocrnote.core.note.Face
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Color
@@ -893,6 +897,51 @@ class ScreenPhotoTest {
         ui.runOnIdle { check(ink.brush.nib == Nib.BALL && !ink.panel) }
     }
 
+    private val rendered = mutableStateOf<Bitmap?>(null)
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    fun richText() {
+        start()
+        val note = Note(title = "과학 노트", paper = Paper.BLANK)
+        val sheet = note.sheet(0)
+        val text = "물의 순환\n태양열로 물이 증발합니다.\n수증기가 모여 구름이 됩니다.\n비가 되어 땅으로 돌아옵니다."
+        val format = Formatting(fill = 0xfff5f9ff.toInt(), border = 0xff4567aa.toInt())
+            .apply(0, 6) { it.copy(size = 36, face = Face.MYEONGJO, align = 1, ink = 0xff224488.toInt()) }
+            .apply(6, 9) { it.copy(highlight = Color.YELLOW, underline = true) }
+            .apply(14, 16) { it.copy(ink = Color.RED, italic = true) }
+            .apply(text.lastIndexOf('\n') + 1, text.length) { it.copy(face = Face.PEN, size = 29) }
+        val box = Element(layerId = sheet.activeId, z = 0, type = BlockType.TEXT,
+            x = 50f, y = 65f, w = 480f, h = 160f).withFormatting(text, format)
+        ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet.copy(elements = listOf(box))))) }
+        ui.waitUntil(10000) { ui.onAllNodesWithText("물의 순환", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.runOnIdle {
+            model.selected = box.id
+            model.editing = NotesModel.TextEdit(box.id)
+        }
+        val field = ui.onNode(isFocused() and hasSetTextAction())
+        field.performTextInputSelection(androidx.compose.ui.text.TextRange(0, 5))
+        ui.onNodeWithText("굵게").performClick()
+        photos("022-bar", "굵게")
+        val result = ui.runOnIdle {
+            model.editing = null
+            model.selected = null
+            model.document!!.sheets.single()
+        }
+        val saved = Formatting.read(result.elements.single().formatting, text.length)
+        check(saved.at(0).bold && !saved.at(5).bold)
+        photos("022-text", "1/1")
+        val bytes = java.io.ByteArrayOutputStream()
+        kr.ocrnote.pdf.writeNotePdf(host.context, listOf(result), kr.ocrnote.pdf.PdfOptions(), { error("image") }, bytes)
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes.toByteArray()).use { pdf ->
+            check(pdf.getPage(0).resources.fontNames.count() == 3)
+            check(com.tom_roush.pdfbox.text.PDFTextStripper().getText(pdf).contains("물의 순환"))
+            val page = com.tom_roush.pdfbox.rendering.PDFRenderer(pdf).renderImage(0, 2f)
+            ui.runOnIdle { rendered.value = page }
+            photos("022-pdf", "PDF")
+        }
+    }
+
     private fun start() {
         val app = RuntimeEnvironment.getApplication()
         // Robolectric은 테스트 메서드마다 새 임시 폴더에 앱 데이터를 만든다.
@@ -918,7 +967,14 @@ class ScreenPhotoTest {
                 androidx.compose.runtime.CompositionLocalProvider(
                     androidx.compose.ui.platform.LocalConfiguration provides screen, LocalFrontBuffer provides false, LocalHover provides hoverButton
                 ) {
-                    Surface { NotesScreen(model) }
+                    Surface {
+                        val image = rendered.value
+                        if (image == null) NotesScreen(model)
+                        else androidx.compose.foundation.layout.Column {
+                            kr.ocrnote.ui.SectionTitle("PDF")
+                            androidx.compose.foundation.Image(image.asImageBitmap(), "PDF", androidx.compose.ui.Modifier.fillMaxSize())
+                        }
+                    }
                 }
             }
         }

@@ -46,8 +46,8 @@ internal fun Sheet.replacePicked(source: Picked, target: Picked): Sheet {
     val current = elements.associateBy { it.id }
     val restored = target.elements.map { old ->
         val latest = current[old.id]
-        if (latest == null || latest.text == old.text) old else old.copy(text = latest.text,
-            h = textHeight(latest.text, old.w / old.textScale) * old.textScale)
+        if (latest == null || latest.text == old.text && latest.formatting == old.formatting) old
+        else old.withFormatting(latest.text, Formatting.read(latest.formatting, latest.text.length))
     }
     return copy(
         elements = (elements.filterNot { it.id in source.ids } + restored).sortedBy { it.z },

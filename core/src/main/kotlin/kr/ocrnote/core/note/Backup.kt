@@ -5,7 +5,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.*
 
-data class BackupInfo(val date: Long, val count: Int, val version: Int = 3)
+data class BackupInfo(val date: Long, val count: Int, val version: Int = 4)
 
 class BackupIds(private val occupied: (String, String) -> Boolean) {
     private val changes = mutableMapOf<Pair<String, String>, String>()
@@ -43,7 +43,7 @@ fun ZipFile.preview(): BackupInfo {
     return verified("format") { stream ->
         val input = DataInputStream(stream)
         val version = input.readInt()
-        require(version in 1..3)
+        require(version in 1..4)
         BackupInfo(input.readLong(), input.readInt(), version).also { require(it.count >= 0) }
     }
 }
@@ -77,6 +77,7 @@ fun BackupInfo.migrationDefaults(table: String): Map<String, Int?> = buildMap {
         "Page" -> putAll(mapOf("rightMargin" to 0, "bottomMargin" to 0, "retryFrom" to null))
         "Layer" -> put("hiddenForRetry", 0)
     }
+    if (version < 4 && table == "Element") put("formatting", null)
     if (version < 3 && (table == "Stroke" || table == "Element")) putAll(mapOf("recordingId" to null, "recordingMs" to 0))
 }
 

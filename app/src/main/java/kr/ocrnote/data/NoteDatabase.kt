@@ -62,6 +62,7 @@ data class Element(
     @Embedded(prefix = "src_") val link: SourceLink? = null,
     val recordingId: String? = null,
     @ColumnInfo(defaultValue = "0") val recordingMs: Long = 0,
+    val formatting: String? = null,
 )
 
 enum class InkTool { PEN, HIGHLIGHTER, SHAPE, TAPE }
@@ -90,6 +91,12 @@ data class Recording(
     val noteId: String, val startedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "0") val durationMs: Long = 0,
 )
+
+object FormattingMigration : androidx.room.migration.Migration(11, 12) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Element ADD COLUMN formatting TEXT")
+    }
+}
 
 object RecordingMigration : androidx.room.migration.Migration(10, 11) {
     override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -189,7 +196,7 @@ interface NoteDao {
 
 @TypeConverters(InkConverter::class)
 @Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class, StudyBundle::class, Member::class,
-    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class, Review::class, ReviewLog::class, Recording::class], version = 11, exportSchema = true)
+    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class, Review::class, ReviewLog::class, Recording::class], version = 12, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
     abstract fun search(): SearchDao

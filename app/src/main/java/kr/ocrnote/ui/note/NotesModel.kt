@@ -249,7 +249,10 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     private var saved by mutableStateOf<Document?>(null)
     val isSaved get() = saved === document
     var current by mutableIntStateOf(0)
-    internal class TextEdit(val id: String, val position: androidx.compose.ui.geometry.Offset? = null)
+    internal class TextEdit(val id: String, val position: androidx.compose.ui.geometry.Offset? = null) {
+        var value by mutableStateOf<androidx.compose.ui.text.input.TextFieldValue?>(null)
+        var typing by mutableStateOf<kr.ocrnote.core.note.Letter?>(null)
+    }
     internal var editing by mutableStateOf<TextEdit?>(null)
     var selected by mutableStateOf<String?>(null)
     internal val views = app.getSharedPreferences("pageViews", 0)
