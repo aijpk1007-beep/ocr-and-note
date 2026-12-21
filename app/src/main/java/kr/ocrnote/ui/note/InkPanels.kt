@@ -38,8 +38,22 @@ import kr.ocrnote.data.Sheet
 import kr.ocrnote.ui.*
 import kotlin.math.roundToInt
 
+// 가로 막대와 더보기가 같은 도구의 상태와 동작을 공유한다.
+internal class ToolStrip(val slots: Int = Int.MAX_VALUE, val dismiss: (() -> Unit)? = null) {
+    @Composable
+    fun Item(index: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+             enabled: Boolean, selected: Boolean = false, action: () -> Unit) {
+        if (dismiss == null) {
+            if (index < slots) ToolChoice(icon, label, enabled, selected, action)
+        } else if (index >= slots) {
+            DropdownMenuItem({ Text(label) }, { dismiss(); action() },
+                leadingIcon = { Icon(icon, null) }, enabled = enabled)
+        }
+    }
+}
+
 @Composable
-internal fun InkTools(model: NotesModel, enabled: Boolean) {
+internal fun ToolStrip.InkTools(model: NotesModel, enabled: Boolean) {
     val settings = model.ink
     val focus = LocalFocusManager.current
     fun select(tool: InkTool?) {
@@ -55,16 +69,16 @@ internal fun InkTools(model: NotesModel, enabled: Boolean) {
         } else settings.choose(tool)
     }
     val drawing = model.selected == null && !settings.erasing && !settings.shapes && !settings.lasso
-    ToolChoice(Icons.Default.Edit, "펜", enabled, drawing && settings.brush.tool == InkTool.PEN) {
+    Item(0, Icons.Default.Edit, "펜", enabled, drawing && settings.brush.tool == InkTool.PEN) {
         select(InkTool.PEN)
     }
-    ToolChoice(Icons.Default.BorderColor, "형광펜", enabled, drawing && settings.brush.tool == InkTool.HIGHLIGHTER) {
+    Item(1, Icons.Default.BorderColor, "형광펜", enabled, drawing && settings.brush.tool == InkTool.HIGHLIGHTER) {
         select(InkTool.HIGHLIGHTER)
     }
-    ToolChoice(EraserIcon, "지우개", enabled, settings.erasing && model.selected == null) {
+    Item(2, EraserIcon, "지우개", enabled, settings.erasing && model.selected == null) {
         select(null)
     }
-    ToolChoice(Icons.Default.Gesture, "올가미", enabled, settings.lasso) {
+    Item(3, Icons.Default.Gesture, "올가미", enabled, settings.lasso) {
         focus.clearFocus()
         model.clearSelection()
         settings.exitSpecial()
@@ -74,10 +88,10 @@ internal fun InkTools(model: NotesModel, enabled: Boolean) {
 }
 
 @Composable
-internal fun ShapeTool(model: NotesModel, enabled: Boolean) {
+internal fun ToolStrip.ShapeTool(model: NotesModel, enabled: Boolean) {
     val settings = model.ink
     val focus = LocalFocusManager.current
-    ToolChoice(Icons.Default.Category, "도형", enabled, settings.shapes) {
+    Item(4, Icons.Default.Category, "도형", enabled, settings.shapes) {
         focus.clearFocus()
         model.clearSelection()
         settings.selectionOption = null
@@ -89,12 +103,12 @@ internal fun ShapeTool(model: NotesModel, enabled: Boolean) {
 }
 
 @Composable
-internal fun Sample(brush: Brush, wide: Boolean = false) {
+internal fun Sample(brush: Brush) {
     val ink = Color(brush.color)
     val paper = if (ink.luminance() > .4f) PaperColors.ink else PaperColors.sheet
-    Box(Modifier.size(if (wide) 68.dp else 34.dp, if (wide) 44.dp else 34.dp)
+    Box(Modifier.size(34.dp)
         .background(paper, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
-        Box(Modifier.width(if (wide) 60.dp else 27.dp).height(brush.width.dp).background(ink, CircleShape))
+        Box(Modifier.width(27.dp).height(brush.width.dp).background(ink, CircleShape))
     }
 }
 
@@ -186,7 +200,6 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                     Colors(settings, settings.recent)
                 }
                 WidthChoices(brush, settings::applyBrush)
-                FineWidth(settings)
                 if (brush.tool != InkTool.TAPE) StyleChoices(settings)
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     Muted("즐겨찾기 펜", Modifier.width(86.dp))
@@ -203,6 +216,7 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                 var details by remember(brush.tool) { mutableStateOf(false) }
                 SmallAction(if (details) "세부 설정 ▴" else "세부 설정 ▾") { details = !details }
                 if (details) {
+                    FineWidth(settings)
                     if (brush.tool != InkTool.TAPE) Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
                     Adjustment("손떨림 보정", brush.smoothing) { settings.applyBrush(brush.copy(smoothing = it)) }
                     if (brush.tool == InkTool.PEN) Row(verticalAlignment = Alignment.CenterVertically) {

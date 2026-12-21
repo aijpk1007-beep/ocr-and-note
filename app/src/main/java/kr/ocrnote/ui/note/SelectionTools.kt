@@ -1,9 +1,15 @@
 package kr.ocrnote.ui.note
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,31 +27,55 @@ import kr.ocrnote.ui.*
 internal fun ShapeTools(settings: InkSettings) {
     Panel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 8.dp)) {
-            StyleChoices(settings)
-            ChoiceRow(ShapeKind.entries, settings.shape, true, {
-                when (it) {
-                    ShapeKind.LINE -> "직선"
-                    ShapeKind.ARROW -> "화살표"
-                    ShapeKind.RECTANGLE -> "사각형"
-                    ShapeKind.OVAL -> "타원"
-                    ShapeKind.TRIANGLE -> "삼각형"
-                    ShapeKind.STAR -> "별"
-                    ShapeKind.POLYGON -> "정다각형"
-                    ShapeKind.ROUND -> "둥근 사각형"
-                    ShapeKind.HEART -> "하트"
-                    ShapeKind.BUBBLE -> "말풍선"
-                    ShapeKind.CLOUD -> "구름"
-                    ShapeKind.CYLINDER -> "원기둥"
-                    ShapeKind.CUBE -> "정육면체"
-                    ShapeKind.GRID -> "격자"
-                    ShapeKind.CHECK -> "체크"
-                    ShapeKind.CROSS -> "X 표시"
+            val tint = MaterialTheme.colorScheme.onSurface
+            FlowRow(maxItemsInEachRow = 8) {
+                ShapeKind.entries.forEach { kind ->
+                    val label = when (kind) {
+                        ShapeKind.LINE -> "직선"
+                        ShapeKind.ARROW -> "화살표"
+                        ShapeKind.RECTANGLE -> "사각형"
+                        ShapeKind.OVAL -> "타원"
+                        ShapeKind.TRIANGLE -> "삼각형"
+                        ShapeKind.STAR -> "별"
+                        ShapeKind.POLYGON -> "정다각형"
+                        ShapeKind.ROUND -> "둥근 사각형"
+                        ShapeKind.HEART -> "하트"
+                        ShapeKind.BUBBLE -> "말풍선"
+                        ShapeKind.CLOUD -> "구름"
+                        ShapeKind.CYLINDER -> "원기둥"
+                        ShapeKind.CUBE -> "정육면체"
+                        ShapeKind.GRID -> "격자"
+                        ShapeKind.CHECK -> "체크"
+                        ShapeKind.CROSS -> "X 표시"
+                    }
+                    val icon = remember(kind) {
+                        Path().apply {
+                            shapePoints(kind, InkPoint(0f, 0f), InkPoint(24f, 24f)).contours().forEach { path ->
+                                moveTo(path.first().x, path.first().y)
+                                for (i in 1 until path.size) lineTo(path[i].x, path[i].y)
+                            }
+                        }
+                    }
+                    SampleChoice(label, settings.shape == kind, {
+                        settings.shape = kind
+                        settings.vertices = 5
+                    }) {
+                        Canvas(Modifier.size(24.dp)) {
+                            scale(density, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                                drawPath(icon, tint, style = Stroke(width = 1.7f))
+                            }
+                        }
+                    }
                 }
-            }, compact = true) { settings.shape = it; settings.vertices = 5 }
+            }
             if (settings.shape == ShapeKind.STAR || settings.shape == ShapeKind.POLYGON) {
                 val star = settings.shape == ShapeKind.STAR
-                ChoiceRow((if (star) 4..12 else 3..8).toList(), settings.vertices, true,
-                    { if (star) "별 ${it}개 꼭짓점" else "정${it}각형" }, compact = true) { settings.vertices = it }
+                val range = if (star) 4..12 else 3..8
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ToolIcon(Icons.Default.Remove, "꼭짓점 줄이기", settings.vertices > range.first) { settings.vertices-- }
+                    Muted(if (star) "별 ${settings.vertices}개 꼭짓점" else "정${settings.vertices}각형")
+                    ToolIcon(Icons.Default.Add, "꼭짓점 늘리기", settings.vertices < range.last) { settings.vertices++ }
+                }
             }
             if (settings.shape == ShapeKind.RECTANGLE || settings.shape == ShapeKind.OVAL) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -53,6 +83,7 @@ internal fun ShapeTools(settings: InkSettings) {
                     Muted(if (settings.shape == ShapeKind.OVAL) "비율 고정 · 정원" else "비율 고정 · 정사각형")
                 }
             }
+            StyleChoices(settings)
         }
     }
 }
@@ -181,38 +212,53 @@ internal fun ElementTools(model: NotesModel, sheet: Sheet, e: Element, modifier:
 }
 
 @Composable
-internal fun ShapeMenu(model: NotesModel, sheet: Sheet) {
+internal fun ShapeMenu(model: NotesModel, sheet: Sheet, modifier: Modifier) {
     val settings = model.ink
     val line = sheet.strokes.find { it.id == settings.shapeId && it.layerId == sheet.activeId } ?: return
     val points = line.points.editable()
     val figure = points.figure ?: return
-    var option by remember(line.id) { mutableStateOf("선 색") }
+    var option by remember(line.id) { mutableStateOf("") }
     fun replace(next: kr.ocrnote.data.Stroke) {
         if (next != line) model.commitInk(sheet.page.id,sheet.activeId,listOf(line),listOf(next))
     }
     fun fill(argb: Int) = replace(line.copy(points = points.copy(figure = figure.copy(fill = argb))))
-    Panel(Modifier.fillMaxWidth()) {
-        Column {
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                ToolIcon(Icons.Default.Close, "도형 메뉴 닫기") { settings.shapeMenu = false }
-                for (label in listOfNotNull("선 색", "채우기".takeIf { points.closedShape },
-                    "화살촉".takeIf { figure.kind == ShapeKind.ARROW }, "선 굵기", "선 모양")) {
-                    SmallAction(label) { option = label }
-                }
-                SmallAction("복제") {
+    var more by remember(line.id) { mutableStateOf(false) }
+    fun toggle(label: String) { option = if (option == label) "" else label }
+    Panel(modifier) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SelectionAction(Icons.Default.Palette, "선 색") { toggle("선 색") }
+                if (points.closedShape) SelectionAction(Icons.Default.FormatColorFill, "채우기") { toggle("채우기") }
+                if (figure.kind == ShapeKind.ARROW) SelectionAction(Icons.AutoMirrored.Filled.ArrowForward, "화살촉") { toggle("화살촉") }
+                SelectionAction(Icons.Default.LineWeight, "굵기") { toggle("선 굵기") }
+                SelectionAction(Icons.Default.LineStyle, "선 모양") { toggle("선 모양") }
+                SelectionAction(Icons.Default.ContentCopy, "복제") {
                     val shift = inkBounds(points.samples).paste(sheet.page.width,sheet.page.height)
                     val copy = line.copy(id = java.util.UUID.randomUUID().toString(),z = sheet.nextZ(),points = shift.apply(points))
                     model.commitInk(sheet.page.id,sheet.activeId,emptyList(),listOf(copy))
                     settings.shapeId = copy.id
                 }
-                SmallAction("삭제") {
+                SelectionAction(Icons.Default.Delete, "삭제") {
                     model.commitInk(sheet.page.id,sheet.activeId,listOf(line),emptyList())
                     model.clearSelection()
                 }
-                SmallAction("앞으로") { replace(line.copy(z = sheet.nextZ())) }
-                SmallAction("뒤로") {
-                    val back = minOf(sheet.strokes.minOf { it.z },sheet.elements.minOfOrNull { it.z } ?: 0)
-                    replace(line.copy(z = back - 1))
+                SelectionAction(Icons.Default.MoreHoriz, "더보기") { more = true }
+                Box {
+                    DropdownMenu(more, { more = false }) {
+                        DropdownMenuItem({ Text("앞으로") }, {
+                            more = false
+                            replace(line.copy(z = sheet.nextZ()))
+                        })
+                        DropdownMenuItem({ Text("뒤로") }, {
+                            more = false
+                            val back = minOf(sheet.strokes.minOf { it.z }, sheet.elements.minOfOrNull { it.z } ?: 0)
+                            replace(line.copy(z = back - 1))
+                        })
+                        DropdownMenuItem({ Text("도형 메뉴 닫기") }, {
+                            more = false
+                            settings.shapeMenu = false
+                        })
+                    }
                 }
             }
             when (option) {

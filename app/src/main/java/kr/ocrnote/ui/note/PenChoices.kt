@@ -85,7 +85,6 @@ internal fun FineWidth(settings: InkSettings) {
     val brush = settings.brush
     Row(verticalAlignment = Alignment.CenterVertically) {
         Muted("굵기 ${brush.width}", Modifier.width(82.dp))
-        Sample(brush, wide = true)
         Slider(brush.width * 10, { value ->
             val units = value.roundToInt()
             val preset = brush.widths.indexOf(units / 10f)
