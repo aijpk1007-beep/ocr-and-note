@@ -43,6 +43,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.graphics.PathEffect
 import kotlin.math.hypot
+import kr.ocrnote.core.note.DIM_ALPHA
+
+// 획을 누를 때 손가락 굵기를 감안한 여유(쪽 좌표).
+private const val TAP_SLOP = 14f
 
 // A single fill keeps a marker translucent even where its round segments overlap.
 internal class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color: Int) {
@@ -223,9 +227,11 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             val parts = if (stroke.tool == InkTool.HIGHLIGHTER || stroke.tool == InkTool.TAPE)
                 marks(ink, if (underline) brush.width / 8 else brush.width, brush.mode, rows)
             else listOf(Mark(ink, stroke.width))
+            val stamp = model.stamp(samples.map { it.dt })
             val added = parts.mapIndexed { index, mark ->
                 Stroke(layerId = stroke.layerId, z = stroke.z + index, color = stroke.color,
-                    tool = if (underline) InkTool.PEN else stroke.tool, width = mark.width, points = mark.points)
+                    tool = if (underline) InkTool.PEN else stroke.tool, width = mark.width, points = mark.points,
+                    recordingId = stamp?.recordingId, recordingMs = stamp?.ms ?: 0)
             }
             model.commitInk(sheet.page.id, sheet.activeId, emptyList(), added)
             pen?.handoff(added, samples.last())
@@ -344,7 +350,7 @@ internal class PageInk {
                             if (sheet != null && !model.busy && model.importing == null) {
                                 val erase = model.ink.erasing || start.type == PointerType.Eraser || sideButton
                                 val point = InkPoint(transform.points(start.position.x), transform.points(start.position.y))
-                                val draw = pen != null || model.ink.finger || model.ink.lasso || model.ink.shapes
+                                val draw = pen != null || (model.ink.finger && !model.player.open) || model.ink.lasso || model.ink.shapes
                                 if (!model.ink.lasso && !model.ink.shapes && !sideButton && start.type != PointerType.Eraser) {
                                     val visible = sheet.layers.filter { it.visible && (sheet.page.retryFrom == null || it.id == sheet.activeId) }
                                     val selected = sheet.elements.find { e ->
@@ -390,6 +396,18 @@ internal class PageInk {
                             action.track(change.position)
                             val target = action.target
                             val tape = action.tape
+                            val sheetNow = model.document?.sheets?.find { it.page.id == pageId }
+                            if (model.player.open && !change.pressed && target == null && tape == null && sheetNow != null &&
+                                isElementTap(action.distance, change.uptimeMillis - action.down.uptimeMillis)) {
+                                // 재생 막대가 열려 있으면 획을 눌러 그 시점부터 듣는다.
+                                val point = InkPoint(transform.points(change.position.x), transform.points(change.position.y))
+                                val hit = sheetNow.strokes.lastOrNull { line ->
+                                    line.recordingId != null && line.tool != InkTool.TAPE &&
+                                        sheetNow.layers.any { it.id == line.layerId && it.visible } &&
+                                        line.points.hitsTape(point, line.width + TAP_SLOP)
+                                }
+                                if (hit != null) model.player.playAt(hit.recordingId, hit.recordingMs)
+                            }
                             if (tape != null && !change.pressed && action.distance <= 8f) {
                                 live = null
                                 val elapsed = change.uptimeMillis - action.down.uptimeMillis
@@ -409,6 +427,7 @@ internal class PageInk {
                             } else if (!change.pressed && isElementTap(action.distance, change.uptimeMillis - action.down.uptimeMillis)
                                 && (target != null || action.wasSelected)) {
                                 live = null
+                                if (target?.recordingId != null && model.player.open) model.player.playAt(target.recordingId, target.recordingMs)
                                 model.selected = target?.id
                                 if (action.handle != null && target?.type == BlockType.TEXT) {
                                     val origin = Offset(transform.screen(target.x), transform.screen(target.y))
@@ -500,6 +519,7 @@ internal class PageInk {
             cache.retain(ids)
             surface?.reconcile(visible)
         }
+        val dims = model.player.takeIf { it.open }?.let { player -> player::dims }
         val compare = model.comparing[sheet.page.id] == true
         for (layer in sheet.layers.filter { it.visible || (compare && it.hiddenForRetry) }) key(layer.id) {
             Box(Modifier.matchParentSize().alpha(if (layer.hiddenForRetry) .42f else 1f)) {
@@ -507,16 +527,16 @@ internal class PageInk {
                 val active = current?.takeIf { it.sheet.activeId == layer.id && !it.erase && !it.selecting }
                 for (group in groups) {
                     val last = if (group.picture == null) active else null
-                    Vectors(group.markers, cache, surface, scale, last?.takeIf { it.brush.tool == InkTool.HIGHLIGHTER })
+                    Vectors(group.markers, cache, surface, scale, dims, last?.takeIf { it.brush.tool == InkTool.HIGHLIGHTER })
                     val pens = group.pens
                     var cursor = 0
                     for (entry in group.texts) {
                         val from = cursor
                         while (cursor < pens.size && pens[cursor].z < entry.z) cursor++
-                        Vectors(pens.subList(from, cursor), cache, surface, scale)
+                        Vectors(pens.subList(from, cursor), cache, surface, scale, dims)
                         key(entry.id) { element(entry) }
                     }
-                    Vectors(pens.subList(cursor, pens.size), cache, surface, scale, last?.takeIf { it.brush.tool == InkTool.PEN })
+                    Vectors(pens.subList(cursor, pens.size), cache, surface, scale, dims, last?.takeIf { it.brush.tool == InkTool.PEN })
                     group.picture?.let { image -> key(image.id) { element(image) } }
                 }
             }
@@ -535,7 +555,7 @@ internal class PageInk {
                 for (line in open) drawContext.canvas.nativeCanvas.drawPath(cache.get(line).path, border)
             }
         }
-        Vectors(closed, cache, surface, scale, current?.takeIf { !it.erase && !it.selecting && it.brush.tool == InkTool.TAPE })
+        Vectors(closed, cache, surface, scale, dims, current?.takeIf { !it.erase && !it.selecting && it.brush.tool == InkTool.TAPE })
         // 같은 쪽의 다른 가리개는 닫아 두고 이번 문제만 표시한다.
         review?.let { target -> tapes.find { it.id == target.id } }?.let { target ->
             Canvas(Modifier.matchParentSize()) {
@@ -583,7 +603,8 @@ internal class PageInk {
 }
 
 @Composable
-private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: PenSurface?, transform: PageScale, live: Session? = null) {
+private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: PenSurface?, transform: PageScale,
+    dims: ((Stroke) -> Boolean)?, live: Session? = null) {
     // Robolectric's recording canvas cannot compile Ink's mesh shader.
     val softwarePreview = !LocalFrontBuffer.current
     val renderer = remember(softwarePreview) {
@@ -598,8 +619,12 @@ private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: Pe
         scale(transform.pixelsPerPoint, pivot = Offset.Zero) {
             for (line in lines) {
                 val canvas = drawContext.canvas.nativeCanvas
+                // 재생 중에는 아직 쓰지 않은 시점의 획을 흐리게 한다.
+                val faded = dims?.invoke(line) == true
+                if (faded) canvas.saveLayerAlpha(null, DIM_ALPHA)
                 if (surface == null) cache.get(line).draw(canvas, renderer, matrix)
                 else surface.draw(line) { cache.get(line, it).draw(canvas, renderer, matrix) }
+                if (faded) canvas.restore()
             }
         }
     }

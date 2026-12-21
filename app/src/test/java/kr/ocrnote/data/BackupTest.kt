@@ -30,7 +30,9 @@ class BackupTest {
         // 펜 엔진(Ink) 획: 펜촉·보정·필압·기울기·시간 간격이 백업 후에도 그대로여야 한다.
         val ink = InkPoints(listOf(InkPoint(10f, 20f, .2f, 0, .4f), InkPoint(14f, 26f, .7f, 8, .5f),
             InkPoint(19f, 24f, .9f, 9, .6f)), 63, nib = Nib.FOUNTAIN, smoothing = 35)
-        val pen = Stroke("pen", "l", 2, InkTool.PEN, 0xFF112233.toInt(), 1.6f, ink)
+        val lecture = "123e4567-e89b-12d3-a456-426614174000"
+        File(root, recordingPath(lecture)).apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(9, 8, 7)) }
+        val pen = Stroke("pen", "l", 2, InkTool.PEN, 0xFF112233.toInt(), 1.6f, ink, recordingId = lecture, recordingMs = 4500)
         val copy = database()
         try {
             with(db.notes()) {
@@ -47,6 +49,7 @@ class BackupTest {
                 insertStrokes(listOf(Stroke("s", "l", 1, InkTool.TAPE, 1, 2f, InkPoints(listOf(InkPoint(1f, 2f)))), pen))
                 create(StudyBundle("book"))
                 put(Member("book", "member", 0, 1))
+                put(Recording(lecture, "book", 10, 60_000))
             }
             with(db.search()) {
                 insertTag(Tag("tag", "tag", 1))
@@ -61,6 +64,10 @@ class BackupTest {
                 check(it.moveToFirst())
                 check(it.getString(0) == InkTool.PEN.name && it.getFloat(1) == pen.width)
                 check(decodeInk(it.getBlob(2)) == ink)
+            }
+            check(File(target, recordingPath(lecture)).readBytes().contentEquals(byteArrayOf(9, 8, 7)))
+            copy.openHelper.readableDatabase.query("SELECT recordingId, recordingMs FROM Stroke WHERE id='pen'").use {
+                check(it.moveToFirst() && it.getString(0) == lecture && it.getLong(1) == 4500L)
             }
             val again = File(root, "again")
             copy.backup(target, BackupScope(), again.outputStream())
@@ -77,6 +84,10 @@ class BackupTest {
             copy.restore(target, file, false)
             fun count(query: String) = copy.openHelper.readableDatabase.query(query).use { it.moveToFirst(); it.getInt(0) }
             check(count("SELECT count(*) FROM Note") == 7)
+            // 더하기 복원은 같은 id의 녹음을 새 id로 들여오고, 새 획의 시점도 새 녹음을 가리킨다.
+            check(count("SELECT count(*) FROM Recording") == 2)
+            check(File(target, "recordings").list()!!.size == 2)
+            check(count("SELECT count(*) FROM Stroke s JOIN Recording r ON r.id=s.recordingId") == 2)
             check(count("""SELECT count(*) FROM Member m JOIN Page p ON p.noteId=m.bookId
                 JOIN Page q ON q.noteId=m.noteId JOIN Layer l ON l.id=q.retryFrom AND l.pageId=q.id
                 JOIN Element e ON e.layerId=l.id AND e.src_pageId=p.id AND e.src_bookId=m.bookId

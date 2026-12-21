@@ -3,6 +3,9 @@ package kr.ocrnote.ui.note
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.text.BasicTextField
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import kr.ocrnote.Recorder
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -115,6 +118,19 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
     if (showPages) PageBrowser(doc, model) { showPages = false }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> uri?.let(model::photo) }
     val enabled = !model.busy
+    val context = LocalContext.current
+    val live = Recorder.live
+    LaunchedEffect(doc.note.id, Recorder.version) { model.player.load(doc.note.id) }
+    LaunchedEffect(Recorder.failed) {
+        if (Recorder.failed) model.recordingError = "녹음을 시작하지 못했습니다."
+    }
+    fun record() {
+        model.recordingError = null
+        Recorder.start(context, doc.note.id)
+    }
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) record() else model.micDenied = true
+    }
     var more by remember { mutableStateOf(false) }
     var layers by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -168,6 +184,20 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 model.picked = null
                 model.addText()
             }
+            ToolChoice(if (live != null) Icons.Default.Stop else Icons.Default.Mic,
+                if (live != null) "녹음 끝내기" else if (model.micDenied) "녹음 (마이크 권한 필요)" else "녹음",
+                enabled && !model.micDenied && (live == null || live.noteId == doc.note.id), live != null) {
+                model.ink.exitSpecial()
+                if (live != null) Recorder.stop(context)
+                else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) record()
+                else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+            ToolChoice(Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
+                model.ink.exitSpecial()
+                model.player.open = !model.player.open
+                if (!model.player.open) model.player.release()
+            }
             ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
                 model.ink.exitSpecial()
                 model.picked = null
@@ -203,6 +233,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
         ToolIcon(Icons.AutoMirrored.Filled.Undo, "실행 취소", enabled && model.history.canUndo) { model.replay(true) }
         ToolIcon(Icons.AutoMirrored.Filled.Redo, "다시 실행", enabled && model.history.canRedo) { model.replay(false) }
         if (wide) pageNumber()
+        RecordingBadge()
         Muted(if (model.isSaved) "저장됨" else "저장 중")
         Box {
             ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
@@ -265,6 +296,8 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             PracticeTools(model, sheet, taping, practice) { practice = it }
         }
     }
+    model.recordingError?.let { Muted(it) }
+    if (model.player.open) PlaybackBar(model)
     if (model.finder.open) NoteFindBar(model, doc.note.id)
     if (model.ink.shapePanel) ShapeTools(model.ink)
 }

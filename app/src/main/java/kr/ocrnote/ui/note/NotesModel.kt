@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kr.ocrnote.Recorder
 import kr.ocrnote.core.note.*
 import kr.ocrnote.data.*
 import kr.ocrnote.scan.*
@@ -209,6 +210,28 @@ class NotesModel private constructor(app: Application, private val state: SavedS
 
     val store: NoteStore = parent?.store ?: NoteStore(db, app.filesDir, app.cacheDir) { path ->
         clipboard?.elements?.any { it.imagePath == path } == true || histories.values.any { it.keeps(path) }
+    }
+    // 마이크 권한을 거부하면 녹음 단추를 끈다. 설정에서 허용한 뒤 앱을 다시 열면 풀린다.
+    internal var micDenied by mutableStateOf(false)
+    internal var recordingError by mutableStateOf<String?>(null)
+    internal val player = LecturePlayer(app.filesDir, store)
+    internal fun deleteRecording(recording: Recording) = perform("녹음을 지울 수 없습니다.") {
+        withContext(Dispatchers.IO) { store.deleteRecording(recording.id) }
+        player.forget(recording.id)
+        // 메모리의 필기에서도 시점을 지워야 다음 저장 때 되살아나지 않는다.
+        fun forget(doc: Document?) = doc?.copy(sheets = doc.sheets.map { sheet ->
+            sheet.copy(
+                strokes = sheet.strokes.map { if (it.recordingId == recording.id) it.copy(recordingId = null, recordingMs = 0) else it },
+                elements = sheet.elements.map { if (it.recordingId == recording.id) it.copy(recordingId = null, recordingMs = 0) else it })
+        })
+        document = forget(document)
+        saved = forget(saved)
+    }
+
+    /** 녹음 중이면 지금 쓰는 필기에 붙일 시점. 다른 공책을 쓰고 있으면 붙이지 않는다. */
+    internal fun stamp(deltas: List<Int> = emptyList()): Stamp? {
+        val live = Recorder.live?.takeIf { it.noteId == document?.note?.id } ?: return null
+        return Stamp(live.id, strokeStartMs(android.os.SystemClock.elapsedRealtime() - live.startedAt, deltas))
     }
     internal val export = NoteExport(app, viewModelScope, store, state)
     var document by mutableStateOf<Document?>(null)
@@ -905,7 +928,12 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     private fun add(content: Content) {
         val doc = document ?: return
         if (!writable()) return
-        val (next, index) = doc.insert(current, listOf(content))
+        val (inserted, index) = doc.insert(current, listOf(content))
+        val stamp = stamp()
+        val next = if (stamp == null) inserted else inserted.copy(sheets = inserted.sheets.mapIndexed { i, sheet ->
+            if (i != index) sheet else sheet.copy(elements = sheet.elements.dropLast(1) +
+                sheet.elements.last().copy(recordingId = stamp.recordingId, recordingMs = stamp.ms))
+        })
         selected = next.sheets[index].elements.last().id
         if (index != current) scrollTo = index
         change(next)
@@ -975,6 +1003,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     }
 
     override fun onCleared() {
+        player.release()
         children.clear()
         val partnerCleanup = if (partnerModel.isInitialized()) partner.cleanup else null
         // ViewModelStore.clear()가 이미 각 viewModelScope를 취소했다.

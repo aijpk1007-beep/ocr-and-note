@@ -57,3 +57,8 @@ Note (id, title, createdAt, updatedAt, cover, paper, folderId?)
 - Element 하나에 SourceLink 하나를 선택적으로 저장한다. 연결 ID는 Element.id이며 대상 공책과 쪽은 Layer와 Page로 찾는다. 링크만 넣은 경우에는 빈 TEXT 요소도 저장한다. 요소를 지우거나 실행 취소하면 연결도 함께 삭제·복원한다.
 - src_bookId와 src_pageId는 교재와 쪽 ID다. src_number는 연결 당시 1부터 센 쪽 번호다. 쪽 삽입 뒤에도 원래 쪽 ID를 따라간다. 전체 저장 시 쪽을 다시 쓰므로 원문 쪽에는 삭제 연쇄를 걸지 않는다.
 - src_left, src_top, src_right, src_bottom은 회전 적용 후 왼쪽 위를 원점으로 너비·높이 각각에 대해 0~1로 정규화한 영역이다. src_label은 수정할 수 있는 칩 이름이고 src_createdAt은 생성 시각(Unix 밀리초)이다.
+
+## 강의 녹음 • [Room 11](../app/schemas/kr.ocrnote.data.NoteDatabase/11.json)
+- `Recording(id, noteId, startedAt, durationMs)` 표 추가. 공책을 지우면 함께 지워진다. 파일은 `filesDir/recordings/<id>.m4a`(AAC)이고 기기 밖으로 보내지 않는다.
+- `Stroke`·`Element`에 `recordingId`(없으면 null)와 `recordingMs`(녹음 시작부터 ms)를 더했다. 외래 키는 걸지 않는다(쪽 저장 때 획을 지우고 다시 넣기 때문). 녹음을 지우면 `recordingId`만 null로 돌리고 필기는 남긴다.
+- 백업 형식 3부터 `Recording` 행과 녹음 파일을 담는다. 형식 1·2 백업은 시점 없이 복원된다.

@@ -259,7 +259,25 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         }
     }
 
-    fun delete(id: String) = replace(id) { dao.delete(id) }
+    fun delete(id: String) {
+        val recordings = dao.recordings(id).map { it.id }
+        replace(id) { dao.delete(id) }
+        recordings.forEach { File(filesDir, recordingPath(it)).delete() }
+    }
+
+    fun recordings(note: String): List<Recording> = dao.recordings(note)
+
+    fun addRecording(recording: Recording) = dao.put(recording)
+
+    /** 녹음과 파일을 지운다. 이 녹음에 이어진 획·글상자는 남기고 시점만 지운다. */
+    fun deleteRecording(id: String) {
+        db.runInTransaction {
+            dao.forgetStrokes(id)
+            dao.forgetElements(id)
+            dao.deleteRecording(id)
+        }
+        File(filesDir, recordingPath(id)).delete()
+    }
 
     private fun replace(id: String, write: () -> Unit) {
         val sources = mutableListOf<String>()

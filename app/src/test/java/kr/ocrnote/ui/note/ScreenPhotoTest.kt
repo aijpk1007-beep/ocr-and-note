@@ -1044,7 +1044,7 @@ class ScreenPhotoTest {
         ui.onNodeWithContentDescription("쪽 추가").performScrollTo().performClick()
         ui.waitForIdle()
         ui.waitUntil(10000) { ui.onAllNodesWithText("3/3").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("글상자").performClick()
+        ui.onNodeWithContentDescription("글상자").performScrollTo().performClick()
         ui.onNode(isFocused() and hasSetTextAction()).performTextInput("새 쪽")
         ui.runOnIdle { check(model.document!!.sheets.last().elements.single().text == "새 쪽") }
     }
@@ -1532,6 +1532,54 @@ class ScreenPhotoTest {
         photos("ink-zoom", note.title)
         photo.performTouchInput { swipe(topLeft + Offset(60f, 60f), topLeft + Offset(200f, 80f)) }
         ui.runOnIdle { check(strokes().size == 8) }
+    }
+
+    @Test fun lectureRecordingScreens() {
+        val (note, base) = exampleSheet()
+        val id = "123e4567-e89b-12d3-a456-426614174222"
+        val center = ui.onNode(hasContentDescription("사진") and !hasClickAction()).fetchSemanticsNode().boundsInRoot.center
+        fun line(ms: Long, y: Float, z: Int) = Stroke(layerId = base.activeId, z = z, tool = InkTool.PEN,
+            color = 0xFF1B3A6B.toInt(), width = 3f, recordingId = id, recordingMs = ms,
+            points = InkPoints(listOf(InkPoint(60f, y), InkPoint(160f, y + 10), InkPoint(260f, y))))
+        ui.runOnIdle {
+            kr.ocrnote.Recorder.live = kr.ocrnote.LiveRecording(id, note.id, android.os.SystemClock.elapsedRealtime() - 65_000)
+        }
+        // 녹음 중 쓴 필기는 시점이 붙는다.
+        ui.runOnIdle {
+            val stamp = checkNotNull(model.stamp(listOf(0, 40, 60)))
+            check(stamp.recordingId == id && stamp.ms >= 64_900)
+            model.commitInk(base.page.id, base.activeId, emptyList(), listOf(line(stamp.ms, 420f, 5)))
+        }
+        ui.waitForIdle()
+        photos("recording-live", "1:05")
+        ui.runOnIdle {
+            kr.ocrnote.Recorder.live = null
+            model.commitInk(base.page.id, base.activeId, emptyList(), listOf(line(1_000, 460f, 6), line(9_000, 500f, 7)))
+        }
+        runBlocking(Dispatchers.IO) { model.store.addRecording(Recording(id, note.id, 1, 90_000)) }
+        ui.runOnIdle { kr.ocrnote.Recorder.version++ }
+        ui.waitUntil("녹음 목록 읽기", 10000) { ui.waitForIdle(); model.player.recordings.size == 1 }
+        ui.runOnIdle {
+            model.player.open = true
+            model.player.showAt(model.player.recordings.single(), 10_500)
+        }
+        ui.waitForIdle()
+        check(model.document!!.sheets.single().strokes.count { model.player.dims(it) } == 1)
+        photos("playback-bar", "0:10 / 1:30")
+        ui.runOnIdle { model.player.showAt(model.player.recordings.single(), 2_000) }
+        ui.waitForIdle()
+        check(model.document!!.sheets.single().strokes.count { model.player.dims(it) } == 2)
+        photos("playback-dim", "0:02 / 1:30")
+        ui.onNodeWithContentDescription("녹음 목록").performClick()
+        photos("playback-list", "녹음 1 · 1:30")
+        // 녹음을 지워도 필기는 남고 시점만 사라진다.
+        ui.runOnIdle { model.deleteRecording(model.player.recordings.single()) }
+        ui.waitUntil("녹음 지우기", 10000) { ui.waitForIdle(); model.player.recordings.isEmpty() }
+        ui.runOnIdle {
+            val strokes = model.document!!.sheets.single().strokes
+            check(strokes.size == 3 && strokes.all { it.recordingId == null && it.recordingMs == 0L })
+            check(strokes.none { model.player.dims(it) })
+        }
     }
 
     @Test fun penHoldRespectsSetting() {
