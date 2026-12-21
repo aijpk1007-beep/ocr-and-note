@@ -450,8 +450,14 @@ class ScreenPhotoTest {
         val page = ui.onNodeWithTag(sheet.page.id)
         ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet))) }
         ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && page.isDisplayed() }
+        // 태블릿 가로에서 공책만 열면 두 쪽 펼쳐 보기가 기본이다.
+        if (device == "land") {
+            check(model.pageView == PageView.DOUBLE)
+            ui.runOnIdle { model.pageView = PageView.CONTINUOUS; model.wholePage = false }
+            ui.waitForIdle()
+        }
         val bounds = page.fetchSemanticsNode().boundsInRoot
-        check(bounds.width >= ui.onRoot().fetchSemanticsNode().boundsInRoot.width * .97f)
+        if (device != "land") check(bounds.width >= ui.onRoot().fetchSemanticsNode().boundsInRoot.width * .97f)
         photos("a4-$device", note.title)
         if (device == "land") {
             val pen = ui.onNodeWithContentDescription("펜")
@@ -548,18 +554,19 @@ class ScreenPhotoTest {
             ui.onNodeWithText("색 바꾸기").performClick()
             ui.onNodeWithContentDescription("초록").performClick()
             ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.links.members.single().member.color == notebookColors.getValue("초록") }
-            ui.onNodeWithText("나란히 보기").performClick()
-        } else ui.onNodeWithContentDescription("나란히 보기").assertIsDisplayed().performClick()
+            // 처음 묶은 공책은 바로 나란히 열린다. 묶음 창만 닫는다.
+            ui.onNodeWithText("닫기").performClick()
+        }
         ui.waitUntil(15000) { ui.waitForIdle(); model.partner.document != null && model.links.surfaces.isNotEmpty() }
         ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
         photos("links-$device-pair","요약  연결 0곳")
         val partner = model.partner
         val target = partner.document!!.sheets.first().page
-        check(model.links.visible == (device != "phone"))
-        if (device == "phone") secondaryTool("실 보기")
+        check(!model.links.visible)
+        check(model.paired)
         ui.waitForIdle()
         val source = ui.onNodeWithTag(page.id)
-        secondaryTool("영역 선택")
+        secondaryTool("잇기")
         val bounds = source.fetchSemanticsNode().boundsInRoot
         val dest = ui.onNodeWithTag(target.id).fetchSemanticsNode().boundsInRoot
         val start = Offset(bounds.width*.04f,bounds.width*.13f)
@@ -585,8 +592,26 @@ class ScreenPhotoTest {
             ui.waitUntil(10000) { ui.onAllNodesWithText("사진 미리보기 없음").fetchSemanticsNodes().isEmpty() }
             ui.onNodeWithText("사진 미리보기 없음").assertDoesNotExist()
         }
-        val label = "교재 p.1 · ${e.link!!.label}"
+        val label = "① 교재 p.1 · ${e.link!!.label}"
         photos("links-$device-chip",label)
+        // 잇기 → 배지 → 끊기 → 실행 취소
+        ui.runOnIdle {
+            model.links.selecting = true
+            model.links.area = Area(page, kr.ocrnote.core.note.Region(.1f,.3f,.6f,.34f))
+            model.links.noteTap(DropTarget(target.id, kr.ocrnote.core.note.Point(.1f,.6f)))
+        }
+        ui.waitUntil(15000) { ui.waitForIdle(); partner.document!!.sheets.first().elements.size == 2 }
+        val second = partner.document!!.sheets.first().elements.first { it.id != e.id }
+        ui.waitUntil(10000) { ui.waitForIdle(); model.links.numbers[second.id] != null }
+        check(model.links.numbers.getValue(e.id) == 1 && model.links.numbers.getValue(second.id) == 2)
+        ui.onNodeWithText("② 교재 p.1 · ${second.link!!.label}").assertExists()
+        ui.runOnIdle { check(model.links.disconnect(second.id) === partner) }
+        ui.waitUntil(10000) { ui.waitForIdle(); partner.document!!.sheets.first().elements.size == 1 }
+        ui.runOnIdle { partner.replay(true) }
+        ui.waitUntil(10000) { ui.waitForIdle(); partner.document!!.sheets.first().elements.size == 2 }
+        ui.runOnIdle { model.links.disconnect(second.id) }
+        ui.waitUntil(10000) { ui.waitForIdle(); partner.document!!.sheets.first().elements.size == 1 }
+        ui.runOnIdle { model.links.selecting = false; model.links.undoable = null }
         ui.onNodeWithText(label).performClick()
         ui.runOnIdle { check(model.links.flash != null && model.links.chosen == e.id) }
         photos("links-$device-selected",label)
@@ -676,12 +701,13 @@ class ScreenPhotoTest {
             ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("교재 원문").fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithText("교재 그 쪽으로").performClick()
             ui.waitUntil(10000) { ui.waitForIdle(); model.document?.note?.id == page.noteId }
-            check(!model.paired && model.current == 0)
+            check(model.current == 0)
             ui.waitUntil(15000) { ui.onAllNodesWithContentDescription("공부 지도 1").fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithContentDescription("공부 지도 1").performClick()
             ui.onNodeWithText("열기").performClick()
-            ui.waitUntil(15000) { ui.waitForIdle(); model.document?.note?.id == note.id && model.jump == null }
-            ui.onNodeWithText(label).assertIsDisplayed()
+            // 교재를 열면 자동으로 나란히 열리므로 공책은 오른쪽(아래) 칸에 열린다.
+            ui.waitUntil(15000) { ui.waitForIdle(); model.partner.document?.note?.id == note.id && model.partner.jump == null }
+            ui.onNodeWithText(label).assertExists()
         }
     }
 
