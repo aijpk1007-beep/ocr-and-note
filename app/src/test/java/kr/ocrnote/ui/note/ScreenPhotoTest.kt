@@ -2032,8 +2032,9 @@ class ScreenPhotoTest {
         ui.waitForIdle()
         check(model.document!!.sheets.single().strokes.count { model.player.dims(it) } == 2)
         photos("playback-dim", "0:02 / 1:30")
-        ui.onNodeWithContentDescription("녹음 목록").performClick()
-        photos("playback-list", "녹음 1 · 1:30")
+        // 재생 막대를 열면 녹음 목록이 먼저 보인다(날짜·길이·쪽).
+        val date = java.text.SimpleDateFormat("M월 d일 HH:mm", java.util.Locale.KOREA).format(java.util.Date(1))
+        photos("playback-list", "녹음 1 · $date · 1:30 · 1쪽")
         // 녹음을 지워도 필기는 남고 시점만 사라진다.
         ui.runOnIdle { model.deleteRecording(model.player.recordings.single()) }
         ui.waitUntil("녹음 지우기", 10000) { ui.waitForIdle(); model.player.recordings.isEmpty() }

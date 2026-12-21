@@ -2,7 +2,10 @@ package kr.ocrnote.core.note
 
 import kotlin.math.*
 
-enum class ShapeKind { LINE, ARROW, RECTANGLE, OVAL, TRIANGLE, STAR, POLYGON, ROUND, HEART, BUBBLE, CLOUD, CYLINDER, CUBE, GRID, CHECK, CROSS }
+enum class ShapeKind { LINE, ARROW, RECTANGLE, OVAL, TRIANGLE, STAR, POLYGON, ROUND, HEART, BUBBLE, CLOUD, CYLINDER, CUBE, GRID, CHECK, CROSS,
+    WAVE, ARC, DOTTED, ARROW_CURVE, ARROW_WAVE, ARROW_ELBOW, AXES2, AXES3, ANGLE, BRACE,
+    SQUARE, PILL, TRAPEZOID, PARALLELOGRAM, DIAMOND, PENTAGON, HEXAGON, OCTAGON,
+    RIGHT_TRIANGLE, SCALENE, BOX, CONE, PYRAMID3, PYRAMID4, PRISM, SPHERE, HEMISPHERE, FRUSTUM }
 
 private fun InkPoint.distance(other: InkPoint) = hypot(x - other.x, y - other.y)
 
@@ -11,7 +14,7 @@ fun shapePoints(kind: ShapeKind, start: InkPoint, end: InkPoint, fixed: Boolean 
     val dx = end.x - a.x
     val dy = end.y - a.y
     val side = minOf(abs(dx), abs(dy))
-    val b = if (fixed && kind in listOf(ShapeKind.RECTANGLE, ShapeKind.OVAL))
+    val b = if (fixed && kind in listOf(ShapeKind.RECTANGLE, ShapeKind.OVAL, ShapeKind.SQUARE))
         InkPoint(a.x + sign(dx) * side, a.y + sign(dy) * side) else InkPoint(end.x, end.y)
     val box = inkBounds(listOf(a, b))
     val cx = box.x + box.w / 2

@@ -68,8 +68,11 @@ internal fun DockLayout(settings: InkSettings, model: NotesModel, header: @Compo
                 Column(Modifier.fillMaxWidth().zIndex(1f).softCard(0.dp).background(MaterialTheme.colorScheme.surface)) { header() }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     val side = 64.dp
-                    Box(Modifier.padding(start = if (bar.dock == Dock.LEFT) side else 0.dp,
-                        end = if (bar.dock == Dock.RIGHT) side else 0.dp)) { pages() }
+                    Row(Modifier.padding(start = if (bar.dock == Dock.LEFT) side else 0.dp,
+                        end = if (bar.dock == Dock.RIGHT) side else 0.dp)) {
+                        if (settings.pageSidebar && model.document != null) PageSidebar(model, { settings.showPageSidebar(false) })
+                        Box(Modifier.weight(1f)) { pages() }
+                    }
                     if (bar.dock == Dock.LEFT || bar.dock == Dock.RIGHT) {
                         Column(Modifier.align(if (bar.dock == Dock.LEFT) Alignment.TopStart else Alignment.TopEnd)
                             .width(side).softCard(0.dp).background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -110,7 +113,7 @@ internal fun DockLayout(settings: InkSettings, model: NotesModel, header: @Compo
                     layout(limits.maxWidth, limits.maxHeight) { panel.place(x, y) }
                 }.widthIn(max = 432.dp)
                     .pointerInput(Unit) { detectTapGestures {} }) {
-                    if (ink.shapePanel) Box(Modifier.verticalScroll(rememberScrollState())) { ShapeTools(ink) }
+                    if (ink.shapePanel) Box(Modifier.verticalScroll(rememberScrollState())) { if (ink.laser) LaserTools(ink) else ShapeTools(ink) }
                     else BrushPanel(ink, Modifier)
                 }
             }

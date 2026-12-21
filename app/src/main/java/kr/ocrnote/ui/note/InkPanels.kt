@@ -66,6 +66,7 @@ internal fun ToolStrip.InkTools(model: NotesModel, enabled: Boolean) {
         settings.selectionOption = null
         focus.clearFocus()
         model.clearSelection()
+        settings.laser = false
         if (tool == null) {
             settings.lasso = false
             settings.shapes = false

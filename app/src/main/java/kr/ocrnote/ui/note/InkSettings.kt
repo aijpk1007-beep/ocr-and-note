@@ -160,6 +160,26 @@ internal class InkSettings(context: Context) {
     var shapeMenu by mutableStateOf(false)
     var shape by mutableStateOf(ShapeKind.LINE)
     var fixed by mutableStateOf(false)
+    var pageSidebar by mutableStateOf(prefs.getBoolean("pageSidebar", false))
+        private set
+
+    fun showPageSidebar(on: Boolean) {
+        pageSidebar = on
+        prefs.edit { putBoolean("pageSidebar", on) }
+    }
+    var laser by mutableStateOf(false)
+    var laserColor by mutableStateOf(LaserColor.RED)
+    var laserShape by mutableStateOf(LaserShape.TRAIL)
+    var laserFade by mutableStateOf(LaserFade.ONE)
+    val laserBoard = LaserBoard()
+    var favoriteShapes by mutableStateOf(prefs.getString("favShapes", "").orEmpty().split(",")
+        .mapNotNull { name -> ShapeKind.entries.find { it.name == name } })
+        private set
+
+    fun toggleFavorite(kind: ShapeKind) {
+        favoriteShapes = if (kind in favoriteShapes) favoriteShapes - kind else (favoriteShapes + kind).takeLast(12)
+        prefs.edit { putString("favShapes", favoriteShapes.joinToString(",") { it.name }) }
+    }
     var straighten by mutableStateOf(prefs.getBoolean("straighten", true))
         private set
 
@@ -169,6 +189,7 @@ internal class InkSettings(context: Context) {
     }
 
     fun exitSpecial() {
+        laser = false
         shapePanel = false
         selectionOption = null
         lasso = false
@@ -177,6 +198,7 @@ internal class InkSettings(context: Context) {
     }
 
     fun choose(tool: InkTool) {
+        laser = false
         panel = !shapes && !lasso && !erasing && tool == brush.tool && !panel
         shapes = false
         lasso = false

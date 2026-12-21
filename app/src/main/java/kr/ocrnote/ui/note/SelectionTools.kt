@@ -23,50 +23,59 @@ import kr.ocrnote.data.BlockType
 import kr.ocrnote.data.Sheet
 import kr.ocrnote.ui.*
 
+internal fun ShapeKind.label() = when (this) {
+    ShapeKind.LINE -> "직선"; ShapeKind.ARROW -> "화살표"; ShapeKind.RECTANGLE -> "사각형"
+    ShapeKind.OVAL -> "타원"; ShapeKind.TRIANGLE -> "삼각형"; ShapeKind.STAR -> "별"
+    ShapeKind.POLYGON -> "정다각형"; ShapeKind.ROUND -> "둥근 사각형"; ShapeKind.HEART -> "하트"
+    ShapeKind.BUBBLE -> "말풍선"; ShapeKind.CLOUD -> "구름"; ShapeKind.CYLINDER -> "원기둥"
+    ShapeKind.CUBE -> "정육면체"; ShapeKind.GRID -> "격자"; ShapeKind.CHECK -> "체크"; ShapeKind.CROSS -> "X 표시"
+    ShapeKind.WAVE -> "물결선"; ShapeKind.ARC -> "호"; ShapeKind.DOTTED -> "점선"
+    ShapeKind.ARROW_CURVE -> "굽은 화살표"; ShapeKind.ARROW_WAVE -> "물결 화살표"; ShapeKind.ARROW_ELBOW -> "꺾인 화살표"
+    ShapeKind.AXES2 -> "좌표축 2축"; ShapeKind.AXES3 -> "좌표축 3축"; ShapeKind.ANGLE -> "각도 표시"
+    ShapeKind.BRACE -> "중괄호"; ShapeKind.SQUARE -> "정사각형"; ShapeKind.PILL -> "알약"
+    ShapeKind.TRAPEZOID -> "사다리꼴"; ShapeKind.PARALLELOGRAM -> "평행사변형"; ShapeKind.DIAMOND -> "마름모"
+    ShapeKind.PENTAGON -> "정오각형"; ShapeKind.HEXAGON -> "정육각형"; ShapeKind.OCTAGON -> "정팔각형"
+    ShapeKind.RIGHT_TRIANGLE -> "직각삼각형"; ShapeKind.SCALENE -> "일반 삼각형"; ShapeKind.BOX -> "직육면체"
+    ShapeKind.CONE -> "원뿔"; ShapeKind.PYRAMID3 -> "삼각뿔"; ShapeKind.PYRAMID4 -> "사각뿔"
+    ShapeKind.PRISM -> "각기둥"; ShapeKind.SPHERE -> "구"; ShapeKind.HEMISPHERE -> "반구"; ShapeKind.FRUSTUM -> "원뿔대"
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ShapeChoice(settings: InkSettings, kind: ShapeKind, tint: androidx.compose.ui.graphics.Color) {
+    val icon = remember(kind) {
+        Path().apply {
+            shapePoints(kind, InkPoint(2f, 2f), InkPoint(22f, 22f)).contours().forEach { path ->
+                moveTo(path.first().x, path.first().y)
+                for (i in 1 until path.size) lineTo(path[i].x, path[i].y)
+            }
+        }
+    }
+    val favorite = kind in settings.favoriteShapes
+    SampleChoice(kind.label() + if (favorite) " (즐겨찾기)" else "", settings.shape == kind, {
+        settings.shape = kind
+        settings.vertices = 5
+    }, edit = { settings.toggleFavorite(kind) }) {
+        Canvas(Modifier.size(24.dp)) {
+            scale(density, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                drawPath(icon, tint, style = Stroke(width = 1.7f))
+            }
+        }
+    }
+}
+
 @Composable
 internal fun ShapeTools(settings: InkSettings) {
     Panel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 8.dp)) {
             val tint = MaterialTheme.colorScheme.onSurface
-            FlowRow(maxItemsInEachRow = 8) {
-                ShapeKind.entries.forEach { kind ->
-                    val label = when (kind) {
-                        ShapeKind.LINE -> "직선"
-                        ShapeKind.ARROW -> "화살표"
-                        ShapeKind.RECTANGLE -> "사각형"
-                        ShapeKind.OVAL -> "타원"
-                        ShapeKind.TRIANGLE -> "삼각형"
-                        ShapeKind.STAR -> "별"
-                        ShapeKind.POLYGON -> "정다각형"
-                        ShapeKind.ROUND -> "둥근 사각형"
-                        ShapeKind.HEART -> "하트"
-                        ShapeKind.BUBBLE -> "말풍선"
-                        ShapeKind.CLOUD -> "구름"
-                        ShapeKind.CYLINDER -> "원기둥"
-                        ShapeKind.CUBE -> "정육면체"
-                        ShapeKind.GRID -> "격자"
-                        ShapeKind.CHECK -> "체크"
-                        ShapeKind.CROSS -> "X 표시"
-                    }
-                    val icon = remember(kind) {
-                        Path().apply {
-                            shapePoints(kind, InkPoint(0f, 0f), InkPoint(24f, 24f)).contours().forEach { path ->
-                                moveTo(path.first().x, path.first().y)
-                                for (i in 1 until path.size) lineTo(path[i].x, path[i].y)
-                            }
-                        }
-                    }
-                    SampleChoice(label, settings.shape == kind, {
-                        settings.shape = kind
-                        settings.vertices = 5
-                    }) {
-                        Canvas(Modifier.size(24.dp)) {
-                            scale(density, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-                                drawPath(icon, tint, style = Stroke(width = 1.7f))
-                            }
-                        }
-                    }
-                }
+            val favorites = settings.favoriteShapes
+            Muted("즐겨찾기 · 도형을 길게 누르면 넣고 뺍니다", lines = 1)
+            if (favorites.isEmpty()) Muted("아직 없습니다")
+            else FlowRow(maxItemsInEachRow = 8) { favorites.forEach { ShapeChoice(settings, it, tint) } }
+            ShapeGroup.entries.forEach { group ->
+                Muted(group.label)
+                FlowRow(maxItemsInEachRow = 8) { group.kinds.forEach { ShapeChoice(settings, it, tint) } }
             }
             if (settings.shape == ShapeKind.STAR || settings.shape == ShapeKind.POLYGON) {
                 val star = settings.shape == ShapeKind.STAR
@@ -77,7 +86,7 @@ internal fun ShapeTools(settings: InkSettings) {
                     ToolIcon(Icons.Default.Add, "꼭짓점 늘리기", settings.vertices < range.last) { settings.vertices++ }
                 }
             }
-            if (settings.shape == ShapeKind.RECTANGLE || settings.shape == ShapeKind.OVAL) {
+            if (settings.shape == ShapeKind.RECTANGLE || settings.shape == ShapeKind.OVAL || settings.shape == ShapeKind.SQUARE) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(settings.fixed, { settings.fixed = it })
                     Muted(if (settings.shape == ShapeKind.OVAL) "비율 고정 · 정원" else "비율 고정 · 정사각형")
