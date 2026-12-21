@@ -61,6 +61,8 @@ android {
 
 tasks.withType<Test>().configureEach {
     systemProperty("roborazzi.test.record", "true")
+    // 작업 034 속도 재기: -Docrnote.perf=full 일 때만 큰 시험 자료로 돈다(docs/034/README.md).
+    System.getProperty("ocrnote.perf")?.let { systemProperty("ocrnote.perf", it) }
     outputs.dir(layout.buildDirectory.dir("outputs/roborazzi"))
     testLogging {
         events("failed", "skipped")
