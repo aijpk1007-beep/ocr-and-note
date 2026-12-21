@@ -500,6 +500,23 @@ private fun PageRows(doc: Document, model: NotesModel, mode: PageView, shield: @
         val margin = maxOf(3.dp, (maxWidth - rowWidth) / 2)
         val density = LocalDensity.current
         val jump = model.jump
+        LaunchedEffect(list, horizontal, width, margin, columns) {
+            snapshotFlow {
+                val info = list.layoutInfo
+                val centerY = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                val item = info.visibleItemsInfo.minByOrNull {
+                    if (centerY < it.offset) it.offset - centerY else maxOf(0f, centerY - (it.offset + it.size))
+                } ?: return@snapshotFlow null
+                val widthPx = with(density) { width.toPx() }
+                val centerX = horizontal.value + constraints.maxWidth / 2f
+                val cell = widthPx + with(density) { 6.dp.toPx() }
+                val col = ((centerX - with(density) { margin.toPx() }) / cell).toInt().coerceIn(0, columns - 1)
+                val sheet = sheets.getOrNull(item.index * columns + col) ?: return@snapshotFlow null
+                val fx = (centerX - with(density) { margin.toPx() } - col * cell) / widthPx
+                val fy = (centerY - item.offset) / (widthPx * sheet.page.height / sheet.page.width)
+                (item.index * columns + col) to (fx.coerceIn(0f, 1f) to fy.coerceIn(0f, 1f))
+            }.collect { model.viewCenter = it }
+        }
         LaunchedEffect(jump, model.scrollTo, width) {
             if (jump != null && model.scrollTo == null) {
                 val index = doc.sheets.indexOfFirst { it.page.id == jump.destination }

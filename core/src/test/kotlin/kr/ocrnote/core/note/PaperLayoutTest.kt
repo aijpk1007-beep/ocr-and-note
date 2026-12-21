@@ -30,8 +30,29 @@ class PaperLayoutTest {
     }
 
     @Test fun imageAndOverflow() {
-        val parts = layoutPaper(listOf(Content(path = "a", ratio = .25f), Content("끝")), 100f)
-        assertEquals(listOf(1, 2), parts.map { it.page })
+        val parts = layoutPaper(listOf(Content(path = "a", ratio = .25f), Content("끝")), 600f)
+        assertEquals(listOf(1, 1), parts.map { it.page })
         assertEquals(.25f, parts.first().w / parts.first().h)
+    }
+}
+
+class PictureSizeTest {
+    @Test fun bigPicturesShrinkToFortyPercentOfPageWidth() {
+        val (w, h) = pictureSize(1.5f, 4000, PAGE_WIDTH, PAGE_HEIGHT)
+        assertEquals(PAGE_WIDTH * .4f, w, .001f)
+        assertEquals(1.5f, w / h, .001f)
+    }
+
+    @Test fun smallPicturesStayAndTallOnesFitHeight() {
+        val (w, _) = pictureSize(1f, 100, PAGE_WIDTH, PAGE_HEIGHT)
+        assertEquals(50f, w, .001f)
+        val (tw, th) = pictureSize(.1f, 5000, PAGE_WIDTH, PAGE_HEIGHT)
+        assertTrue(th <= PAGE_HEIGHT * .4f + .001f && tw / th > .099f && tw / th < .101f)
+    }
+
+    @Test fun centeredBoxStaysOnThePage() {
+        val box = centeredBox(100f, 50f, 595f, 842f, .5f, .5f)
+        assertEquals(PaperBox(247.5f, 396f, 100f, 50f), box)
+        assertEquals(PaperBox(495f, 792f, 100f, 50f), centeredBox(100f, 50f, 595f, 842f, 2f, 2f))
     }
 }
