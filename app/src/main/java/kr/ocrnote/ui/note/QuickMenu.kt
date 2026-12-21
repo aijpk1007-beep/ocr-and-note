@@ -172,7 +172,7 @@ internal fun QuickMenu(model: NotesModel) {
             change()
             settings.panel = false
         }
-        val round = page == Page.MAIN || page == Page.COLORS
+        val round = page == Page.MAIN || page == Page.COLORS || page == Page.WIDTH
         val shape = if (round) CircleShape else RoundedCornerShape(28.dp)
         val progress = remember(page) { Animatable(0f) }
         LaunchedEffect(page) { progress.animateTo(1f, tween(120)) }
@@ -220,20 +220,23 @@ internal fun QuickMenu(model: NotesModel) {
                     Dot("빠른 지우개", Modifier.align(Alignment.Center).at(50.0, 62.dp), selected = settings.erasing,
                         tap = { apply { settings.erasing = true }; anchor = null }) { Icon(EraserIcon, null) }
                 }
-                Page.PENS -> Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    for (nib in Nib.entries) {
-                        Dot("펜 ${nib.label}", Modifier.padding(horizontal = 2.dp), 44.dp, nib == brush.activeNib, tap = {
-                            apply {
-                                if (nib == Nib.HIGHLIGHT) settings.choose(InkTool.HIGHLIGHTER)
-                                else {
-                                    settings.choose(InkTool.PEN)
-                                    settings.applyBrush(settings.brush.copy(nib = nib))
+                Page.PENS -> Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        for (nib in Nib.entries) {
+                            Dot("펜 ${nib.label}", Modifier.padding(horizontal = 1.dp), 44.dp, nib == brush.activeNib, tap = {
+                                apply {
+                                    if (nib == Nib.HIGHLIGHT) settings.choose(InkTool.HIGHLIGHTER)
+                                    else {
+                                        settings.choose(InkTool.PEN)
+                                        settings.applyBrush(settings.brush.copy(nib = nib))
+                                    }
                                 }
-                            }
-                            back()
-                        }) { PenArt(nib, Color(brush.color), Modifier.size(36.dp)) }
+                                back()
+                            }) { PenArt(nib, Color(brush.color), Modifier.size(44.dp)) }
+                        }
                     }
+                    Text(brush.activeNib.label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium)
                 }
                 Page.FAVORITES -> Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -323,22 +326,25 @@ private fun WidthArc(settings: InkSettings, back: () -> Unit) {
     val current by rememberUpdatedState(brush)
     val color = Color(brush.color)
     val ink = MaterialTheme.colorScheme.onSurface
+    val rest = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface, ink, .22f)
     val hover = LocalHover.current
     fun set(angle: Double) {
         val units = arcValue(angle, ArcFrom, ArcTo, max)
         val preset = current.widths.indexOf(units / 10f)
         settings.applyBrush(if (preset >= 0) current.preset(preset) else current.copy(tenths = units))
     }
-    Box(Modifier.size(MenuSize + 96.dp)) {
-        PenArt(brush.activeNib, color, Modifier.size(64.dp).align(Alignment.Center).offset(x = (-48).dp))
-        Dot("펜 모양으로 돌아가기", Modifier.align(Alignment.Center).offset(x = (-48).dp), 72.dp, tap = back) {}
+    Box(Modifier.size(MenuSize)) {
+        Dot("펜 모양으로 돌아가기", Modifier.align(Alignment.Center), 72.dp, tap = back) {
+            PenArt(brush.activeNib, color, Modifier.size(56.dp))
+        }
         Text(if (brush.width % 1f == 0f) "${brush.width.toInt()}" else "${brush.width}",
-            Modifier.align(Alignment.CenterStart).padding(start = 14.dp),
+            Modifier.align(Alignment.CenterStart).padding(start = 12.dp),
             style = MaterialTheme.typography.titleMedium)
+        // Only the arc is drawn, on the right rim of the round disc; there is no card of its own.
         Canvas(Modifier.fillMaxSize().semantics { contentDescription = "굵기 호" }.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
-                val c = Offset(size.width / 2f - 48.dp.toPx(), size.height / 2f)
+                val c = Offset(size.width / 2f, size.height / 2f)
                 if (down.type == PointerType.Touch && hover?.penNear() == true) return@awaitEachGesture
                 fun pick(p: Offset) = set(kotlin.math.atan2((p.y - c.y).toDouble(), (p.x - c.x).toDouble()))
                 down.consume()
@@ -346,8 +352,8 @@ private fun WidthArc(settings: InkSettings, back: () -> Unit) {
                 drag(down.id) { it.consume(); pick(it.position) }
             }
         }) {
-            val c = Offset(size.width / 2f - 48.dp.toPx(), size.height / 2f)
-            val radius = 84.dp.toPx()
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val radius = 74.dp.toPx()
             val steps = 48
             val fraction = (brush.width * 10 - 1) / (max - 1f)
             for (i in 0 until steps) {
@@ -356,22 +362,24 @@ private fun WidthArc(settings: InkSettings, back: () -> Unit) {
                 val next = ArcFrom + (ArcTo - ArcFrom) * (i + 1) / (steps - 1f)
                 val from = c + Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()) * radius
                 val to = c + Offset(kotlin.math.cos(next).toFloat(), kotlin.math.sin(next).toFloat()) * radius
-                drawLine(if (t <= fraction) ink else ink.copy(alpha = .25f), from, to,
-                    strokeWidth = (2f + 14f * t).dp.toPx(), cap = StrokeCap.Round)
+                drawLine(if (t <= fraction) ink else rest, from, to,
+                    strokeWidth = (2f + 11f * t).dp.toPx(), cap = StrokeCap.Round)
             }
             val angle = ArcFrom + (ArcTo - ArcFrom) * fraction
             val knob = c + Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()) * radius
-            drawCircle(Color.White, 11.dp.toPx(), knob)
-            drawCircle(color, 8.dp.toPx(), knob)
+            drawCircle(Color.White, 10.dp.toPx(), knob)
+            drawCircle(color, 7.dp.toPx(), knob)
         }
     }
 }
 
-// A small vector pen: the nib's tip shape and a body painted in the current colour.
+// A small vector pen: each nib has its own tip and body shape; the body is painted in the current colour.
 @Composable
 internal fun PenArt(nib: Nib, color: Color, modifier: Modifier = Modifier) {
-    val steel = Color(0xff8a909c)
-    val outline = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f)
+    val steel = Color(0xff9aa1ad)
+    val gold = Color(0xffd4a93a)
+    val dark = Color(0xff2b2b30)
+    val outline = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f)
     Canvas(modifier) {
         val u = size.minDimension / 40f
         rotate(45f, center) {
@@ -380,49 +388,72 @@ internal fun PenArt(nib: Nib, color: Color, modifier: Modifier = Modifier) {
                 for (k in 2 until xy.size step 2) lineTo(xy[k] * u, xy[k + 1] * u)
                 close()
             }
-            val wide = nib == Nib.MARKER || nib == Nib.HIGHLIGHT
-            val half = if (wide) 6f else 4.5f
-            // Body (the part held), top to the grip.
-            drawRoundRect(color, Offset((20 - half) * u, 2 * u), androidx.compose.ui.geometry.Size(2 * half * u, 22 * u),
-                androidx.compose.ui.geometry.CornerRadius(3 * u))
-            drawRoundRect(outline, Offset((20 - half) * u, 2 * u), androidx.compose.ui.geometry.Size(2 * half * u, 22 * u),
-                androidx.compose.ui.geometry.CornerRadius(3 * u), style = Stroke(1.2f * u))
-            drawRect(Color.White.copy(alpha = .55f), Offset((20 - half) * u, 21 * u),
-                androidx.compose.ui.geometry.Size(2 * half * u, 3 * u))
+            fun fill(path: Path, c: Color) { drawPath(path, c); drawPath(path, outline, style = Stroke(1f * u)) }
+            fun body(half: Float, top: Float, bottom: Float, c: Color = color) {
+                val at = Offset((20 - half) * u, top * u)
+                val box = androidx.compose.ui.geometry.Size(2 * half * u, (bottom - top) * u)
+                val r = androidx.compose.ui.geometry.CornerRadius(2.5f * u)
+                drawRoundRect(c, at, box, r)
+                drawRoundRect(outline, at, box, r, style = Stroke(1.1f * u))
+            }
             when (nib) {
                 Nib.FOUNTAIN -> {
-                    val tip = p(15.5f, 24f, 24.5f, 24f, 20f, 38f)
-                    drawPath(tip, Color(0xffd4a93a)); drawPath(tip, outline, style = Stroke(1f * u))
-                    drawLine(outline, Offset(20 * u, 29 * u), Offset(20 * u, 37 * u), 1f * u)
+                    body(4f, 1f, 22f)
+                    drawRect(gold, Offset(15.5f * u, 20f * u), androidx.compose.ui.geometry.Size(9f * u, 2.5f * u))
+                    // A split metal nib with a breather hole.
+                    val tip = Path().apply {
+                        moveTo(15.5f * u, 22.5f * u); lineTo(24.5f * u, 22.5f * u)
+                        quadraticBezierTo(24f * u, 31f * u, 20f * u, 39f * u)
+                        quadraticBezierTo(16f * u, 31f * u, 15.5f * u, 22.5f * u); close()
+                    }
+                    fill(tip, gold)
+                    drawCircle(outline, 1.3f * u, Offset(20 * u, 28f * u))
+                    drawLine(outline, Offset(20 * u, 29.5f * u), Offset(20 * u, 38.5f * u), 1f * u)
                 }
                 Nib.BALL -> {
-                    val tip = p(17f, 24f, 23f, 24f, 20.7f, 34f, 19.3f, 34f)
-                    drawPath(tip, steel); drawPath(tip, outline, style = Stroke(1f * u))
-                    drawCircle(color, 1.4f * u, Offset(20 * u, 35 * u))
+                    body(3f, 1f, 24f)
+                    drawRect(steel, Offset(18.2f * u, 3f * u), androidx.compose.ui.geometry.Size(1.4f * u, 8f * u))
+                    fill(p(17f, 24f, 23f, 24f, 20.9f, 35f, 19.1f, 35f), steel)
+                    drawCircle(dark, 1.5f * u, Offset(20 * u, 36.2f * u))
                 }
                 Nib.SIGN -> {
-                    val tip = p(16f, 24f, 24f, 24f, 22f, 36f, 18f, 36f)
-                    drawPath(tip, Color(0xff3a3f4a))
-                    drawCircle(color, 2.2f * u, Offset(20 * u, 36f * u))
+                    body(4.5f, 1f, 25f)
+                    drawRect(Color.White.copy(alpha = .5f), Offset(15.5f * u, 22f * u),
+                        androidx.compose.ui.geometry.Size(9f * u, 3f * u))
+                    fill(p(16.5f, 25f, 23.5f, 25f, 22f, 31f, 18f, 31f), dark)
+                    // Round felt tip.
+                    drawCircle(color, 3.4f * u, Offset(20 * u, 34.5f * u))
+                    drawCircle(outline, 3.4f * u, Offset(20 * u, 34.5f * u), style = Stroke(1f * u))
                 }
                 Nib.BRUSH -> {
+                    body(3f, 1f, 22f)
+                    fill(p(16.5f, 22f, 23.5f, 22f, 22.5f, 26f, 17.5f, 26f), steel)
                     val tip = Path().apply {
-                        moveTo(15.5f * u, 24f * u); lineTo(24.5f * u, 24f * u)
-                        quadraticBezierTo(25f * u, 33f * u, 21f * u, 39f * u)
-                        quadraticBezierTo(19f * u, 33f * u, 15.5f * u, 24f * u); close()
+                        moveTo(17f * u, 26f * u); lineTo(23f * u, 26f * u)
+                        quadraticBezierTo(25.5f * u, 33f * u, 20.5f * u, 40f * u)
+                        quadraticBezierTo(15f * u, 33f * u, 17f * u, 26f * u); close()
                     }
-                    drawPath(tip, Color(0xff2b2b30))
-                    drawPath(tip, color, style = Stroke(1.2f * u))
+                    fill(tip, dark)
                 }
                 Nib.PENCIL -> {
-                    val wood = p(15.5f, 24f, 24.5f, 24f, 20f, 37f)
-                    drawPath(wood, Color(0xffe6c48f)); drawPath(wood, outline, style = Stroke(1f * u))
-                    drawPath(p(18f, 32f, 22f, 32f, 20f, 37f), color)
+                    body(4.2f, 1f, 24f)
+                    // Metal band and an eraser end.
+                    drawRect(steel, Offset(15.8f * u, 4f * u), androidx.compose.ui.geometry.Size(8.4f * u, 3f * u))
+                    fill(p(15.8f, 24f, 24.2f, 24f, 20f, 36f), Color(0xffe6c48f))
+                    drawPath(p(18.2f, 31f, 21.8f, 31f, 20f, 36f), dark)
                 }
-                Nib.MARKER, Nib.HIGHLIGHT -> {
-                    val tip = p(14f, 24f, 26f, 24f, 24f, 36f, 18f, 38f)
-                    drawPath(tip, if (nib == Nib.HIGHLIGHT) color.copy(alpha = .65f) else color)
-                    drawPath(tip, outline, style = Stroke(1f * u))
+                Nib.MARKER -> {
+                    body(6f, 1f, 22f)
+                    fill(p(14f, 22f, 26f, 22f, 26f, 28f, 14f, 28f), dark)
+                    // Wide square tip.
+                    val tip = p(14.5f, 28f, 25.5f, 28f, 25.5f, 38f, 14.5f, 38f)
+                    fill(tip, color)
+                }
+                Nib.HIGHLIGHT -> {
+                    body(6f, 1f, 22f)
+                    fill(p(14f, 22f, 26f, 22f, 26f, 27f, 14f, 27f), dark)
+                    // Slanted chisel tip in a see-through colour.
+                    fill(p(14f, 27f, 26f, 27f, 26f, 32f, 18f, 39f, 14f, 39f), color.copy(alpha = .6f))
                 }
             }
         }
