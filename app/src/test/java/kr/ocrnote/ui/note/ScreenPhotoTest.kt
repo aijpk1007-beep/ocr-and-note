@@ -1446,6 +1446,9 @@ class ScreenPhotoTest {
         ui.onNodeWithText("너비 맞춤").performClick()
         ui.waitForIdle()
         fun picture() = checkNotNull(model.document).sheets.first().elements.last()
+        // 그림이 작아져 확대·메뉴 조작 뒤 선택이 풀릴 수 있으므로 다시 눌러 고른 뒤 끌어 옮긴다.
+        photo.performTouchInput { click() }
+        ui.runOnIdle { check(model.selected != null) }
         val before = ui.runOnIdle { picture() }
         photo.performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(0f, 80f)) }
         val moved = ui.runOnIdle { picture().also { check(it.y > before.y) } }

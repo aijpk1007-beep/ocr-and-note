@@ -17,10 +17,13 @@ internal data class Brush(
     val mode: MarkerMode = MarkerMode.FIT,
     val nib: Nib = Nib.FOUNTAIN,
     val tenths: Int = 0,
+    val reach: MarkerReach = MarkerReach.FULL,
 ) {
     val activeNib get() = if (tool == InkTool.HIGHLIGHTER) Nib.HIGHLIGHT else nib
     val widths get() = if (tool == InkTool.PEN) penWidths else broadWidths
     val width get() = if (tenths == 0) widths[size] else tenths / 10f
+    // 손으로 긋는 형광펜은 칠하는 높이만큼 굵기를 줄인다. 글자 맞춤은 줄 높이를 기준으로 한다.
+    val drawWidth get() = if (tool == InkTool.HIGHLIGHTER) width * reach.fraction else width
     fun preset(index: Int) = copy(size = index, tenths = 0)
 }
 
@@ -33,13 +36,14 @@ private fun SharedPreferences.readBrush(key: String, default: Brush): Brush = Br
     MarkerMode.entries.firstOrNull { it.name == getString("$key.mode", null) } ?: MarkerMode.FIT,
     Nib.pens.firstOrNull { it.name == getString("$key.nib", null) } ?: default.nib,
     getInt("$key.tenths", 0),
+    MarkerReach.entries.firstOrNull { it.name == getString("$key.reach", null) } ?: MarkerReach.FULL,
 )
 
 private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
     putBoolean("$key.marker", brush.tool == InkTool.HIGHLIGHTER)
         .putBoolean("$key.tape", brush.tool == InkTool.TAPE)
         .putInt("$key.color", brush.color).putInt("$key.size", brush.size)
-        .putInt("$key.tenths", brush.tenths)
+        .putInt("$key.tenths", brush.tenths).putString("$key.reach", brush.reach.name)
         .putString("$key.nib", brush.nib.name)
         .putString("$key.style", brush.style.name).putString("$key.mode", brush.mode.name)
         .putInt("$key.pressure", brush.sensitivity).putInt("$key.smoothing", brush.smoothing)

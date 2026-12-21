@@ -202,6 +202,12 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                         }
                     }, compact = true) { settings.applyBrush(brush.copy(mode = it)) }
                 }
+                if (brush.tool == InkTool.HIGHLIGHTER) {
+                    Muted("칠하는 높이")
+                    ChoiceRow(kr.ocrnote.core.note.MarkerReach.entries, brush.reach, true, { it.label }, compact = true) {
+                        settings.applyBrush(brush.copy(reach = it))
+                    }
+                }
                 if (brush.tool == InkTool.TAPE) Colors(settings, PaperColors.tape) else Palette(settings)
                 if (settings.recent.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Muted("최근 색", Modifier.width(86.dp))

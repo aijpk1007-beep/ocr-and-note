@@ -5,6 +5,11 @@ import kotlin.math.*
 enum class LineStyle { SOLID, DOT, DASH, WAVE, DOUBLE }
 enum class MarkerMode { FIT, FREE, STRAIGHT, UNDERLINE }
 
+// 형광펜이 칠하는 높이: 글자 전체, 아래 절반, 아래 1/3(밑줄 느낌).
+enum class MarkerReach(val label: String, val fraction: Float) {
+    FULL("전체", 1f), HALF("아래 절반", .5f), THIRD("아래 1/3", 1f / 3);
+}
+
 data class Mark(val points: InkPoints, val width: Float)
 
 // Clip the actual pen segment to the cell, including sparse samples between rows.
@@ -22,10 +27,13 @@ private fun PdfBox.hit(a: InkPoint, b: InkPoint): Boolean {
     return clip(a.x, b.x-a.x, left, right) && clip(a.y, b.y-a.y, top, bottom)
 }
 
-fun marks(ink: InkPoints, width: Float, mode: MarkerMode, rows: List<List<PdfBox>>): List<Mark> {
+fun marks(ink: InkPoints, width: Float, mode: MarkerMode, rows: List<List<PdfBox>>,
+    reach: MarkerReach = MarkerReach.FULL): List<Mark> {
     val p = ink.samples
     if (p.isEmpty()) return emptyList()
-    if (mode == MarkerMode.FREE) return listOf(Mark(ink, width))
+    // 손으로 긋는 선은 굵기만 줄이고, 글자 맞춤은 줄의 아래쪽만 칠한다.
+    val drawn = if (mode == MarkerMode.UNDERLINE) width else width * reach.fraction
+    if (mode == MarkerMode.FREE) return listOf(Mark(ink, drawn))
     fun line(x: Float, end: Float, y: Float, size: Float, band: Boolean = false) =
         Mark(InkPoints(listOf(InkPoint(x,y), InkPoint(end,y)), 0, ink.style, band), size)
     if (mode != MarkerMode.STRAIGHT) {
@@ -40,8 +48,8 @@ fun marks(ink: InkPoints, width: Float, mode: MarkerMode, rows: List<List<PdfBox
             val right = cells.maxOf { it.right }
             val top = row.minOf { it.top }
             val bottom = row.maxOf { it.bottom }
-            val height = bottom - top
-            val center = (top + bottom) / 2
+            val height = (bottom - top) * reach.fraction
+            val center = bottom - height / 2
             if (mode == MarkerMode.UNDERLINE) {
                 line(left, right, bottom + width * 1.5f, width)
             } else if (ink.style == LineStyle.SOLID) {
@@ -55,7 +63,7 @@ fun marks(ink: InkPoints, width: Float, mode: MarkerMode, rows: List<List<PdfBox
         }
         if (matches.isNotEmpty()) return matches
     }
-    return listOf(line(p.first().x, p.last().x, (p.first().y+p.last().y)/2, width))
+    return listOf(line(p.first().x, p.last().x, (p.first().y+p.last().y)/2, drawn))
 }
 
 // Arc length is continuous across input events, independent of stylus sampling rate.
@@ -157,4 +165,27 @@ fun PdfBox.cells(): List<PdfBox> {
         offset = text.offsetByCodePoints(offset, 1)
         copy(text = text.substring(start, offset), left = left+i*step, right = left+(i+1)*step)
     }
+}
+
+// 가리개 한 조각의 자리. 같은 줄에서 서로 닿거나 거의 닿는 조각은 한 묶음으로 열고 닫는다.
+data class TapeBox(val id: String, val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+fun tapeGroup(tapes: List<TapeBox>, id: String, gap: Float = 8f): Set<String> {
+    val start = tapes.find { it.id == id } ?: return setOf(id)
+    fun near(a: TapeBox, b: TapeBox): Boolean {
+        val overlap = min(a.bottom, b.bottom) - max(a.top, b.top)
+        val sameLine = overlap > 0f && overlap >= min(a.bottom - a.top, b.bottom - b.top) / 2
+        val between = max(a.left, b.left) - min(a.right, b.right)
+        return sameLine && between <= gap
+    }
+    val group = linkedSetOf(start)
+    val queue = ArrayDeque(listOf(start))
+    while (queue.isNotEmpty()) {
+        val current = queue.removeFirst()
+        for (other in tapes) if (other !in group && near(current, other)) {
+            group.add(other)
+            queue.addLast(other)
+        }
+    }
+    return group.mapTo(linkedSetOf()) { it.id }
 }

@@ -394,7 +394,8 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
             width = first.width, height = first.height, paperColor = first.paperColor))
     }
 
-    fun insert(index: Int, items: List<Content>): Pair<Document, Int> {
+    // view: 지금 화면 가운데의 쪽 안 비율(가로, 세로). 그림 하나를 넣을 때 그 자리에 놓는다.
+    fun insert(index: Int, items: List<Content>, view: Pair<Float, Float>? = null): Pair<Document, Int> {
         val result = sheets.toMutableList()
         val current = sheets[index]
         require(current.layer.visible)
@@ -414,8 +415,9 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
             val boxes = existing.map { PaperBox(it.x, it.y, it.w, it.h) }.toMutableList()
             initial.map { part ->
                 val text = part.content.text.takeIf { part.content.path == null }
-                val box = PaperBox(MARGIN, MARGIN, part.w, part.h)
-                    .resize(0f, text, page.width - MARGIN, page.height - MARGIN)
+                val box = if (text == null) pictureSize(part.content.ratio, part.content.pixels, page.width, page.height)
+                        .let { (w, h) -> PaperBox(MARGIN, MARGIN, w, h) }
+                    else PaperBox(MARGIN, MARGIN, part.w, part.h).resize(0f, text, page.width - MARGIN, page.height - MARGIN)
                 var y = availableTop(boxes, box.h)
                 if (boxes.isNotEmpty() && y + box.h > page.height - MARGIN) {
                     offset++
@@ -433,9 +435,13 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
             val z = sheet.nextZ()
             val added = group.mapIndexed { i, part ->
                 val path = part.content.path
+                // 그림은 보이는 화면 가운데(모르면 쪽 가운데)에 둔다. 다른 요소와 겹치지 않게 찾은 자리는 화면 자리가 없을 때만 쓴다.
+                val spot = if (path == null) null else if (view != null && items.size == 1 && offset == 0)
+                    centeredBox(part.w, part.h, sheet.page.width, sheet.page.height, view.first, view.second)
+                else centeredBox(part.w, part.h, sheet.page.width, sheet.page.height).copy(y = part.y)
                 Element(layerId = sheet.layer.id, z = z + i,
                     type = if (path == null) BlockType.TEXT else BlockType.IMAGE,
-                    x = MARGIN, y = part.y, w = part.w, h = part.h,
+                    x = spot?.x ?: MARGIN, y = spot?.y ?: part.y, w = part.w, h = part.h,
                     text = part.content.text, imagePath = path)
             }
             result[target] = sheet.copy(elements = sheet.elements + added)
@@ -444,6 +450,13 @@ data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(
             sheet.copy(page = sheet.page.copy(position = i))
         }) to (index + (parts.firstOrNull()?.page ?: 0))
     }
+}
+
+fun imagePixels(file: File): Int {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    runCatching { file.inputStream().use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) } }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return 0
+    return if (imageOrientation(file) in 5..8) bounds.outHeight else bounds.outWidth
 }
 
 fun imageRatio(file: File): Float {

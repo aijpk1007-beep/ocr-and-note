@@ -11,11 +11,15 @@ internal data class Picked(val strokes: List<Stroke> = emptyList(), val elements
     val bounds by lazy { boundsOf(elements.map { it.box } + strokes.map { inkBounds(it.points.samples, it.width / 2) }) }
     val ids by lazy { (strokes.map { it.id } + elements.map { it.id }).toSet() }
 
-    fun transform(change: SelectionTransform) = Picked(
+    // keepText: 글상자 모서리를 끌 때는 상자 크기만 바꾸고 글자 크기는 그대로 둔다(줄바꿈만 다시 한다).
+    fun transform(change: SelectionTransform, keepText: Boolean = false) = Picked(
         strokes.map { it.copy(points = change.apply(it.points), width = it.width * change.scale) },
         elements.map {
             val box = change.apply(it.box)
-            it.copy(x = box.x, y = box.y, w = box.w, h = box.h,
+            if (it.type == BlockType.TEXT && keepText) {
+                val wrapped = Formatting.read(it.formatting, it.text.length).height(it.text, box.w / it.textScale) * it.textScale
+                it.copy(x = box.x, y = box.y, w = box.w, h = maxOf(box.h, wrapped))
+            } else it.copy(x = box.x, y = box.y, w = box.w, h = box.h,
                 textScale = if (it.type == BlockType.TEXT) it.textScale * change.scale else it.textScale)
         },
     )

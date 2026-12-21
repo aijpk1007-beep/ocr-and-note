@@ -161,11 +161,35 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     private fun points() = snapped ?: InkPoints(samples, brush.sensitivity, nib = brush.activeNib.takeUnless { brush.tool == InkTool.TAPE },
         smoothing = brush.smoothing)
 
-    val trace get() = previewStroke.copy(points = points().copy(style = brush.style),
+    // 형광펜 글자 맞춤·직선·밑줄은 칠하는 동안에도 최종 결과(줄마다 한 칸)만 보여 준다.
+    // 임시 자유 획을 따로 그리면 맞춤 결과와 겹쳐 진하게 보인다.
+    val fitting = !erase && !selecting && shape == null && settings.brush.tool == InkTool.HIGHLIGHTER &&
+        settings.brush.mode != MarkerMode.FREE
+    var rows: () -> List<List<PdfBox>> = { emptyList() }
+    private val reach get() = if (brush.tool == InkTool.HIGHLIGHTER) brush.reach else MarkerReach.FULL
+    private var cachedTraces: List<Trace> = emptyList()
+    private var cachedCount = -1
+
+    val traces: List<Trace> get() {
+        if (!fitting || snapped != null) return listOf(trace)
+        if (cachedCount != samples.size) {
+            cachedCount = samples.size
+            val ink = InkPoints(samples.toList(), brush.sensitivity, smoothing = brush.smoothing).copy(style = brush.style)
+            val underline = brush.mode == MarkerMode.UNDERLINE
+            cachedTraces = marks(ink, if (underline) brush.width / 8 else brush.width, brush.mode, rows(), reach).map { mark ->
+                previewStroke.copy(tool = if (underline) InkTool.PEN else InkTool.HIGHLIGHTER,
+                    width = mark.width, points = mark.points).trace()
+            }
+        }
+        return cachedTraces
+    }
+
+    val trace get() = previewStroke.copy(points = points().copy(style = brush.style), width = brush.drawWidth,
         tool = if (snapped == null) brush.tool else InkTool.SHAPE).trace()
 
     private var pen = view?.takeIf {
-        !erase && !selecting && shape == null && settings.brush.tool != InkTool.TAPE && settings.brush.style == LineStyle.SOLID
+        !erase && !selecting && shape == null && settings.brush.tool != InkTool.TAPE && settings.brush.style == LineStyle.SOLID &&
+            !(settings.brush.tool == InkTool.HIGHLIGHTER && settings.brush.mode != MarkerMode.FREE)
     }?.let { LivePen(it, settings.brush.activeNib, settings.brush.sensitivity, origin) }
     val frontBuffered get() = pen != null && snapped == null
     val editingShape get() = target != null
@@ -247,7 +271,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             }
             val point = if (brush.tool == InkTool.TAPE) stabilize(previous, raw, brush.smoothing) else raw
             samples.add(point)
-            if (!ending) pen?.append(raw, previous, brush.width, brush.color, brush.smoothing, scale.pixelsPerPoint)
+            if (!ending) pen?.append(raw, previous, brush.drawWidth, brush.color, brush.smoothing, scale.pixelsPerPoint)
             tip = point
         }
     }
@@ -272,7 +296,8 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             val ink = stroke.points.copy(style = brush.style)
             val underline = stroke.tool == InkTool.HIGHLIGHTER && brush.mode == MarkerMode.UNDERLINE
             val parts = if (stroke.tool == InkTool.HIGHLIGHTER || stroke.tool == InkTool.TAPE)
-                marks(ink, if (underline) brush.width / 8 else brush.width, brush.mode, rows)
+                marks(ink, if (underline) brush.width / 8 else brush.width, brush.mode, rows,
+                    if (stroke.tool == InkTool.HIGHLIGHTER) brush.reach else MarkerReach.FULL)
             else listOf(Mark(ink, stroke.width))
             val stamp = model.stamp(samples.map { it.dt })
             val added = parts.mapIndexed { index, mark ->
@@ -434,6 +459,7 @@ internal class PageInk {
                                     val handle = selection?.bounds?.handle(point, transform.points(16.dp.toPx()))
                                     if (handle == null) model.picked = null
                                     live = Session(sheet, model.ink, erase, selection, handle, surface, bufferOrigin).also {
+                                        it.rows = { textRows.values.flatten() }
                                         it.selectShape(point,model.ink,transform.points(16.dp.toPx()))
                                         if (model.ink.shapeId == null) model.ink.shapeMenu = false
                                     }
@@ -482,15 +508,18 @@ internal class PageInk {
                                 if (change.isPen() || !guard.rejectFinger) {
                                     if (elapsed >= viewConfiguration.longPressTimeoutMillis)
                                         model.tapeMenu = pageId to tape
-                                    else if (isElementTap(action.distance, elapsed))
-                                        model.openedTapes[tape.id] = model.openedTapes[tape.id] != true
+                                    else if (isElementTap(action.distance, elapsed)) {
+                                        val open = model.openedTapes[tape.id] != true
+                                        val group = sheetNow?.tapeGroup(tape) ?: setOf(tape.id)
+                                        for (id in group) if (open) model.openedTapes[id] = true else model.openedTapes.remove(id)
+                                    }
                                 }
                             } else if (action.handle != null && target != null && action.distance > 8f) {
                                 val page = action.page
                                 val delta = change.position - action.down.position
                                 val drag = target.box.drag(action.handle, transform.points(delta.x),
                                     transform.points(delta.y), page.width, page.height)
-                                moving = Picked(elements = listOf(target)).transform(drag).elements.single()
+                                moving = Picked(elements = listOf(target)).transform(drag, keepText = true).elements.single()
                                 if (!change.pressed) model.replaceElement(pageId, target, moving)
                             } else if (!change.pressed && isElementTap(action.distance, change.uptimeMillis - action.down.uptimeMillis)
                                 && (target != null || action.wasSelected)) {
@@ -716,7 +745,7 @@ private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: Pe
     }
     if (live != null && !live.frontBuffered && !live.editingShape) Canvas(Modifier.matchParentSize()) {
         if (live.tip != null) scale(transform.pixelsPerPoint, pivot = Offset.Zero) {
-            live.trace.draw(drawContext.canvas.nativeCanvas, renderer, matrix)
+            for (trace in live.traces) trace.draw(drawContext.canvas.nativeCanvas, renderer, matrix)
             live.previewDrawn()
         }
     }

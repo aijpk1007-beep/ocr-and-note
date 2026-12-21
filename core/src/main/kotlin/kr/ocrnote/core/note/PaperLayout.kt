@@ -12,7 +12,25 @@ data class PageScale(val pixelsPerPoint: Float) {
     fun points(px: Float) = px / pixelsPerPoint
 }
 
-data class Content(val text: String = "", val path: String? = null, val ratio: Float = 4f / 3)
+// pixels: 그림 원본의 가로 픽셀(모르면 0). 작은 그림을 억지로 키우지 않는 데 쓴다.
+data class Content(val text: String = "", val path: String? = null, val ratio: Float = 4f / 3, val pixels: Int = 0)
+
+// 그림을 처음 넣을 때 쪽 너비의 40%까지만 쓴다. 픽셀 하나를 0.5pt(약 144dpi)로 보고, 원래 작은 그림은 그대로 둔다.
+const val PICTURE_SHARE = .4f
+const val POINTS_PER_PIXEL = .5f
+
+fun pictureSize(ratio: Float, pixels: Int, pageWidth: Float, pageHeight: Float): Pair<Float, Float> {
+    val shape = ratio.takeIf { it.isFinite() && it > 0 } ?: (4f / 3)
+    var w = pageWidth * PICTURE_SHARE
+    if (pixels > 0) w = minOf(w, pixels * POINTS_PER_PIXEL)
+    w = minOf(w, pageHeight * PICTURE_SHARE * shape).coerceAtLeast(1f)
+    return w to w / shape
+}
+
+// 보이는 화면의 가운데(쪽 안 비율)에 그림을 놓되 쪽 밖으로 나가지 않게 한다.
+fun centeredBox(w: Float, h: Float, pageWidth: Float, pageHeight: Float, fx: Float = .5f, fy: Float = .5f) =
+    PaperBox((fx.coerceIn(0f, 1f) * pageWidth - w / 2).coerceIn(0f, maxOf(0f, pageWidth - w)),
+        (fy.coerceIn(0f, 1f) * pageHeight - h / 2).coerceIn(0f, maxOf(0f, pageHeight - h)), w, h)
 data class Placement(val page: Int, val y: Float, val w: Float, val h: Float, val content: Content)
 
 // 한글 전각 기준으로 보수적으로 추정한다. UTF-16 서로게이트 쌍은 분리하지 않는다.
@@ -68,9 +86,8 @@ fun layoutPaper(items: List<Content>, top: Float = MARGIN): List<Placement> = bu
     }
     for (item in items) {
         if (item.path != null) {
-            val ratio = item.ratio.takeIf { it.isFinite() && it > 0 } ?: (4f / 3)
-            val height = minOf(BODY, INNER / ratio)
-            place(item, minOf(INNER, BODY * ratio), height)
+            val (w, h) = pictureSize(item.ratio, item.pixels, PAGE_WIDTH, PAGE_HEIGHT)
+            place(item, w, h)
         } else for (part in paragraphs(item.text)) {
             place(item.copy(text = part), INNER, textHeight(part, INNER))
         }
