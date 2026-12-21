@@ -41,6 +41,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kr.ocrnote.PenInputs
 import kr.ocrnote.core.note.Dock
+import kr.ocrnote.core.note.PAGE_GUTTER
 import kr.ocrnote.core.note.Nib
 import kr.ocrnote.core.note.predictFrom
 import kr.ocrnote.data.*
@@ -452,14 +453,10 @@ class ScreenPhotoTest {
         val page = ui.onNodeWithTag(sheet.page.id)
         ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet))) }
         ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && page.isDisplayed() }
-        // 태블릿 가로에서 공책만 열면 두 쪽 펼쳐 보기가 기본이다.
-        if (device == "land") {
-            check(model.pageView == PageView.DOUBLE)
-            ui.runOnIdle { model.pageView = PageView.CONTINUOUS; model.wholePage = false }
-            ui.waitForIdle()
-        }
+        // 한 쪽뿐인 공책은 태블릿 가로에서도 화면 너비에 맞춘다.
+        check(model.pageView == PageView.CONTINUOUS && !model.wholePage)
         val bounds = page.fetchSemanticsNode().boundsInRoot
-        if (device != "land") check(bounds.width >= ui.onRoot().fetchSemanticsNode().boundsInRoot.width * .97f)
+        fitsWidth(sheet.page.id)
         photos("a4-$device", note.title)
         if (device == "land") {
             val pen = ui.onNodeWithContentDescription("펜")
@@ -503,6 +500,83 @@ class ScreenPhotoTest {
             ui.onNodeWithText("너비 맞춤").performClick()
             ui.waitUntil(10000) { page.fetchSemanticsNode().boundsInRoot.width == bounds.width }
         }
+    }
+
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-xhdpi")
+    fun newBookFillsTabletPortrait() = newBook("tablet-port", tablet = true)
+
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-xhdpi")
+    fun newBookFillsTabletLandscape() = newBook("tablet-land", tablet = true)
+
+    @Test fun newBookFillsPhone() = newBook("phone", tablet = false)
+
+    private fun newBook(device: String, tablet: Boolean) {
+        start()
+        ui.onNodeWithContentDescription("추가").performClick()
+        ui.onNodeWithText("새 공책").performClick()
+        ui.onNodeWithText("속지").performClick()
+        ui.onNodeWithText(if (tablet) "이 기기 화면에 맞춤" else "A4").assertIsSelected()
+        ui.onNodeWithText("가는 줄").performClick()
+        ui.onNodeWithText("만들기").performClick()
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && model.document != null }
+        val page = ui.runOnIdle { model.document!!.sheets.single().page }
+        val screen = model.getApplication<android.app.Application>().resources.configuration
+        val ratio = if (!tablet) 842f / 595f
+            else maxOf(screen.screenWidthDp, screen.screenHeightDp).toFloat() / minOf(screen.screenWidthDp, screen.screenHeightDp)
+        check(page.width == 595f && kotlin.math.abs(page.height / page.width - ratio) < .001f) {
+            "${page.width} x ${page.height}, $ratio"
+        }
+        fitsWidth(page.id)
+        ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
+        photos("042-$device", "저장됨")
+    }
+
+    private fun fitsWidth(pageId: String) {
+        ui.waitForIdle()
+        val width = ui.onNodeWithTag(pageId).fetchSemanticsNode().boundsInRoot.width
+        val root = ui.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val gutter = PAGE_GUTTER * model.getApplication<android.app.Application>().resources.displayMetrics.density
+        check(kotlin.math.abs(width - (root - 2 * gutter)) <= 1.5f) { "page $width, screen $root" }
+    }
+
+    @Test fun twoFingerDoubleTapFitsWidth() {
+        start()
+        val note = Note(title = "되돌리기")
+        val sheet = note.sheet(0)
+        ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet))) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && ui.onNodeWithTag(sheet.page.id).isDisplayed() }
+        fun tap() = ui.onRoot().performTouchInput {
+            down(0, center - Offset(60f, 0f))
+            down(1, center + Offset(60f, 0f))
+            advanceEventTime(60)
+            up(0)
+            up(1)
+        }
+        for (whole in listOf(false, true)) {
+            ui.runOnIdle { model.wholePage = whole; model.zoom = if (whole) 1f else 2.5f }
+            ui.waitForIdle()
+            tap()
+            // 한 번만 쳐서는 돌아가지 않는다.
+            ui.runOnIdle { check(model.wholePage || model.zoom > 1f || whole) }
+            tap()
+            ui.runOnIdle { check(!model.wholePage && model.zoom == 1f) { "${model.wholePage} ${model.zoom}" } }
+            fitsWidth(sheet.page.id)
+            ui.mainClock.advanceTimeBy(1000)
+        }
+        ui.runOnIdle { check(model.document!!.sheets.single().strokes.isEmpty()) }
+    }
+
+    @Test @Config(qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun landscapeTwoPagesShareTheWidth() {
+        start()
+        val note = Note(title = "두 쪽")
+        val sheets = List(2) { note.sheet(it) }
+        ui.runOnIdle { model.open(newBook = Document(note, sheets)) }
+        ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && ui.onNodeWithTag(sheets[1].page.id).isDisplayed() }
+        check(model.pageView == PageView.DOUBLE && !model.wholePage)
+        val (left, right) = sheets.map { ui.onNodeWithTag(it.page.id).fetchSemanticsNode().boundsInRoot }
+        val root = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        check(left.left <= PAGE_GUTTER + 1 && right.right >= root.right - PAGE_GUTTER - 1) { "$left $right $root" }
     }
 
     @Test fun reopenZoomedNotebook() {
