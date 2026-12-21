@@ -119,6 +119,26 @@ class NotePdfTest {
         return PDDocument.load(output.toByteArray())
     }
 
+    @Test fun filledGridAndBentArrowStayVector() {
+        val a = InkPoint(20f, 20f)
+        val b = InkPoint(140f, 140f)
+        val grid = shapePoints(ShapeKind.GRID, a, b)
+        val filled = grid.copy(figure = grid.figure!!.copy(fill = 0x690000ff))
+        val curve = arrow(a, b, InkPoint(45f, 90f), ArrowHead.TRIANGLE)
+        val shapes = listOf(filled, curve).mapIndexed { index, points ->
+            pen.copy(id = "vector$index", tool = InkTool.SHAPE, points = points)
+        }
+        pdf(listOf(base.copy(strokes = shapes)), PdfOptions(paper = false)).use { doc ->
+            val page = doc.getPage(0)
+            assertFalse(page.resources.xObjectNames.any())
+            val ops = page.contents.bufferedReader().use { it.readText() }.split(Regex("""\s+"""))
+            assertEquals(2, ops.count { it == "f" })
+            assertEquals(2, ops.count { it == "S" })
+            assertEquals(9, ops.count { it == "m" })
+            assertTrue(ops.contains("gs"))
+        }
+    }
+
     @Test fun styledVectorsSurviveExport() {
         val sheets = LineStyle.entries.map { style ->
             val points = InkPoints(listOf(InkPoint(0f, 20f), InkPoint(60f, 20f)), 0, style)

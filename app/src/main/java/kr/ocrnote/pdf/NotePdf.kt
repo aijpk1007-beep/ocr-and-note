@@ -144,6 +144,17 @@ private fun PDPageContentStream.ink(line: Stroke, alpha: PDExtendedGraphicsState
     pencil: PDExtendedGraphicsState, check: () -> Unit) {
     if (line.points.samples.isEmpty()) return
     saveGraphicsState()
+    line.points.interior(line.color)?.let { (polygon, argb) ->
+        saveGraphicsState()
+        color(argb)
+        if (Color.alpha(argb) != 255) setGraphicsStateParameters(PDExtendedGraphicsState().apply {
+            nonStrokingAlphaConstant = Color.alpha(argb) / 255f
+        })
+        polygon.forEachIndexed { i, p -> if (i == 0) moveTo(p.x,p.y) else lineTo(p.x,p.y) }
+        closePath()
+        fill()
+        restoreGraphicsState()
+    }
     color(line.color)
     val marker = line.tool == InkTool.HIGHLIGHTER
     if (marker) setGraphicsStateParameters(alpha)

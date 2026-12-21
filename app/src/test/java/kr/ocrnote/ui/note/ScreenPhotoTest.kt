@@ -1695,6 +1695,12 @@ class ScreenPhotoTest {
         icon("도형")
         choose("사각형")
         photos("shape-tools", "비율 고정 · 정사각형")
+        ui.onNodeWithText("말풍선").performScrollTo()
+        choose("별")
+        photos("shape-star", "별 5개 꼭짓점")
+        ui.onNodeWithText("X 표시").performScrollTo()
+        photos("shape-more", "격자")
+        ui.onNodeWithText("사각형").performScrollTo().performClick()
         fun drag(x: Int, y: Int, x2: Int, y2: Int) {
             val o = origin()
             stylus(o + Offset(x.toFloat(), y.toFloat()), o + Offset(x2.toFloat(), y2.toFloat()))
@@ -1715,6 +1721,32 @@ class ScreenPhotoTest {
         stylus(origin() + Offset(50f, 80f))
         drag(125, 320, 340, 480)
         ui.runOnIdle { check(current().strokes.size == 4 && current().strokes.all { it.tool == InkTool.SHAPE }) }
+        stylus(origin() + Offset(95f,160f))
+        photos("shape-edit", "선 색")
+        choose("채우기")
+        choose("반투명")
+        icon("도형 메뉴 닫기")
+        val before = ui.runOnIdle { current().strokes.first().points }
+        drag(95,160,120,190)
+        ui.runOnIdle {
+            check(current().strokes.size == 4)
+            check(current().strokes.first().points.samples.first().x > before.samples.first().x)
+            check(before.figure!!.fill ushr 24 == 105)
+            model.replay(true)
+            check(current().strokes.first().points == before)
+            model.replay(true)
+        }
+        stylus(origin() + Offset(290f,165f))
+        choose("화살촉")
+        photos("arrow-grips", "열린 삼각")
+        icon("도형 메뉴 닫기")
+        drag(290,165,290,250)
+        photos("arrow-bend", label.text)
+        ui.runOnIdle {
+            val arrow = current().strokes[1].points.samples
+            check(current().strokes.size == 4 && arrow[32].y > arrow.first().y)
+            model.replay(true)
+        }
         icon("펜")
         photos("shapes", label.text)
         icon("올가미")

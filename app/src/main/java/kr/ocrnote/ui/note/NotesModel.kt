@@ -703,6 +703,8 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         private set
 
     internal fun clearSelection() {
+        ink.shapeId = null
+        ink.shapeMenu = false
         editing = null
         selected = null
         picked = null

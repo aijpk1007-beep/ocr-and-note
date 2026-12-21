@@ -85,6 +85,9 @@ internal class InkSettings(context: Context) {
 
     var lasso by mutableStateOf(false)
     var shapes by mutableStateOf(false)
+    var vertices by mutableIntStateOf(5)
+    var shapeId by mutableStateOf<String?>(null)
+    var shapeMenu by mutableStateOf(false)
     var shape by mutableStateOf(ShapeKind.LINE)
     var fixed by mutableStateOf(false)
     var straighten by mutableStateOf(prefs.getBoolean("straighten", true))
