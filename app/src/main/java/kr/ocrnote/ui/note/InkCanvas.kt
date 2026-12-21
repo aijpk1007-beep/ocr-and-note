@@ -10,6 +10,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.ink.authoring.InProgressStrokesView
+import kr.ocrnote.HIGHLIGHT_ALPHA
 import kr.ocrnote.LivePen
 import kr.ocrnote.PenSurface
 import kr.ocrnote.inkStrokes
@@ -49,13 +50,18 @@ import kr.ocrnote.core.note.DIM_ALPHA
 private const val TAP_SLOP = 14f
 
 // A single fill keeps a marker translucent even where its round segments overlap.
-internal class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color: Int) {
+internal class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color: Int, private val softInk: Boolean = false) {
     var interior: Pair<Path, Paint>? = null
     var meshes = emptyList<InkStroke>()
     fun draw(canvas: android.graphics.Canvas, renderer: CanvasStrokeRenderer, matrix: Matrix) {
         interior?.let { (area, brush) -> canvas.drawPath(area, brush) }
         if (meshes.isEmpty()) canvas.drawPath(path, paint)
-        else for (mesh in meshes) renderer.draw(canvas, mesh, matrix)
+        else if (softInk) {
+            // 불투명하게 그린 획을 한 겹으로 합쳐 한 번만 반투명 처리한다. 한 획 안의 겹침은 진해지지 않는다.
+            val layer = canvas.saveLayerAlpha(null, HIGHLIGHT_ALPHA)
+            for (mesh in meshes) renderer.draw(canvas, mesh, matrix)
+            canvas.restoreToCount(layer)
+        } else for (mesh in meshes) renderer.draw(canvas, mesh, matrix)
     }
 
     val path = Path()
@@ -108,7 +114,7 @@ internal class TraceCache {
     }
 }
 
-internal fun Stroke.trace(finished: InkStroke? = null) = Trace(width, points.sensitivity, tool, color).apply {
+internal fun Stroke.trace(finished: InkStroke? = null) = Trace(width, points.sensitivity, tool, color, softInk = points.nib == Nib.HIGHLIGHT).apply {
     points.interior(color)?.let { (polygon, argb) ->
         outline(polygon)
         interior = Path(path) to Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = argb }
@@ -189,7 +195,9 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
 
     private var pen = view?.takeIf {
         !erase && !selecting && shape == null && settings.brush.tool != InkTool.TAPE && settings.brush.style == LineStyle.SOLID &&
-            !(settings.brush.tool == InkTool.HIGHLIGHTER && settings.brush.mode != MarkerMode.FREE)
+            !(settings.brush.tool == InkTool.HIGHLIGHTER && settings.brush.mode != MarkerMode.FREE) &&
+            // 형광펜은 앞 버퍼 대신 일반 그리기로 보여 줘서 젖은 획도 저장된 획과 같은 한 겹으로 그린다.
+            settings.brush.activeNib != Nib.HIGHLIGHT
     }?.let { LivePen(it, settings.brush.activeNib, settings.brush.sensitivity, origin) }
     val frontBuffered get() = pen != null && snapped == null
     val editingShape get() = target != null

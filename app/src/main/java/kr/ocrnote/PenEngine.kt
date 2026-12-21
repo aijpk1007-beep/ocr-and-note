@@ -16,10 +16,13 @@ import androidx.ink.strokes.StrokeInput
 import kr.ocrnote.core.note.*
 import kr.ocrnote.data.Stroke
 
+internal const val HIGHLIGHT_ALPHA = 105
+
 internal fun Nib.inkColor(color: Int) =
     when (this) {
         Nib.PENCIL -> (color and 0xffffff) or (155 shl 24)
-        Nib.HIGHLIGHT -> (color and 0xffffff) or (105 shl 24)
+        // 형광펜은 불투명으로 그린 뒤 한 획 단위로 한 번만 반투명 처리한다(HIGHLIGHT_ALPHA).
+        Nib.HIGHLIGHT -> color or (255 shl 24)
         else -> color
     }
 
