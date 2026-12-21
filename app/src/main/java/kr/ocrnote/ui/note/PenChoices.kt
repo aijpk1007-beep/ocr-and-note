@@ -14,6 +14,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.*
+import kr.ocrnote.core.note.WidthKind
+import kr.ocrnote.data.InkTool
 import kr.ocrnote.core.note.wheelHS
 import kr.ocrnote.ui.*
 import kotlin.math.roundToInt
@@ -80,15 +85,78 @@ internal fun WidthChoices(brush: Brush, choose: (Brush) -> Unit) {
     }
 }
 
+/** Real size on the screen: dp is 1/160 inch, so 1mm is about 6.3dp. */
+internal fun mmDp(mm: Float, min: Float = 2f, max: Float = 30f) = (mm * 160f / 25.4f).coerceIn(min, max).dp
+
+/** A short wavy stroke in the current pen, colour and width. */
 @Composable
-internal fun FineWidth(settings: InkSettings) {
-    val brush = settings.brush
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Muted("굵기 ${brush.width}", Modifier.width(82.dp))
-        Slider(brush.width * 10, { value ->
-            val units = value.roundToInt()
-            val preset = brush.widths.indexOf(units / 10f)
-            settings.applyBrush(if (preset >= 0) brush.preset(preset) else brush.copy(tenths = units))
-        }, valueRange = 1f..brush.widths.last() * 10)
+internal fun StrokePreview(brush: Brush, modifier: Modifier = Modifier) {
+    val ink = Color(brush.color)
+    val paper = if (ink.luminance() > .4f) PaperColors.ink else PaperColors.sheet
+    val alpha = if (brush.tool == InkTool.HIGHLIGHTER) .55f else 1f
+    Canvas(modifier.fillMaxWidth().height(40.dp).background(paper, MaterialTheme.shapes.small)
+        .semantics { contentDescription = "굵기 미리보기 ${"%.2f".format(brush.mm)}mm" }) {
+        val path = androidx.compose.ui.graphics.Path().apply {
+            val w = size.width
+            val h = size.height
+            moveTo(w * .08f, h * .6f)
+            cubicTo(w * .25f, h * .1f, w * .4f, h * .1f, w * .5f, h * .5f)
+            cubicTo(w * .6f, h * .9f, w * .75f, h * .9f, w * .92f, h * .4f)
+        }
+        drawPath(path, ink.copy(alpha = alpha), style = androidx.compose.ui.graphics.drawscope.Stroke(
+            mmDp(brush.mm * (if (brush.tool == InkTool.HIGHLIGHTER) brush.reach.fraction else 1f), 1f, 36f).toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round))
     }
+}
+
+/** A thin bar with a round handle and ticks; the value is shown on the right. */
+@Composable
+internal fun ValueSlider(label: String, value: String, fraction: Float, ticks: Int,
+                         change: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val tick = MaterialTheme.colorScheme.outline
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Muted(label, Modifier.width(78.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 11.dp)) {
+                for (i in 0..ticks) {
+                    val x = size.width * i / ticks
+                    drawLine(tick.copy(alpha = .6f), Offset(x, size.height * .72f), Offset(x, size.height), 1.dp.toPx())
+                }
+            }
+            Slider(fraction, change, Modifier.semantics { contentDescription = "$label $value" }, valueRange = 0f..1f)
+        }
+        Muted(value, Modifier.width(66.dp), )
+    }
+}
+
+@Composable
+internal fun WidthPanel(settings: InkSettings) {
+    val brush = settings.brush
+    val kind = brush.kind
+    val label = if (brush.tool == InkTool.PEN) "굵기" else "높이"
+    ValueSlider(label, "%.2fmm".format(brush.mm), kind.fraction(brush.mm),
+        ((kind.maxMm - kind.minMm) / if (kind == WidthKind.PEN) .5f else 1f).toInt(),
+        { settings.applyBrush(brush.withMm(kind.fromFraction(it))) })
+    // Quick picks drawn at their real thickness; a long press stores the current width in that slot.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        settings.presets(kind).forEachIndexed { i, mm ->
+            val size = mmDp(mm, 4f, 30f)
+            Box(Modifier.size(44.dp).clip(CircleShape)
+                .background(if (kotlin.math.abs(mm - brush.mm) < .001f) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                .semantics { contentDescription = "굵기 점 ${i + 1} %.2fmm, 길게 누르면 지금 굵기를 저장".format(mm)
+                    role = Role.Button
+                    onClick { settings.applyBrush(brush.withMm(mm)); true }
+                    onLongClick { settings.savePresetWidth(kind, i, brush.mm); true } }
+                .combinedClickable(onLongClick = { settings.savePresetWidth(kind, i, brush.mm) },
+                    onClick = { settings.applyBrush(brush.withMm(mm)) }),
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.size(size).background(MaterialTheme.colorScheme.onSurface, CircleShape))
+            }
+        }
+    }
+    Muted("점을 길게 누르면 지금 굵기를 저장해요")
+    if (brush.tool != InkTool.TAPE) ValueSlider("압력 감도", "${brush.sensitivity}%", brush.sensitivity / 100f, 10,
+        { settings.applyBrush(brush.copy(sensitivity = (it * 100).roundToInt())) })
+    ValueSlider("손떨림 보정", "${brush.smoothing}%", brush.smoothing / 100f, 10,
+        { settings.applyBrush(brush.copy(smoothing = (it * 100).roundToInt())) })
 }

@@ -11,8 +11,8 @@ internal data class Brush(
     val tool: InkTool = InkTool.PEN,
     val color: Int = 0xff202632.toInt(),
     val size: Int = 2,
-    val sensitivity: Int = 50,
-    val smoothing: Int = 20,
+    val sensitivity: Int = 30,
+    val smoothing: Int = 30,
     val style: LineStyle = LineStyle.SOLID,
     val mode: MarkerMode = MarkerMode.FIT,
     val nib: Nib = Nib.FOUNTAIN,
@@ -25,13 +25,17 @@ internal data class Brush(
     // 손으로 긋는 형광펜은 칠하는 높이만큼 굵기를 줄인다. 글자 맞춤은 줄 높이를 기준으로 한다.
     val drawWidth get() = if (tool == InkTool.HIGHLIGHTER) width * reach.fraction else width
     fun preset(index: Int) = copy(size = index, tenths = 0)
+    val kind get() = if (tool == InkTool.PEN) WidthKind.PEN else WidthKind.HIGHLIGHTER
+    /** The width as shown to the user: millimetres on the paper, on the 0.05mm grid. */
+    val mm get() = snapMm(pointsToMm(width))
+    fun withMm(value: Float) = copy(tenths = mmToTenths(kind.clamp(value)))
 }
 
 private fun SharedPreferences.readBrush(key: String, default: Brush): Brush = Brush(
     if (getBoolean("$key.tape", default.tool == InkTool.TAPE)) InkTool.TAPE else
     if (getBoolean("$key.marker", default.tool == InkTool.HIGHLIGHTER)) InkTool.HIGHLIGHTER else InkTool.PEN,
     getInt("$key.color", default.color), getInt("$key.size", default.size).coerceIn(0, 6),
-    getInt("$key.pressure", default.sensitivity), getInt("$key.smoothing", 20),
+    getInt("$key.pressure", default.sensitivity), getInt("$key.smoothing", default.smoothing),
     LineStyle.entries.firstOrNull { it.name == getString("$key.style", null) } ?: LineStyle.SOLID,
     MarkerMode.entries.firstOrNull { it.name == getString("$key.mode", null) } ?: MarkerMode.FIT,
     Nib.pens.firstOrNull { it.name == getString("$key.nib", null) } ?: default.nib,
@@ -58,6 +62,32 @@ internal class InkSettings(context: Context) {
         singlePress = action
         prefs.edit { putString("singlePress", action.name) }
     }
+
+    var menuHintSeen by mutableStateOf(prefs.getBoolean("menuHint", false))
+        private set
+
+    fun seeMenuHint() {
+        menuHintSeen = true
+        prefs.edit { putBoolean("menuHint", true) }
+    }
+
+    private val presetStore = mutableStateMapOf<WidthKind, List<Float>>().also { map ->
+        for (kind in WidthKind.entries) map[kind] = decodePresets(prefs.getString("mm.${kind.name}", null), kind)
+    }
+
+    /** Quick-pick dot widths (mm) for a pen kind. */
+    fun presets(kind: WidthKind): List<Float> = presetStore.getValue(kind)
+
+    fun savePresetWidth(kind: WidthKind, index: Int, mm: Float) {
+        val next = savePreset(presets(kind), index, mm, kind)
+        presetStore[kind] = next
+        prefs.edit { putString("mm.${kind.name}", encodePresets(next)) }
+    }
+
+    /** Each pen type remembers its own pressure sensitivity and shake correction. */
+    fun withNib(nib: Nib): Brush = brush.copy(nib = nib,
+        sensitivity = prefs.getInt("nib.${nib.name}.pressure", Brush().sensitivity),
+        smoothing = prefs.getInt("nib.${nib.name}.smoothing", Brush().smoothing))
 
     var hideBars by mutableStateOf(prefs.getBoolean("hideBars", true))
         private set
@@ -163,6 +193,8 @@ internal class InkSettings(context: Context) {
         brush = next
         prefs.edit {
             writeBrush("last", next).writeBrush(next.tool.name, next)
+            if (next.tool == InkTool.PEN) putInt("nib.${next.nib.name}.pressure", next.sensitivity)
+                .putInt("nib.${next.nib.name}.smoothing", next.smoothing)
             putString("recent", recent.joinToString(","))
         }
     }

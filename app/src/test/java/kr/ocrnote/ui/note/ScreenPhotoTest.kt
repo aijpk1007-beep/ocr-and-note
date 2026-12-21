@@ -1110,14 +1110,15 @@ class ScreenPhotoTest {
         ui.onNodeWithText("멈추면 도형 고치기").performScrollTo().assertIsDisplayed()
         ui.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.SetProgress))[0].performSemanticsAction(
             androidx.compose.ui.semantics.SemanticsActions.SetProgress
-        ) { it(37f) }
+        ) { it(.5f) }
         ui.onNodeWithText("세부 설정 ▴").performScrollTo().performClick()
         ui.onNodeWithContentDescription("즐겨찾기 추가").performClick()
         ui.runOnIdle {
             check(ink.brush.nib == Nib.PENCIL)
             val saved = InkSettings(host.context)
-            check(saved.custom == ink.custom && saved.custom.isNotEmpty())
-            check(saved.favorites.first() == ink.brush && saved.brush.width == 3.7f)
+            check(saved.custom == ink.custom && saved.custom.isNotEmpty()) { "custom" }
+            check(saved.favorites.first() == ink.brush) { "fav ${saved.favorites.first()} ${ink.brush}" }
+            check(kotlin.math.abs(saved.brush.mm - 1.55f) < 1e-4f) { "mm ${saved.brush}" }
         }
         ui.onNodeWithContentDescription("도구 설정 닫기").performClick()
         fun event(action: Int, button: Int, at: Offset = Offset(root.right - 8f, root.bottom - 8f)) {
@@ -1154,20 +1155,26 @@ class ScreenPhotoTest {
         photos("$prefix-round-pens", note.title)
         ui.onNodeWithContentDescription("펜 볼펜").performClick()
         ui.runOnIdle { check(ink.brush.nib == Nib.BALL && !ink.panel) }
-        ui.onNodeWithContentDescription("펜 종류").assertIsDisplayed()
+        // 항목을 고르면 메뉴가 닫힌다
+        ui.onNodeWithContentDescription("빠른 메뉴").assertDoesNotExist()
+        press(root.center)
+        ui.runOnIdle { event(MotionEvent.ACTION_HOVER_EXIT, 0) }
         ui.onNodeWithContentDescription("색 고르기").performClick()
         photos("$prefix-round-colors", note.title)
         val colors = (ink.recent + ink.custom + kr.ocrnote.ui.PaperColors.palette).distinct().take(10)
         ui.onNodeWithContentDescription("고리 색 5").performClick()
         ui.runOnIdle { check(ink.brush.color == colors[4]) }
+        ui.onNodeWithContentDescription("빠른 메뉴").assertDoesNotExist()
+        press(root.center)
+        ui.runOnIdle { event(MotionEvent.ACTION_HOVER_EXIT, 0) }
         ui.onNodeWithContentDescription("굵기 고르기").performClick()
         ui.onNodeWithContentDescription("굵기 호").performTouchInput { swipe(centerRight - Offset(40f, 80f), centerRight - Offset(20f, -80f), 100) }
         photos("$prefix-round-width", note.title)
-        ui.runOnIdle { check(ink.brush.width != 2f) }
+        ui.runOnIdle { check(ink.brush.width != 2f && ink.brush.tenths > 0) }
         ui.onNodeWithContentDescription("펜 모양으로 돌아가기").performClick()
         // 메뉴 바깥에 바로 쓰면 메뉴가 닫히고 고른 색으로 써진다
         val before = model.document!!.sheets.single().strokes.size
-        stylus(root.center - Offset(120f, 0f), root.center - Offset(60f, 0f), root.center)
+        stylus(root.center - Offset(420f, 0f), root.center - Offset(360f, 0f), root.center - Offset(300f, 0f))
         ui.onNodeWithContentDescription("빠른 메뉴").assertDoesNotExist()
         ui.runOnIdle {
             val strokes = model.document!!.sheets.single().strokes
@@ -1928,11 +1935,10 @@ class ScreenPhotoTest {
         ui.onNodeWithText("붓펜").performClick()
         ui.runOnIdle { check(InkSettings(host.context).brush.nib == kr.ocrnote.core.note.Nib.BRUSH) }
         click("파랑")
-        click("굵기 4단계")
+        ui.onNode(hasContentDescription("굵기 점 4 ", substring = true)).performClick()
         click("즐겨찾기 추가")
-        ui.onNodeWithText("세부 설정 ▾").performScrollTo().performClick()
-        ui.onNodeWithText("손떨림 보정 20%").performScrollTo()
-        photos("pen-panel", "손떨림 보정 20%")
+        ui.onNodeWithText("손떨림 보정").performScrollTo()
+        photos("pen-panel", "손떨림 보정")
         click("지우개")
         ui.onNodeWithText("부분 지우기").performClick()
         photos("eraser", "부분 지우기")
