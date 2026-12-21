@@ -323,17 +323,20 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             GuardedMenu(view, { view = false }) {
                 for (mode in PageView.entries) DropdownMenuItem({ Text(mode.label) }, {
                     model.pageView = mode
-                    model.wholePage = mode != PageView.CONTINUOUS
+                    model.wholePage = mode == PageView.SINGLE
                     model.zoom = 1f
                     model.scrollTo = model.current
                     view = false
                 })
-                DropdownMenuItem({ Text(if (model.wholePage || model.zoom != 1f) "너비 맞춤" else "쪽 전체 보기") }, {
-                    model.wholePage = !model.wholePage && model.zoom == 1f
+                HorizontalDivider()
+                for ((label, whole) in listOf("너비 맞춤" to false, "쪽 전체 보기" to true)) DropdownMenuItem({ Text(label) }, {
+                    model.wholePage = whole
                     model.scrollTo = model.current
                     model.zoom = 1f
                     view = false
-                })
+                }, trailingIcon = if (model.wholePage == whole && (whole || model.zoom == 1f)) {
+                    { Icon(Icons.Default.Check, "사용 중") }
+                } else null)
             }
             GuardedMenu(pageSettings, { pageSettings = false }) {
                 DropdownMenuItem({ Text("PDF 쪽 넣기") }, { pageSettings = false; book() }, enabled = enabled)
@@ -479,10 +482,26 @@ private fun PageRows(doc: Document, model: NotesModel, mode: PageView, shield: @
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
         .pointerInput(Unit) {
+            val taps = TwoFingerTaps()
             awaitEachGesture {
-                awaitFirstDown(false, PointerEventPass.Initial)
+                val first = awaitFirstDown(false, PointerEventPass.Initial)
+                val starts = mutableMapOf(first.id to first.position)
+                var fingers = 1
+                var moved = first.isPen()
+                var last = first.uptimeMillis
+                var center = first.position
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
+                    // 손가락을 떼기 전에 이미 소비된 up은 Android의 취소(손바닥 무시 등)다.
+                    for (change in event.changes) {
+                        val start = starts.getOrPut(change.id) { change.position }
+                        if (change.isPen() || (change.changedToUpIgnoreConsumed() && change.isConsumed) ||
+                            (change.position - start).getDistance() > viewConfiguration.touchSlop) moved = true
+                    }
+                    val down = event.changes.count { it.pressed }
+                    fingers = maxOf(fingers, down)
+                    if (down == 2) center = event.calculateCentroid(useCurrent = true)
+                    last = event.changes.maxOf { it.uptimeMillis }
                     if (event.changes.any { it.isPen() }) {
                         event.changes.filterNot { it.isPen() }.forEach { it.consume() }
                     } else if (event.changes.count { it.pressed } >= 2) {
@@ -497,14 +516,24 @@ private fun PageRows(doc: Document, model: NotesModel, mode: PageView, shield: @
                         event.changes.forEach { it.consume() }
                     }
                 } while (event.changes.any { it.pressed })
+                if (taps.finished(first.uptimeMillis, last, fingers, moved)) {
+                    // 두 손가락 두 번 톡: 보던 자리를 가운데 두고 너비 맞춤으로 돌아간다.
+                    val old = if (model.wholePage) fit.floatValue else model.zoom
+                    model.wholePage = false
+                    model.zoom = 1f
+                    horizontal.dispatchRawDelta(-horizontal.value.toFloat())
+                    list.dispatchRawDelta((list.firstVisibleItemScrollOffset + center.y) * (1f / old - 1))
+                }
             }
         }) {
         val page = doc.sheets[model.current].page
-        val layout = pageFit((maxWidth.value - 6 * (columns - 1)) / columns, maxHeight.value, page.width, page.height)
+        // 두 쪽 보기에서도 바깥 여백은 양끝에 한 번씩만 둔다.
+        val column = (maxWidth.value - 2 * PAGE_GUTTER - 6 * (columns - 1)) / columns + 2 * PAGE_GUTTER
+        val layout = pageFit(column, maxHeight.value, page.width, page.height)
         SideEffect { fit.floatValue = layout.wholeZoom }
         val width = layout.width.dp * (if (model.wholePage) layout.wholeZoom else model.zoom)
         val rowWidth = width * columns + 6.dp * (columns - 1)
-        val margin = maxOf(3.dp, (maxWidth - rowWidth) / 2)
+        val margin = maxOf(PAGE_GUTTER.dp, (maxWidth - rowWidth) / 2)
         val density = LocalDensity.current
         val jump = model.jump
         LaunchedEffect(list, horizontal, width, margin, columns) {
@@ -551,11 +580,11 @@ private fun PageRows(doc: Document, model: NotesModel, mode: PageView, shield: @
         }
         Box(Modifier.horizontalScroll(horizontal)) {
             val paged = mode != PageView.CONTINUOUS && model.wholePage
-            val viewport = this@BoxWithConstraints.maxHeight - 6.dp
+            val viewport = this@BoxWithConstraints.maxHeight - (PAGE_GUTTER * 2).dp
             LazyColumn(Modifier.width(rowWidth + margin * 2), state = list,
                 flingBehavior = if (paged) androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(list)
                     else ScrollableDefaults.flingBehavior(),
-                horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(vertical = 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(vertical = PAGE_GUTTER.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items((doc.sheets.size + columns - 1) / columns, key = { doc.sheets[it * columns].page.id }) { row ->
                     Row(if (paged) Modifier.heightIn(min = viewport.coerceAtLeast(0.dp)) else Modifier,

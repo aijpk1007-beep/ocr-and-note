@@ -274,11 +274,12 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         current = doc?.sheets?.indexOfFirst { it.page.id == page }?.coerceAtLeast(0) ?: 0
         zoom = views.getFloat("$id.zoom", 1f)
         // 공책만 열었을 때 태블릿 가로라면 두 쪽 펼쳐 보기가 기본이다(PDF 교재와 나란히 보기 쪽은 제외).
-        val spread = wideScreen && parent == null && doc?.sheets?.firstOrNull()?.page?.pdfId == null &&
+        // 한 쪽뿐인 공책은 반쪽이 비므로 한 쪽을 화면 너비에 맞춘다. 어느 쪽이든 기본은 너비 맞춤이다.
+        val spread = wideScreen && parent == null && (doc?.sheets?.size ?: 0) > 1 && doc?.sheets?.firstOrNull()?.page?.pdfId == null &&
             views.getString("$id.view", null) == null
         pageView = PageView.entries.find { it.name == views.getString("$id.view", null) }
             ?: if (spread) PageView.DOUBLE else PageView.CONTINUOUS
-        wholePage = views.getBoolean("$id.whole", spread)
+        wholePage = views.getBoolean("$id.whole", false)
     }
 
     var zoom by mutableFloatStateOf(1f)
