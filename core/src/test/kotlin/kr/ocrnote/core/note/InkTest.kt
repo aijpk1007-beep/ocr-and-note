@@ -75,6 +75,29 @@ class InkTest {
         assertEquals(103f, InkPoint(100f, 0f, dt = 4).predictFrom(origin)!!.x)
     }
 
+    private fun meanWidth(nib: Nib, vararg path: Pair<Float, Float>): Float {
+        val pts = path.map { InkPoint(it.first, it.second, .5f, 4) }
+        return pts.zipWithNext { a, b -> nib.diameter(3f, 50, a, b) }.average().toFloat()
+    }
+
+    @Test fun calligraphyIsThickerOnVerticalStrokes() {
+        val nib = Nib.CALLIGRAPHY
+        val horizontal = meanWidth(nib, *Array(20) { 10f + it * 5 to 5f })
+        val vertical = meanWidth(nib, *Array(20) { 5f to 10f + it * 5 })
+        val rightDiagonal = meanWidth(nib, *Array(20) { 10f + it * 4 to 10f + it * 4 })
+        val leftDiagonal = meanWidth(nib, *Array(20) { 90f - it * 4 to 10f + it * 4 })
+        assertTrue(vertical >= horizontal * 2, "$vertical vs $horizontal")
+        assertTrue(leftDiagonal > rightDiagonal)
+        // A ball pen does not care about direction.
+        assertEquals(meanWidth(Nib.BALL, *Array(20) { 10f + it * 5 to 5f }),
+            meanWidth(Nib.BALL, *Array(20) { 5f to 10f + it * 5 }), 1e-4f)
+        // New nibs are stored by name and survive a reload.
+        for (n in listOf(Nib.CALLIGRAPHY, Nib.PAINT)) {
+            val ink = InkPoints(listOf(InkPoint(0f, 0f), InkPoint(9f, 9f, .7f, 5)), nib = n)
+            assertEquals(n, decodeInk(encodeInk(ink)).nib)
+        }
+    }
+
     @Test fun tiltedPenSurvivesPartialEraseAndReload() {
         val ink = InkPoints(listOf(InkPoint(0f, 0f), InkPoint(100f, 0f, .8f, 16, 1f)),
             63, nib = Nib.PENCIL, smoothing = 87)

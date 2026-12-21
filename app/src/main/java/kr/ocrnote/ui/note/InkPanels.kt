@@ -144,7 +144,10 @@ private fun Adjustment(label: String, value: Int, change: (Int) -> Unit) {
 private fun NibPreview(nib: Nib) {
     val color = MaterialTheme.colorScheme.onSurface
     val path = remember(nib, color) {
-        val samples = List(49) { i ->
+        val samples = if (nib == Nib.CALLIGRAPHY) {
+            // A "ㄱ" shape: the thin horizontal stroke and the thick vertical stroke.
+            List(30) { InkPoint(10f + it, 4f, .5f, 4) } + List(15) { InkPoint(39f, 5f + it, .5f, 4) }
+        } else List(49) { i ->
             val t = i / 48f
             InkPoint(5f + i, 11f - 5f * kotlin.math.sin(t * 6.28f),
                 .15f + .8f * kotlin.math.sin(t * 3.14f), 4, .4f)
