@@ -1,11 +1,13 @@
 package kr.ocrnote.core.note
 
 enum class Stationery(val label: String, val category: String = "기본") {
-    BLANK("빈 종이"), LINED("가는 줄"), BOLD("굵은 줄"), GRID("모눈"), DOT("점"),
+    BLANK("빈 종이"), LINED("가는 줄"), BOLD("굵은 줄"), GRID("모눈"), DOT("점"), SES("세이에스 줄"),
     CORNELL("코넬", "공부"), WIDE("코넬 넓게", "공부"), TOP("코넬 위", "공부"),
     ERRORS("오답 노트", "공부"), WORDS("단어장", "공부"), STUDY("공부 계획표", "공부"),
     DAY("하루 계획", "계획"), WEEK("주간", "계획"), TODO("할 일", "계획"),
-    WRITING("원고지", "쓰기"), MUSIC("오선지", "그 밖");
+    WRITING("원고지", "쓰기"), MUSIC("오선지", "그 밖"),
+    // 여러 쪽 세트의 쪽. 그림은 쪽에 저장된 정보(PageSpec)로 PaperSets가 그린다.
+    SET("세트 쪽", "세트");
 
     // Coordinates are page points, measured from the upper left.
     fun draw(w: Float, h: Float, line: (Float, Float, Float, Float) -> Unit) {
@@ -15,7 +17,11 @@ enum class Stationery(val label: String, val category: String = "기본") {
             for (i in 1..(h / step).toInt().coerceAtMost(200)) if (i * step < h) draw(i * step)
         }
         when (this) {
-            BLANK -> Unit
+            BLANK, SET -> Unit
+            SES -> {
+                PaperSets.ses(w, SES_TOP, h - SES_TOP, 0f) { x, y, r, b, _, _ -> line(x, y, r, b) }
+                PaperSets.sesVertical(SES_TOP, h - SES_TOP, 0f, w) { x, y, r, b, _, _ -> line(x, y, r, b) }
+            }
             DOT -> rows(LINE) { y ->
                 for (i in 1..(w / LINE).toInt().coerceAtMost(200)) {
                     val x = i * LINE
@@ -63,3 +69,5 @@ enum class Stationery(val label: String, val category: String = "기본") {
         }
     }
 }
+
+private const val SES_TOP = 45.36f

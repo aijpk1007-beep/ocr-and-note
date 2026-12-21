@@ -32,7 +32,7 @@ data class Note(
 
 enum class BlockType { TEXT, IMAGE }
 enum class Paper {
-    BLANK, LINED, BOLD, GRID, DOT, CORNELL, WIDE, TOP, ERRORS, WORDS, STUDY, DAY, WEEK, TODO, WRITING, MUSIC;
+    BLANK, LINED, BOLD, GRID, DOT, SES, CORNELL, WIDE, TOP, ERRORS, WORDS, STUDY, DAY, WEEK, TODO, WRITING, MUSIC, SET;
     private val template get() = Stationery.valueOf(name)
     val label get() = template.label
     val category get() = template.category
@@ -62,7 +62,33 @@ data class Page(
     @ColumnInfo(defaultValue = "0") val bottomMargin: Float = 0f,
     val retryFrom: String? = null,
     @ColumnInfo(defaultValue = "-1") val paperColor: Int = -1,
+    // 공책 세트(세이에스 코넬·리걸 패드·플래너)의 쪽 종류와 날짜. 그림은 이 정보로 그때그때 계산한다.
+    val paperData: String? = null,
+) {
+    val spec get() = PageSpec.parse(paperData)
+}
+
+/** 사용자가 만든 쪽 안 바로가기. 대상은 쪽 id라서 쪽을 더하거나 지우거나 옮겨도 유지된다. */
+@Entity(foreignKeys = [ForeignKey(Page::class, ["id"], ["pageId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("pageId")])
+data class Shortcut(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val pageId: String,
+    val x: Float, val y: Float, val w: Float, val h: Float,
+    val targetPageId: String,
+    @ColumnInfo(defaultValue = "''") val label: String = "",
 )
+
+object SetMigration : androidx.room.migration.Migration(13, 14) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Page ADD COLUMN paperData TEXT")
+        db.execSQL("""CREATE TABLE Shortcut (id TEXT NOT NULL PRIMARY KEY, pageId TEXT NOT NULL,
+            x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, targetPageId TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY(pageId) REFERENCES Page(id) ON UPDATE NO ACTION ON DELETE CASCADE)""")
+        db.execSQL("CREATE INDEX index_Shortcut_pageId ON Shortcut(pageId)")
+    }
+}
 
 @Entity(foreignKeys = [ForeignKey(Page::class, ["id"], ["pageId"], onDelete = ForeignKey.CASCADE)],
     indices = [Index("pageId", "position")])
@@ -191,6 +217,10 @@ interface NoteDao {
     @Upsert fun put(note: Note)
     @Insert fun insertPages(pages: List<Page>)
     @Insert fun insertLayers(layers: List<Layer>)
+    @Insert fun insertShortcuts(shortcuts: List<Shortcut>)
+    @Query("SELECT * FROM Shortcut WHERE pageId=:id") fun shortcuts(id: String): List<Shortcut>
+    @Query("SELECT s.* FROM Shortcut s JOIN Page p ON p.id=s.pageId WHERE p.noteId=:id")
+    fun bookShortcuts(id: String): List<Shortcut>
     @Query("SELECT l.* FROM Layer l JOIN Page p ON p.id=l.pageId WHERE p.noteId=:id ORDER BY l.position")
     fun bookLayers(id: String): List<Layer>
     @Query("""SELECT e.* FROM Element e JOIN Layer l ON l.id=e.layerId
@@ -218,7 +248,7 @@ interface NoteDao {
 
 @TypeConverters(InkConverter::class)
 @Database(entities = [Folder::class, Note::class, Page::class, Layer::class, Element::class, Stroke::class, StudyBundle::class, Member::class,
-    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class, Review::class, ReviewLog::class, Recording::class], version = 13, exportSchema = true)
+    SearchEntry::class, Tag::class, Excerpt::class, ExcerptTag::class, Review::class, ReviewLog::class, Recording::class, Shortcut::class], version = 14, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
     abstract fun notes(): NoteDao
     abstract fun search(): SearchDao

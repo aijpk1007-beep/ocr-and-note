@@ -35,7 +35,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import kr.ocrnote.data.*
+import kr.ocrnote.core.note.PageSpec
+import kr.ocrnote.core.note.PaperSets
+import kr.ocrnote.core.note.PlannerTheme
+import kr.ocrnote.core.note.SetKind
+import kr.ocrnote.core.note.SetOptions
 import kr.ocrnote.ui.*
 
 internal val Note.displayTitle get() = title.ifBlank { "제목 없음" }
@@ -216,8 +223,13 @@ private enum class Format(val label: String, val w: Float, val h: Float) {
     A4("A4", 595f, 842f), B5("B5", 499f, 709f), LETTER("레터", 612f, 792f), PHONE("폰 화면", 390f, 844f)
 }
 
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPaper(paper: Paper, tint: Int, w: Float, h: Float) {
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPaper(paper: Paper, tint: Int, w: Float, h: Float, data: String? = null) {
     drawRect(Color(tint))
+    val spec = if (paper == Paper.SET) PageSpec.parse(data) else null
+    if (spec != null) {
+        drawSetPage(spec, w, h)
+        return
+    }
     val color = if (tint == android.graphics.Color.BLACK) Color.Gray else PaperColors.rule
     val sx = size.width / w
     val sy = size.height / h
@@ -227,6 +239,27 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPaper(paper: P
         if (paper == Paper.DOT) drawCircle(color, maxOf(1f, sx * 1.4f), from)
         else drawLine(color, from, Offset(right * sx, bottom * sy), thickness)
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSetPage(spec: PageSpec, w: Float, h: Float) {
+    val sx = size.width / w
+    val sy = size.height / h
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    PaperSets.draw(spec, w, h, PaperSets.Pen(
+        line = { x, y, r, b, width, argb ->
+            drawLine(Color(argb), Offset(x * sx, y * sy), Offset(r * sx, b * sy), (width * sx).coerceAtLeast(1f))
+        },
+        fill = { x, y, bw, bh, argb -> drawRect(Color(argb), Offset(x * sx, y * sy), androidx.compose.ui.geometry.Size(bw * sx, bh * sy)) },
+        text = { text, x, y, textSize, argb, align ->
+            paint.color = argb
+            paint.textSize = textSize * sx
+            paint.textAlign = when (align) {
+                PaperSets.CENTER -> android.graphics.Paint.Align.CENTER
+                PaperSets.RIGHT -> android.graphics.Paint.Align.RIGHT
+                else -> android.graphics.Paint.Align.LEFT
+            }
+            if (paint.textSize >= 3f) drawIntoCanvas { it.nativeCanvas.drawText(text, x * sx, y * sy, paint) }
+        }))
 }
 
 @Composable
@@ -255,9 +288,9 @@ internal fun BookTags(model: NotesModel, initial: String, close: () -> Unit, sav
 }
 
 @Composable
-private fun PaperPreview(paper: Paper, tint: Int, w: Float, h: Float) {
+private fun PaperPreview(paper: Paper, tint: Int, w: Float, h: Float, data: String? = null) {
     Box(Modifier.fillMaxWidth().height(102.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.aspectRatio(w / h).border(1.dp, PaperColors.rule)) { drawPaper(paper, tint, w, h) }
+        Canvas(Modifier.aspectRatio(w / h).border(1.dp, PaperColors.rule)) { drawPaper(paper, tint, w, h, data) }
     }
 }
 
@@ -320,9 +353,20 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
     val file = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) { custom = it; pdf = true } }
     val image = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) { custom = it; pdf = false } }
     var tint by rememberSaveable { mutableIntStateOf(-1) }
+    var setCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var optionsFor by rememberSaveable { mutableStateOf<SetKind?>(null) }
+    val set = remember(setCode) { setCode?.let(::readSetOptions) }
     val w = if (landscape) format.h else format.w
     val h = if (landscape) format.w else format.h
     if (tagging) BookTags(model, tags, { tagging = false }) { tags = it }
+    optionsFor?.let { kind ->
+        SetOptionsSheet(kind, set?.takeIf { it.kind == kind }, { optionsFor = null }) { chosen, color ->
+            setCode = writeSetOptions(chosen)
+            custom = null
+            if (color != null) tint = color
+            optionsFor = null
+        }
+    }
     BackHandler(onBack = cancel)
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -334,10 +378,12 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
                 if (!cover.startsWith("pending:")) defaults.putString("cover", cover)
                 defaults.putString("paper", paper.name).putString("format", format.name)
                     .putBoolean("landscape", landscape).apply()
-                val note = Note(title = title.trim(), cover = if (useCover) cover else "none", paper = paper,
-                    folderId = model.folder, tagNames = tags, language = language)
+                val chosen = set.takeIf { custom == null }
+                val note = Note(title = title.trim(), cover = if (useCover) cover else "none",
+                    paper = if (chosen != null) Paper.SET else paper, folderId = model.folder, tagNames = tags, language = language)
                 val page = Page(noteId = note.id, position = 0, paper = paper, width = w, height = h, paperColor = tint)
                 if (custom != null && pdf) model.bookPdf(custom, note)
+                else if (chosen != null) model.open(newBook = Document(note, setSheets(chosen, note.id, w, h, tint)))
                 else model.open(newBook = Document(note, listOf(Sheet(page))), image = custom)
             }
         }
@@ -352,8 +398,9 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
                             Muted("표지")
                         }
                         PreviewChoice(!editingCover, { editingCover = false }) {
-                            custom?.let { CustomPreview(it, pdf) } ?: PaperPreview(paper, tint, w, h)
-                            Muted(if (custom == null) "속지" else if (pdf) "PDF 속지" else "그림 속지")
+                            custom?.let { CustomPreview(it, pdf) } ?: if (set != null) PaperPreview(Paper.SET, tint, w, h,
+                                PaperSets.plan(set).first().encode()) else PaperPreview(paper, tint, w, h)
+                            Muted(if (custom == null && set != null) PaperSets.badge(set) else if (custom == null) "속지" else if (pdf) "PDF 속지" else "그림 속지")
                         }
                     }
                 }
@@ -403,17 +450,33 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
                                 PaperDot(name, Color(c), tint == c) { tint = c }
                             }
                         }
-                        ChoiceRow(Paper.entries.map { it.category }.distinct(), category, true, { it }, true) { category = it }
-                        Paper.entries.filter { it.category == category }.chunked((this@BoxWithConstraints.maxWidth / 86.dp).toInt().coerceAtLeast(1)).forEach { row ->
+                        ChoiceRow(Paper.entries.filter { it != Paper.SET }.map { it.category }.distinct(), category, true, { it }, true) { category = it }
+                        val sets = SetKind.entries.filter { it.category == category }
+                        val choices: List<Any> = Paper.entries.filter { it.category == category && it != Paper.SET } + sets
+                        choices.chunked((this@BoxWithConstraints.maxWidth / 86.dp).toInt().coerceAtLeast(1)).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 row.forEach { option ->
-                                    val selected = option == paper && custom == null
-                                    PreviewChoice(selected, { paper = option; custom = null }) {
-                                        Box {
-                                            PaperPreview(option, tint, w, h)
-                                            if (selected) PreviewCheck()
+                                    if (option is SetKind) {
+                                        val sample = SetOptions(option)
+                                        val selected = set?.kind == option && custom == null
+                                        PreviewChoice(selected, { optionsFor = option }) {
+                                            Box {
+                                                PaperPreview(Paper.SET, if (option == SetKind.LEGAL) 0xFFFFF9C4.toInt() else tint, w, h,
+                                                    PaperSets.plan(sample).first().encode())
+                                                if (selected) PreviewCheck()
+                                            }
+                                            Muted(option.label, lines = 2)
+                                            Muted(PaperSets.badge(if (selected) set!! else sample))
                                         }
-                                        Muted(option.label)
+                                    } else if (option is Paper) {
+                                        val selected = option == paper && custom == null && set == null
+                                        PreviewChoice(selected, { paper = option; custom = null; setCode = null }) {
+                                            Box {
+                                                PaperPreview(option, tint, w, h)
+                                                if (selected) PreviewCheck()
+                                            }
+                                            Muted(option.label)
+                                        }
                                     }
                                 }
                             }
@@ -429,4 +492,66 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
             }
         }
     }
+}
+
+private fun writeSetOptions(o: SetOptions) = listOf(o.kind.code, o.count, o.perSection, o.year, if (o.mondayStart) 1 else 0,
+    o.theme.ordinal, o.firstMonth, o.months).joinToString(",")
+
+private fun readSetOptions(code: String): SetOptions? = runCatching {
+    val p = code.split(',')
+    SetOptions(SetKind.of(p[0])!!, p[1].toInt(), p[2].toInt(), p[3].toInt(), p[4] == "1",
+        PlannerTheme.entries[p[5].toInt()], p[6].toInt(), p[7].toInt())
+}.getOrNull()
+
+/** 세트의 모든 쪽. 쪽마다 종류와 날짜 문자열만 저장하고 그림은 그릴 때 계산한다. */
+internal fun setSheets(o: SetOptions, noteId: String, w: Float, h: Float, tint: Int) =
+    PaperSets.plan(o).mapIndexed { i, spec ->
+        Sheet(Page(noteId = noteId, position = i, paper = Paper.SET, width = w, height = h, paperColor = tint,
+            paperData = spec.encode()))
+    }
+
+private val LEGAL_COLORS = listOf("연노랑" to 0xFFFFF9C4.toInt(), "크림" to 0xFFFFF6DC.toInt(), "흰색" to -1)
+
+@Composable
+private fun SetOptionsSheet(kind: SetKind, current: SetOptions?, close: () -> Unit, apply: (SetOptions, Int?) -> Unit) {
+    val today = remember { java.time.LocalDate.now() }
+    var count by rememberSaveable { mutableIntStateOf(current?.count ?: if (kind == SetKind.LEGAL) 6 else 10) }
+    var perSection by rememberSaveable { mutableIntStateOf(current?.perSection ?: 4) }
+    var year by rememberSaveable { mutableIntStateOf(current?.year ?: today.year + if (today.monthValue >= 11) 1 else 0) }
+    var monday by rememberSaveable { mutableStateOf(current?.mondayStart ?: true) }
+    var theme by rememberSaveable { mutableStateOf(current?.theme ?: PlannerTheme.BLUE) }
+    var threeMonths by rememberSaveable { mutableStateOf(current?.months == 3) }
+    var color by rememberSaveable { mutableIntStateOf(LEGAL_COLORS.first().second) }
+    val options = SetOptions(kind, count, perSection, year, monday, theme,
+        if (year == today.year) today.monthValue else 1, if (threeMonths) 3 else 12)
+    GuardedAlert(onDismissRequest = close, title = { SectionTitle(kind.label) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            when (kind) {
+                SetKind.CORNELL -> {
+                    Muted("장 수")
+                    ChoiceRow(PaperSets.CHAPTER_CHOICES, count.takeIf { it in PaperSets.CHAPTER_CHOICES } ?: 10, true, { "${it}장" }, true) { count = it }
+                }
+                SetKind.LEGAL -> {
+                    Muted("종이 색")
+                    ChoiceRow(LEGAL_COLORS.map { it.second }, color, true, { c -> LEGAL_COLORS.first { it.second == c }.first }, true) { color = it }
+                    Muted("구역 수 (색인 탭)")
+                    ChoiceRow(listOf(3, 6, 9, 12), count.takeIf { it in listOf(3, 6, 9, 12) } ?: 6, true, { "${it}구역" }, true) { count = it }
+                    Muted("구역당 쪽 수")
+                    ChoiceRow(listOf(2, 4, 8, 16), perSection.takeIf { it in listOf(2, 4, 8, 16) } ?: 4, true, { "${it}쪽" }, true) { perSection = it }
+                }
+                SetKind.PLANNER -> {
+                    Muted("연도")
+                    ChoiceRow((today.year - 1..today.year + 2).toList(), year, true, { "${it}년" }, true) { year = it }
+                    Muted("한 주의 시작")
+                    ChoiceRow(listOf(true, false), monday, true, { if (it) "월요일" else "일요일" }, true) { monday = it }
+                    Muted("색 테마")
+                    ChoiceRow(PlannerTheme.entries, theme, true, { it.label }, true) { theme = it }
+                    Muted("기간")
+                    ChoiceRow(listOf(false, true), threeMonths, true, { if (it) "이번 달부터 3개월" else "1년 전체" }, true) { threeMonths = it }
+                }
+            }
+            Muted(PaperSets.badge(options))
+        }
+    }, confirmButton = { SmallAction("적용") { apply(options, if (kind == SetKind.LEGAL) color else null) } },
+        dismissButton = { SmallAction("취소", action = close) })
 }

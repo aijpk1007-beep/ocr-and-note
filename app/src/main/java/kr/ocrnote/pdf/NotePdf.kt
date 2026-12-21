@@ -67,7 +67,7 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
                         transform(Matrix(1f, 0f, 0f, -1f, 0f, page.height))
                         setLineCapStyle(1)
                         setLineJoinStyle(1)
-                        if (options.paper) ruling(page)
+                        if (options.paper) ruling(page) { font(Face.GOTHIC) }
                         fun draw(stroke: Stroke) {
                             checkpoint(index)
                             ink(stroke, alpha, pencil) { checkpoint(index) }
@@ -116,13 +116,40 @@ private fun PDPageContentStream.color(argb: Int) {
     setNonStrokingColor(r, g, b)
 }
 
-private fun PDPageContentStream.ruling(page: Page) {
+private fun PDPageContentStream.setRuling(page: Page, spec: PageSpec, font: () -> PDType0Font) {
+    val face = font()
+    PaperSets.draw(spec, page.width, page.height, PaperSets.Pen(
+        line = { x, y, r, b, width, argb ->
+            color(argb)
+            setLineWidth(width)
+            moveTo(x, y)
+            lineTo(r, b)
+            stroke()
+        },
+        fill = { x, y, w, h, argb ->
+            color(argb)
+            addRect(x, y, w, h)
+            fill()
+        },
+        text = { text, x, y, size, argb, align ->
+            val width = runCatching { face.getStringWidth(text) / 1000f * size }.getOrDefault(0f)
+            color(argb)
+            beginText()
+            setFont(face, size)
+            setTextMatrix(Matrix(1f, 0f, 0f, -1f, x - width * align / 2, y))
+            runCatching { showText(text) }
+            endText()
+        }))
+}
+
+private fun PDPageContentStream.ruling(page: Page, font: () -> PDType0Font) {
     if (page.pdfId == null && page.paperColor != -1) {
         color(page.paperColor)
         addRect(0f, 0f, page.width, page.height)
         fill()
     }
     if (page.paper == Paper.BLANK) return
+    page.spec?.takeIf { page.paper == Paper.SET }?.let { return setRuling(page, it, font) }
     color(if (page.paperColor == Color.BLACK) Color.GRAY else PaperColors.rule.toArgb())
     setLineWidth(when (page.paper) { Paper.DOT -> 2.8f; Paper.BOLD -> 1.8f; else -> .6f })
     page.paper.draw(page.width, page.height) { x, y, right, bottom ->

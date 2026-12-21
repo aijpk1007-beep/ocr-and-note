@@ -105,6 +105,8 @@ internal fun SelectionTools(model: NotesModel, modifier: Modifier) {
     }
     fun toggle(value: SelectionOption) { option = if (option == value) null else value }
     var more by remember { mutableStateOf(false) }
+    var linking by remember { mutableStateOf(false) }
+    if (linking && sheet != null && items != null) ShortcutDialog(model, sheet, items.bounds) { linking = false }
     Panel(modifier) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,6 +128,10 @@ internal fun SelectionTools(model: NotesModel, modifier: Modifier) {
                                 more = false
                                 toggle(SelectionOption.LAYER)
                             }, enabled = sheet.layers.size > 1)
+                            DropdownMenuItem({ Text("바로가기 만들기") }, {
+                                more = false
+                                linking = true
+                            }, enabled = (model.document?.sheets?.size ?: 0) > 1)
                             DropdownMenuItem({ Text("올가미 닫기") }, {
                                 more = false
                                 model.clearSelection()
