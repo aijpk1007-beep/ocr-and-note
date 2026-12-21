@@ -48,10 +48,24 @@ fun resolveTarget(target: String, specs: List<PageSpec?>): Int? {
     return index.takeIf { it >= 0 }
 }
 
-enum class PlannerTheme(val label: String, val main: Int, val soft: Int, val faint: Int) {
-    BLUE("밝은 파랑", 0xFF3B7BF6.toInt(), 0xFFDCE9FF.toInt(), 0xFFF2F6FF.toInt()),
-    PINK("핑크", 0xFFE8639A.toInt(), 0xFFFFE0EC.toInt(), 0xFFFFF4F8.toInt()),
-    MINT("민트", 0xFF2FAF92.toInt(), 0xFFD6F5EC.toInt(), 0xFFF0FBF8.toInt());
+/** 플래너 색 테마. main=짙은 글자·강조 바탕, accent=차분한 포인트, soft·faint=칸 바탕, paper=쪽 바탕, line=표 선. */
+enum class PlannerTheme(val label: String, val main: Int, val accent: Int, val soft: Int, val faint: Int, val paper: Int, val line: Int) {
+    BLUE("블루-핑크", 0xFF2F4A6D.toInt(), 0xFFB9777A.toInt(), 0xFFE2D2D1.toInt(), 0xFFF5EDEB.toInt(), 0xFFEEE4E2.toInt(), 0xFFD8C6C6.toInt()),
+    LAVENDER("라벤더-네이비", 0xFF2E3A66.toInt(), 0xFF8E7CC3.toInt(), 0xFFDCD5EC.toInt(), 0xFFF0ECF7.toInt(), 0xFFECE9F3.toInt(), 0xFFD0C9E2.toInt()),
+    MINT("민트-그레이", 0xFF45565C.toInt(), 0xFF5FA894.toInt(), 0xFFD2E5DE.toInt(), 0xFFEAF3EF.toInt(), 0xFFE7EEEB.toInt(), 0xFFC6D5CF.toInt());
+}
+
+/** 세이에스 코넬의 색 테마. 종이는 같은 미색이고 줄 색만 다르다. */
+enum class CornellTheme(val label: String, val thick: Int, val thin: Int, val mark: Int) {
+    WATER("물빛", 0xFF8FB7E3.toInt(), 0xFFCFE0F2.toInt(), 0xFFD9534F.toInt()),
+    GRASS("풀빛", 0xFF9CCFB8.toInt(), 0xFFD8EDE3.toInt(), 0xFF4FA57F.toInt());
+}
+
+/** 리걸 패드 종이 색. */
+enum class LegalPaper(val label: String, val paper: Int, val rule: Int, val margin: Int) {
+    PLATINUM("미색", 0xFFF8F3EC.toInt(), 0xFFDDD5C8.toInt(), 0xFFE9B7BE.toInt()),
+    WHITE("흰색", 0xFFFFFFFF.toInt(), 0xFFD9DEE4.toInt(), 0xFFEBB9C0.toInt()),
+    YELLOW("연노랑", 0xFFFFF7C9.toInt(), 0xFFD9CC8A.toInt(), 0xFFE79A9A.toInt());
 }
 
 data class SetOptions(
@@ -63,6 +77,9 @@ data class SetOptions(
     val theme: PlannerTheme = PlannerTheme.BLUE,
     val firstMonth: Int = 1,     // 플래너: 시작 달
     val months: Int = 12,        // 플래너: 12 또는 3
+    val cornell: CornellTheme = CornellTheme.WATER,
+    val korean: Boolean = false, // 코넬: 머리글을 장·제목·날짜로
+    val legalPaper: LegalPaper = LegalPaper.PLATINUM,
 )
 
 object PaperSets {
@@ -76,16 +93,17 @@ object PaperSets {
     fun plan(o: SetOptions): List<PageSpec> = when (o.kind) {
         SetKind.CORNELL -> buildList {
             val n = o.count.coerceIn(1, CHAPTER_CELLS)
-            add(PageSpec(SetKind.CORNELL, "toc", mapOf("n" to "$n")))
+            val look = mapOf("k" to "${o.cornell.ordinal}", "h" to if (o.korean) "1" else "0")
+            add(PageSpec(SetKind.CORNELL, "toc", mapOf("n" to "$n") + look))
             for (c in 1..n) {
-                add(PageSpec(SetKind.CORNELL, "c$c", mapOf("n" to "$n", "c" to "$c")))
-                add(PageSpec(SetKind.CORNELL, "c${c}b", mapOf("n" to "$n", "c" to "$c")))
+                add(PageSpec(SetKind.CORNELL, "c$c", mapOf("n" to "$n", "c" to "$c") + look))
+                add(PageSpec(SetKind.CORNELL, "c${c}b", mapOf("n" to "$n", "c" to "$c") + look))
             }
         }
         SetKind.LEGAL -> buildList {
             val n = o.count.coerceIn(1, TABS)
             for (s in 1..n) for (p in 0 until o.perSection.coerceIn(1, 50)) {
-                add(PageSpec(SetKind.LEGAL, if (p == 0) "s$s" else "s${s}p$p", mapOf("n" to "$n", "s" to "$s")))
+                add(PageSpec(SetKind.LEGAL, if (p == 0) "s$s" else "s${s}p$p", mapOf("n" to "$n", "s" to "$s", "lp" to "${o.legalPaper.ordinal}")))
             }
         }
         SetKind.PLANNER -> planner(o)
@@ -174,6 +192,9 @@ object PaperSets {
     const val LEFT = 0
     const val CENTER = 1
     const val RIGHT = 2
+    /** 글자 모양 표시. align 값에 더해 보낸다(고정폭 글자 / 세리프 글자). 정렬은 `align and 3`. */
+    const val MONO = 4
+    const val SERIF = 8
 
     internal const val INK = 0xFF1F2430.toInt()
     internal const val MUTED = 0xFF6B7380.toInt()
@@ -191,9 +212,20 @@ object PaperSets {
         fun link(x: Float, y: Float, bw: Float, bh: Float, target: String) { hotspots.add(Hotspot(x, y, bw, bh, target)) }
         fun label(text: String, x: Float, y: Float, size: Float = 11f, argb: Int = INK, align: Int = LEFT) =
             pen.text(text, x, y, size, argb, align)
+        /** 양 끝이 둥근 알약 모양 칸. 작은 칸에서 둥글게 보이도록 끝을 몇 겹으로 깎는다. */
+        fun pill(x: Float, y: Float, bw: Float, bh: Float, argb: Int) {
+            val r = bh / 2
+            if (bw < bh * 1.5f) { pen.fill(x, y, bw, bh, argb); return }
+            pen.fill(x + r, y, bw - 2 * r, bh, argb)
+            pen.fill(x + r * .45f, y + bh * .08f, r * .55f, bh * .84f, argb)
+            pen.fill(x + r * .15f, y + bh * .22f, r * .3f, bh * .56f, argb)
+            pen.fill(x + bw - r, y + bh * .08f, r * .55f, bh * .84f, argb)
+            pen.fill(x + bw - r * .45f, y + bh * .22f, r * .3f, bh * .56f, argb)
+        }
         /** 글자를 가운데에 둔 눌러지는 칸. */
-        fun button(text: String, x: Float, y: Float, bw: Float, bh: Float, target: String?, fill: Int, ink: Int = INK, size: Float = 11f) {
-            pen.fill(x, y, bw, bh, fill)
+        fun button(text: String, x: Float, y: Float, bw: Float, bh: Float, target: String?, fill: Int, ink: Int = INK, size: Float = 11f,
+                   round: Boolean = false) {
+            if (round) pill(x, y, bw, bh, fill) else pen.fill(x, y, bw, bh, fill)
             label(text, x + bw / 2, y + bh / 2 + size * .35f, size, ink, CENTER)
             if (target != null) link(x, y, bw, bh, target)
         }
@@ -202,6 +234,7 @@ object PaperSets {
     /** 쪽 하나를 그리고, 누르면 이동하는 자리 목록을 돌려준다. 문자열 정보만으로 계산한다. */
     fun draw(spec: PageSpec, w: Float, h: Float, pen: Pen): List<Hotspot> {
         val d = Drawing(pen, w, h)
+        pen.fill(0f, 0f, w, h, paperOf(spec))
         when (spec.kind) {
             SetKind.CORNELL -> cornell(d, spec)
             SetKind.LEGAL -> legal(d, spec)
@@ -210,23 +243,32 @@ object PaperSets {
         return d.hotspots
     }
 
+    /** 쪽 바탕색. 서식 세트는 쪽마다 정해진 종이 색을 쓴다. */
+    fun paperOf(spec: PageSpec): Int = when (spec.kind) {
+        SetKind.CORNELL -> 0xFFFBFAF6.toInt()
+        SetKind.LEGAL -> LegalPaper.entries.getOrElse(spec.int("lp")) { LegalPaper.PLATINUM }.paper
+        SetKind.PLANNER -> PlannerTheme.entries.getOrElse(spec.int("t")) { PlannerTheme.BLUE }.paper
+    }
+
     // 세이에스 줄: 굵은 가로줄 8mm(22.7점) 사이에 가는 줄 3개.
     const val SES_STEP = 22.68f
 
-    fun ses(w: Float, top: Float, bottom: Float, left: Float, d: (Float, Float, Float, Float, Float, Int) -> Unit) {
+    fun ses(w: Float, top: Float, bottom: Float, left: Float, thick: Int = BLUE_RULE, thin: Int = BLUE_THIN,
+            d: (Float, Float, Float, Float, Float, Int) -> Unit) {
         var y = top
         var i = 0
         while (y <= bottom + .1f) {
-            d(left, y, w, y, if (i % 4 == 0) .8f else .35f, if (i % 4 == 0) BLUE_RULE else BLUE_THIN)
+            d(left, y, w, y, if (i % 4 == 0) 1f else .55f, if (i % 4 == 0) thick else thin)
             y += SES_STEP / 4
             i++
         }
     }
 
-    fun sesVertical(top: Float, bottom: Float, left: Float, right: Float, d: (Float, Float, Float, Float, Float, Int) -> Unit) {
+    fun sesVertical(top: Float, bottom: Float, left: Float, right: Float, color: Int = BLUE_THIN,
+                    d: (Float, Float, Float, Float, Float, Int) -> Unit) {
         var x = left
         while (x <= right + .1f) {
-            d(x, top, x, bottom, .35f, BLUE_THIN)
+            d(x, top, x, bottom, .45f, color)
             x += SES_STEP
         }
     }
@@ -235,11 +277,14 @@ object PaperSets {
         val w = d.w
         val h = d.h
         val m = w * .06f
+        val t = CornellTheme.entries.getOrElse(s.int("k")) { CornellTheme.WATER }
+        val ko = s.int("h") == 1
         if (s.page == "toc") {
-            d.label("목차", m, 58f, 26f)
+            d.label(if (ko) "목차" else "CONTENTS", m, 52f, 17f, t.mark, MONO)
             val n = s.int("n", 10)
             val cols = 2
-            val top = 90f
+            val top = 76f
+            ses(w - m, top, h - m, m, t.thick, t.thin, d.pen.line)
             val cell = (h - top - m) / (CHAPTER_CELLS / cols)
             val cw = (w - 2 * m) / cols
             for (c in 1..CHAPTER_CELLS) {
@@ -248,56 +293,63 @@ object PaperSets {
                 val x = m + col * cw
                 val y = top + row * cell
                 val active = c <= n
-                d.pen.line(x, y + cell, x + cw - 8f, y + cell, .7f, if (active) BLUE_RULE else RULE)
-                d.label("$c", x + 6f, y + cell * .62f, 16f, if (active) 0xFF3B7BF6.toInt() else RULE)
-                if (active) {
-                    d.label("제 $c 장", x + 40f, y + cell * .62f, 11f, MUTED)
-                    d.link(x, y, cw - 8f, cell, "c$c")
-                }
+                d.pen.line(x, y + cell, x + cw - 8f, y + cell, 1.1f, if (active) t.thick else t.thin)
+                val no = if (c < 10) "0$c" else "$c"
+                d.label(if (ko) "${c}장" else "ch.$no", x + 6f, y + cell * .62f, 13f, if (active) t.mark else t.thin, MONO)
+                if (active) d.link(x, y, cw - 8f, cell, "c$c")
             }
             return
         }
         val titled = !s.page.endsWith("b")
-        val c = s.int("c", 1)
-        val top = if (titled) 92f else 56f
+        val top = if (titled) 78f else 56f
         val summary = w * .26f
         val bottom = h - m
         if (titled) {
-            d.label("제 $c 장", m, 52f, 14f, 0xFF3B7BF6.toInt())
-            d.pen.line(m, 76f, w - m, 76f, 1f, INK)
+            val mono = 0xFF6F6A60.toInt()
+            val dateW = w * .27f
+            val ch = if (ko) "장" else "ch."
+            val ti = if (ko) "제목" else "Title"
+            val da = if (ko) "날짜" else "date"
+            d.label(ch, m, 58f, 9f, mono, MONO)
+            d.pen.line(m + 20f, 60f, m + 56f, 60f, .5f, mono)
+            d.label(ti, m + 70f, 58f, 9f, mono, MONO)
+            d.pen.line(m + 70f + (if (ko) 20f else 28f), 60f, w - m - dateW - 10f, 60f, .5f, mono)
+            d.label(da, w - m - dateW, 58f, 9f, mono, MONO)
+            d.pen.line(w - m - dateW + (if (ko) 20f else 26f), 60f, w - m - 8f, 60f, .5f, mono)
+            d.label("/", w - m - 4f, 58f, 9f, mono, MONO)
         }
-        d.button("목차로", w - m - 62f, 14f, 62f, 24f, "toc", 0xFFEAF1FF.toInt(), 0xFF3B7BF6.toInt(), 11f)
-        ses(w - m, top, bottom, summary, d.pen.line)
-        sesVertical(top, bottom, summary + SES_STEP, w - m, d.pen.line)
-        d.pen.line(summary, top, summary, bottom, 1f, RED)
-        d.label("요약", m, top + 14f, 11f, MUTED)
-        d.pen.line(m, top + 22f, summary - 10f, top + 22f, .5f, RULE)
+        // 목차로 가는 둥근 알약 버튼(옅은 그림자)
+        d.pill(m + .5f, 14.8f, 54f, 20f, 0xFFE6E3DC.toInt())
+        d.button("목차로", m, 14f, 54f, 20f, "toc", 0xFFFFFFFF.toInt(), 0xFF5C5A55.toInt(), 10f, round = true)
+        ses(w - m, top, bottom, summary, t.thick, t.thin, d.pen.line)
+        sesVertical(top, bottom, summary + SES_STEP, w - m, t.thin, d.pen.line)
+        d.pen.line(summary, top, summary, bottom, .8f, t.mark)
+        d.pen.line(summary + 3f, top, summary + 3f, bottom, .8f, t.mark)
+        d.label("요약", m, top + 14f, 11f, t.mark)
+        d.pen.line(m, top + 22f, summary - 10f, top + 22f, .5f, t.thick)
     }
-
-    val LEGAL_INDEX = intArrayOf(
-        0xFFF4A6A6.toInt(), 0xFFF7C28B.toInt(), 0xFFF2DC7A.toInt(), 0xFFB9E08F.toInt(), 0xFF8FD9B4.toInt(), 0xFF8ADAD9.toInt(),
-        0xFF93C4F2.toInt(), 0xFFA9B3F2.toInt(), 0xFFC9A8F0.toInt(), 0xFFEBA6DC.toInt(), 0xFFF0A3BE.toInt(), 0xFFBDC3CC.toInt())
 
     private fun legal(d: Drawing, s: PageSpec) {
         val w = d.w
         val h = d.h
-        val margin = w * .14f
+        val p = LegalPaper.entries.getOrElse(s.int("lp")) { LegalPaper.PLATINUM }
+        val margin = w * .13f
         val n = s.int("n", 12)
-        var y = 96f
-        while (y < h - 28f) {
-            d.pen.line(0f, y, w - 22f, y, .6f, 0xFF9FB3CF.toInt())
+        var y = 80f
+        while (y < h - 34f) {
+            d.pen.line(0f, y, w - 18f, y, .5f, p.rule)
             y += 26f
         }
-        d.pen.line(0f, 70f, w - 22f, 70f, 1f, RED)
-        d.pen.line(margin, 0f, margin, h, .9f, RED)
-        d.pen.line(margin + 4f, 0f, margin + 4f, h, .9f, RED)
-        val tab = (h - 40f) / TABS
-        for (i in 1..TABS) {
-            val ty = 20f + (i - 1) * tab
-            val on = i <= n
-            d.pen.fill(w - 22f, ty + 1f, 22f, tab - 2f, if (on) LEGAL_INDEX[i - 1] else 0xFFEEF0F3.toInt())
-            d.label("$i", w - 11f, ty + tab / 2 + 4f, 11f, if (on) INK else RULE, CENTER)
-            if (on) d.link(w - 22f, ty, 22f, tab, "s$i")
+        d.pen.line(margin, 0f, margin, h, .7f, p.margin)
+        d.pen.line(margin + 3f, 0f, margin + 3f, h, .7f, p.margin)
+        val section = s.int("s", 1)
+        val inSection = s.page.substringAfter('p', "0").toIntOrNull()?.plus(1) ?: 1
+        d.label("$section-$inSection", w - 26f, h - 16f, 8f, MUTED, RIGHT)
+        val tab = (h - 80f) / TABS
+        for (i in 1..n.coerceAtMost(TABS)) {
+            val ty = 40f + (i - 1) * tab
+            d.label("$i", w - 9f, ty + tab / 2 + 3f, 8f, if (i == section) INK else MUTED, CENTER)
+            d.link(w - 18f, ty, 18f, tab, "s$i")
         }
     }
 }

@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import kr.ocrnote.data.*
 import kr.ocrnote.core.note.PageSpec
 import kr.ocrnote.core.note.PaperSets
+import kr.ocrnote.core.note.CornellTheme
+import kr.ocrnote.core.note.LegalPaper
 import kr.ocrnote.core.note.PlannerTheme
 import kr.ocrnote.core.note.SetKind
 import kr.ocrnote.core.note.SetOptions
@@ -253,7 +255,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSetPage(spec: P
         text = { text, x, y, textSize, argb, align ->
             paint.color = argb
             paint.textSize = textSize * sx
-            paint.textAlign = when (align) {
+            paint.typeface = when {
+                align and PaperSets.MONO != 0 -> android.graphics.Typeface.MONOSPACE
+                align and PaperSets.SERIF != 0 -> android.graphics.Typeface.SERIF
+                else -> android.graphics.Typeface.DEFAULT
+            }
+            paint.textAlign = when (align and 3) {
                 PaperSets.CENTER -> android.graphics.Paint.Align.CENTER
                 PaperSets.RIGHT -> android.graphics.Paint.Align.RIGHT
                 else -> android.graphics.Paint.Align.LEFT
@@ -495,12 +502,15 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
 }
 
 private fun writeSetOptions(o: SetOptions) = listOf(o.kind.code, o.count, o.perSection, o.year, if (o.mondayStart) 1 else 0,
-    o.theme.ordinal, o.firstMonth, o.months).joinToString(",")
+    o.theme.ordinal, o.firstMonth, o.months, o.cornell.ordinal, if (o.korean) 1 else 0,
+    o.legalPaper.ordinal).joinToString(",")
 
 private fun readSetOptions(code: String): SetOptions? = runCatching {
     val p = code.split(',')
     SetOptions(SetKind.of(p[0])!!, p[1].toInt(), p[2].toInt(), p[3].toInt(), p[4] == "1",
-        PlannerTheme.entries[p[5].toInt()], p[6].toInt(), p[7].toInt())
+        PlannerTheme.entries[p[5].toInt()], p[6].toInt(), p[7].toInt(),
+        CornellTheme.entries.getOrElse(p.getOrNull(8)?.toInt() ?: 0) { CornellTheme.WATER }, p.getOrNull(9) == "1",
+        LegalPaper.entries.getOrElse(p.getOrNull(10)?.toInt() ?: 0) { LegalPaper.PLATINUM })
 }.getOrNull()
 
 /** 세트의 모든 쪽. 쪽마다 종류와 날짜 문자열만 저장하고 그림은 그릴 때 계산한다. */
@@ -509,8 +519,6 @@ internal fun setSheets(o: SetOptions, noteId: String, w: Float, h: Float, tint: 
         Sheet(Page(noteId = noteId, position = i, paper = Paper.SET, width = w, height = h, paperColor = tint,
             paperData = spec.encode()))
     }
-
-private val LEGAL_COLORS = listOf("연노랑" to 0xFFFFF9C4.toInt(), "크림" to 0xFFFFF6DC.toInt(), "흰색" to -1)
 
 @Composable
 private fun SetOptionsSheet(kind: SetKind, current: SetOptions?, close: () -> Unit, apply: (SetOptions, Int?) -> Unit) {
@@ -521,19 +529,25 @@ private fun SetOptionsSheet(kind: SetKind, current: SetOptions?, close: () -> Un
     var monday by rememberSaveable { mutableStateOf(current?.mondayStart ?: true) }
     var theme by rememberSaveable { mutableStateOf(current?.theme ?: PlannerTheme.BLUE) }
     var threeMonths by rememberSaveable { mutableStateOf(current?.months == 3) }
-    var color by rememberSaveable { mutableIntStateOf(LEGAL_COLORS.first().second) }
+    var cornellTheme by rememberSaveable { mutableStateOf(current?.cornell ?: CornellTheme.WATER) }
+    var korean by rememberSaveable { mutableStateOf(current?.korean ?: false) }
+    var legalPaper by rememberSaveable { mutableStateOf(current?.legalPaper ?: LegalPaper.PLATINUM) }
     val options = SetOptions(kind, count, perSection, year, monday, theme,
-        if (year == today.year) today.monthValue else 1, if (threeMonths) 3 else 12)
+        if (year == today.year) today.monthValue else 1, if (threeMonths) 3 else 12, cornellTheme, korean, legalPaper)
     GuardedAlert(onDismissRequest = close, title = { SectionTitle(kind.label) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when (kind) {
                 SetKind.CORNELL -> {
                     Muted("장 수")
                     ChoiceRow(PaperSets.CHAPTER_CHOICES, count.takeIf { it in PaperSets.CHAPTER_CHOICES } ?: 10, true, { "${it}장" }, true) { count = it }
+                    Muted("색 테마")
+                    ChoiceRow(CornellTheme.entries, cornellTheme, true, { it.label }, true) { cornellTheme = it }
+                    Muted("머리글")
+                    ChoiceRow(listOf(false, true), korean, true, { if (it) "장 · 제목 · 날짜" else "ch. · Title · date" }, true) { korean = it }
                 }
                 SetKind.LEGAL -> {
                     Muted("종이 색")
-                    ChoiceRow(LEGAL_COLORS.map { it.second }, color, true, { c -> LEGAL_COLORS.first { it.second == c }.first }, true) { color = it }
+                    ChoiceRow(LegalPaper.entries, legalPaper, true, { it.label }, true) { legalPaper = it }
                     Muted("구역 수 (색인 탭)")
                     ChoiceRow(listOf(3, 6, 9, 12), count.takeIf { it in listOf(3, 6, 9, 12) } ?: 6, true, { "${it}구역" }, true) { count = it }
                     Muted("구역당 쪽 수")
@@ -552,6 +566,6 @@ private fun SetOptionsSheet(kind: SetKind, current: SetOptions?, close: () -> Un
             }
             Muted(PaperSets.badge(options))
         }
-    }, confirmButton = { SmallAction("적용") { apply(options, if (kind == SetKind.LEGAL) color else null) } },
+    }, confirmButton = { SmallAction("적용") { apply(options, if (kind == SetKind.LEGAL) legalPaper.paper else null) } },
         dismissButton = { SmallAction("취소", action = close) })
 }
