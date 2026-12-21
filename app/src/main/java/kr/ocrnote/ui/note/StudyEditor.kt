@@ -193,13 +193,10 @@ internal fun StudyEditor(doc: Document, root: NotesModel) {
     val slop = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
     val input = remember(palmSize, slop) { PanelInput(palmSize, slop) }
     Box(Modifier.fillMaxSize().motionEventSpy(input::observe)) {
-        Column {
-            key(active) {
-                EditorTools(active.document!!, active, root, input) {
-                    if (!session.exists) root.manage()
-                    manage = true
-                }
-            }
+        EditorTools(active.document!!, active, root, input, menu = {
+            if (!session.exists) root.manage()
+            manage = true
+        }) {
             CompositionLocalProvider(LocalStudy provides session) {
                 BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { session.origin = it.positionInRoot() }) {
                     val book = @Composable { Pane(root, false, session, input) }

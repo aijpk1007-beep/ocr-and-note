@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kr.ocrnote.PenInputs
+import kr.ocrnote.core.note.Dock
 import kr.ocrnote.core.note.Nib
 import kr.ocrnote.core.note.predictFrom
 import kr.ocrnote.data.*
@@ -825,6 +826,73 @@ class ScreenPhotoTest {
         }
     }
 
+    private val hoverButton = HoverButton()
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun penTools() = exercisePenTools("020")
+
+    @Test fun phonePenTools() = exercisePenTools("020-phone")
+
+    private fun exercisePenTools(prefix: String) {
+        start()
+        val note = Note(title = "필기 도구")
+        val sheet = Sheet(Page(noteId = note.id, position = 0, paper = Paper.BLANK))
+        ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet))) }
+        ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.document?.note?.id == note.id }
+        val ink = model.ink
+        photos("$prefix-top", note.title)
+        val root = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        for ((dock, point) in listOf(Dock.LEFT to root.centerLeft, Dock.RIGHT to root.centerRight,
+            Dock.BOTTOM to root.bottomCenter, Dock.FLOAT to root.center, Dock.TOP to root.topCenter)) {
+            val handle = ui.onNodeWithContentDescription("도구 막대 이동")
+            val origin = handle.fetchSemanticsNode().boundsInRoot.topLeft
+            handle.performTouchInput { swipe(center, point - origin, 400) }
+            ui.runOnIdle { check(InkSettings(host.context).bar.dock == dock) { "Expected $dock, got ${ink.bar}" } }
+            if (dock != Dock.TOP) photos("$prefix-${dock.name.lowercase()}", note.title)
+        }
+        ui.onNodeWithContentDescription("펜").performClick()
+        for ((index, name) in listOf("기본", "파스텔", "선명", "차분", "내 색").withIndex()) {
+            ui.onNodeWithText(name).performClick()
+            photos("$prefix-palette-$index", name)
+        }
+        ui.onNodeWithText("내 색 추가").performClick()
+        ui.onNodeWithText("연필").performClick()
+        ui.onNodeWithText("기본").performClick()
+        ui.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.SetProgress))[0].performSemanticsAction(
+            androidx.compose.ui.semantics.SemanticsActions.SetProgress
+        ) { it(37f) }
+        ui.onNodeWithContentDescription("즐겨찾기 추가").performClick()
+        ui.runOnIdle {
+            check(ink.brush.nib == Nib.PENCIL)
+            val saved = InkSettings(host.context)
+            check(saved.custom == ink.custom && saved.custom.isNotEmpty())
+            check(saved.favorites.first() == ink.brush && saved.brush.width == 3.7f)
+        }
+        ui.onNodeWithContentDescription("도구 설정 닫기").performClick()
+        fun event(action: Int, button: Int) {
+            val pen = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_STYLUS }
+            val coords = MotionEvent.PointerCoords().apply { x = root.center.x; y = root.center.y }
+            val motion = MotionEvent.obtain(0, 10, action, 1, arrayOf(pen), arrayOf(coords), 0,
+                button, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0)
+            hoverButton.observe(motion)
+            motion.recycle()
+        }
+        ui.runOnIdle {
+            event(MotionEvent.ACTION_HOVER_ENTER, 0)
+            event(MotionEvent.ACTION_DOWN, MotionEvent.BUTTON_STYLUS_PRIMARY)
+        }
+        ui.onNodeWithText("볼펜").assertDoesNotExist()
+        ui.runOnIdle {
+            event(MotionEvent.ACTION_UP, 0)
+            event(MotionEvent.ACTION_HOVER_ENTER, 0)
+            event(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_STYLUS_PRIMARY)
+        }
+        photos("$prefix-quick", "볼펜")
+        ui.onNodeWithText("볼펜").performClick()
+        ui.onNodeWithText("볼펜").assertDoesNotExist()
+        ui.runOnIdle { check(ink.brush.nib == Nib.BALL && !ink.panel) }
+    }
+
     private fun start() {
         val app = RuntimeEnvironment.getApplication()
         // Robolectric은 테스트 메서드마다 새 임시 폴더에 앱 데이터를 만든다.
@@ -848,7 +916,7 @@ class ScreenPhotoTest {
                 }
                 // Ink schedules continuous vsync on SurfaceView, which never idles on Robolectric.
                 androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.ui.platform.LocalConfiguration provides screen, LocalFrontBuffer provides false
+                    androidx.compose.ui.platform.LocalConfiguration provides screen, LocalFrontBuffer provides false, LocalHover provides hoverButton
                 ) {
                     Surface { NotesScreen(model) }
                 }

@@ -112,7 +112,7 @@ internal fun Photo(file: File, limit: Int = 1600, cover: Boolean = false, linked
 }
 
 @Composable
-internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, input: PanelInput, menu: () -> Unit) {
+internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, input: PanelInput, menu: () -> Unit, pages: @Composable () -> Unit) {
     val book = bookPicker(model)
     var showPages by remember { mutableStateOf(false) }
     if (showPages) PageBrowser(doc, model) { showPages = false }
@@ -146,7 +146,76 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
     val page = sheet.page
     val taping = model.selected == null && !ink.erasing && !ink.shapes && !ink.lasso && ink.brush.tool == InkTool.TAPE
     var practice by remember(page.id) { mutableStateOf("") }
+    val bar = root.ink.bar
+    val vertical = bar.dock == Dock.LEFT || bar.dock == Dock.RIGHT
+    val extra: @Composable () -> Unit = {
+        val selected = remember(doc, model.selected) {
+            doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
+        }
+        if (root.paired) {
+            SmallAction(if (root.links.selecting) "선택 끝" else "영역 선택") {
+                root.links.selecting = !root.links.selecting
+                root.links.area = null
+            }
+            SmallAction(if (root.links.visible) "실 보기 ✓" else "실 보기") {
+                root.links.threads = !root.links.visible
+            }
+            if (root.links.selecting) SmallAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
+            if (root.links.phone) SmallAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
+        }
+        ShapeTool(model, enabled)
+        ToolChoice(Icons.Default.VisibilityOff, "가리개", enabled, taping) {
+            focus.clearFocus()
+            model.clearSelection()
+            ink.shapePanel = false
+            ink.selectionOption = null
+            ink.choose(InkTool.TAPE)
+        }
+        ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
+            model.ink.exitSpecial()
+            model.picked = null
+            model.addText()
+        }
+        ToolChoice(if (live != null) Icons.Default.Stop else Icons.Default.Mic,
+            if (live != null) "녹음 끝내기" else if (model.micDenied) "녹음 (마이크 권한 필요)" else "녹음",
+            enabled && !model.micDenied && (live == null || live.noteId == doc.note.id), live != null) {
+            model.ink.exitSpecial()
+            if (live != null) Recorder.stop(context)
+            else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) record()
+            else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+        ToolChoice(Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
+            model.ink.exitSpecial()
+            model.player.open = !model.player.open
+            if (!model.player.open) model.player.release()
+        }
+        ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
+            model.ink.exitSpecial()
+            model.picked = null
+            if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+        }
+        if (vertical) HorizontalDivider() else VerticalDivider(Modifier.padding(horizontal = 5.dp).height(24.dp))
+        ToolChoice(Icons.Default.FileOpen, "가져오기", enabled) {
+            model.ink.exitSpecial()
+            model.picked = null
+            if (model.writable()) model.importing = ImportStep.Sources
+        }
+        ToolChoice(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null) {
+            focus.clearFocus()
+            model.ink.exitSpecial()
+            model.picked = null
+            layers = true
+        }
+        ToolChoice(Icons.Default.AddCircleOutline, "쪽 추가", enabled) {
+            model.ink.exitSpecial()
+            model.picked = null
+            model.addPage()
+        }
+        ToolChoice(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled) { book() }
+    }
     val tools: @Composable RowScope.() -> Unit = {
+        BarHandle(root.ink, vertical = false)
         InkTools(model, enabled)
         val tools = rememberScrollState()
         val surface = MaterialTheme.colorScheme.surface
@@ -157,70 +226,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             if (tools.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(surface, clear), 0f, edge))
             if (tools.canScrollForward) drawRect(Brush.horizontalGradient(listOf(clear, surface), size.width - edge, size.width))
         }.horizontalScroll(tools).wrapContentWidth(Alignment.Start), verticalAlignment = Alignment.CenterVertically) {
-            val selected = remember(doc, model.selected) {
-                doc.sheets.asSequence().flatMap { it.elements }.find { it.id == model.selected }?.type
-            }
-            if (root.paired) {
-                SmallAction(if (root.links.selecting) "선택 끝" else "영역 선택") {
-                    root.links.selecting = !root.links.selecting
-                    root.links.area = null
-                }
-                SmallAction(if (root.links.visible) "실 보기 ✓" else "실 보기") {
-                    root.links.threads = !root.links.visible
-                }
-                if (root.links.selecting) SmallAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
-                if (root.links.phone) SmallAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
-            }
-            ShapeTool(model, enabled)
-            ToolChoice(Icons.Default.VisibilityOff, "가리개", enabled, taping) {
-                focus.clearFocus()
-                model.clearSelection()
-                ink.shapePanel = false
-                ink.selectionOption = null
-                ink.choose(InkTool.TAPE)
-            }
-            ToolChoice(Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
-                model.ink.exitSpecial()
-                model.picked = null
-                model.addText()
-            }
-            ToolChoice(if (live != null) Icons.Default.Stop else Icons.Default.Mic,
-                if (live != null) "녹음 끝내기" else if (model.micDenied) "녹음 (마이크 권한 필요)" else "녹음",
-                enabled && !model.micDenied && (live == null || live.noteId == doc.note.id), live != null) {
-                model.ink.exitSpecial()
-                if (live != null) Recorder.stop(context)
-                else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED) record()
-                else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
-            }
-            ToolChoice(Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
-                model.ink.exitSpecial()
-                model.player.open = !model.player.open
-                if (!model.player.open) model.player.release()
-            }
-            ToolChoice(Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
-                model.ink.exitSpecial()
-                model.picked = null
-                if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-            }
-            VerticalDivider(Modifier.padding(horizontal = 5.dp).height(24.dp))
-            ToolChoice(Icons.Default.FileOpen, "가져오기", enabled) {
-                model.ink.exitSpecial()
-                model.picked = null
-                if (model.writable()) model.importing = ImportStep.Sources
-            }
-            ToolChoice(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null) {
-                focus.clearFocus()
-                model.ink.exitSpecial()
-                model.picked = null
-                layers = true
-            }
-            ToolChoice(Icons.Default.AddCircleOutline, "쪽 추가", enabled) {
-                model.ink.exitSpecial()
-                model.picked = null
-                model.addPage()
-            }
-            ToolChoice(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled) { book() }
+            extra()
         }
     }
     val header: @Composable RowScope.(Boolean) -> Unit = { wide ->
@@ -229,7 +235,8 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             .padding(vertical = 12.dp)) {
             SectionTitle(doc.note.displayTitle, 1)
         }
-        if (wide) tools()
+        if (wide && bar.dock == Dock.TOP) tools()
+        else if (wide) Spacer(Modifier.weight(1f))
         ToolIcon(Icons.AutoMirrored.Filled.Undo, "실행 취소", enabled && model.history.canUndo) { model.replay(true) }
         ToolIcon(Icons.AutoMirrored.Filled.Redo, "다시 실행", enabled && model.history.canRedo) { model.replay(false) }
         if (wide) pageNumber()
@@ -285,21 +292,31 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val wide = maxWidth >= 840.dp
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) { header(wide) }
-            if (!wide) Row(verticalAlignment = Alignment.CenterVertically) {
-                tools()
-                pageNumber()
+    DockLayout(root.ink, model, header = {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 840.dp
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    header(wide)
+                }
+                if (!wide && bar.dock == Dock.TOP) Row(verticalAlignment = Alignment.CenterVertically) {
+                    tools()
+                    pageNumber()
+                }
+                if (!wide && bar.dock != Dock.TOP) pageNumber()
+                PracticeTools(model, sheet, taping, practice) { practice = it }
             }
-            PracticeTools(model, sheet, taping, practice) { practice = it }
         }
-    }
-    model.recordingError?.let { Muted(it) }
-    if (model.player.open) PlaybackBar(model)
-    if (model.finder.open) NoteFindBar(model, doc.note.id)
-    if (model.ink.shapePanel) ShapeTools(model.ink)
+        model.recordingError?.let { Muted(it) }
+        if (model.player.open) PlaybackBar(model)
+        if (model.finder.open) NoteFindBar(model, doc.note.id)
+        if (model.ink.shapePanel) ShapeTools(model.ink)
+    }, horizontal = { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { tools() } },
+        verticalTools = {
+            BarHandle(root.ink, vertical = true)
+            InkTools(model, enabled)
+            extra()
+        }, pages = pages)
 }
 
 @Composable

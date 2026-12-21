@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import kr.ocrnote.core.note.moveBlock
@@ -82,8 +83,13 @@ internal fun ShapeTool(model: NotesModel, enabled: Boolean) {
 }
 
 @Composable
-private fun Sample(brush: Brush) {
-    Box(Modifier.width(27.dp).height(brush.width.dp).background(Color(brush.color), CircleShape))
+internal fun Sample(brush: Brush, wide: Boolean = false) {
+    val ink = Color(brush.color)
+    val paper = if (ink.luminance() > .4f) PaperColors.ink else PaperColors.sheet
+    Box(Modifier.size(if (wide) 68.dp else 34.dp, if (wide) 44.dp else 34.dp)
+        .background(paper, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(if (wide) 60.dp else 27.dp).height(brush.width.dp).background(ink, CircleShape))
+    }
 }
 
 @Composable
@@ -112,7 +118,7 @@ private fun Adjustment(label: String, value: Int, change: (Int) -> Unit) {
 @Composable
 internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
     val brush = settings.brush
-    Panel(modifier.widthIn(max = 420.dp).fillMaxWidth()) {
+    Panel(modifier.widthIn(max = 432.dp).fillMaxWidth()) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
@@ -148,29 +154,23 @@ internal fun BrushPanel(settings: InkSettings, modifier: Modifier) {
                     }, compact = true) { settings.applyBrush(brush.copy(mode = it)) }
                 }
                 if (brush.tool != InkTool.TAPE) StyleChoices(settings)
-                Colors(settings, if (brush.tool == InkTool.TAPE) PaperColors.tape else PaperColors.palette)
+                if (brush.tool == InkTool.TAPE) Colors(settings, PaperColors.tape) else Palette(settings)
                 if (settings.recent.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Muted("최근 색", Modifier.width(86.dp))
                     Colors(settings, settings.recent)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Muted("굵기", Modifier.width(86.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        repeat(5) { size ->
-                            val next = brush.copy(size = size)
-                            SampleChoice("굵기 ${size + 1}단계", brush.size == size, { settings.applyBrush(next) }) {
-                                Sample(next)
-                            }
-                        }
-                    }
-                }
+                WidthChoices(brush, settings::applyBrush)
+                FineWidth(settings)
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     Muted("즐겨찾기 펜", Modifier.width(86.dp))
                     val saved = brush in settings.favorites
                     IconAction(if (saved) Icons.Default.Star else Icons.Default.StarBorder,
                         if (saved) "즐겨찾기 해제" else "즐겨찾기 추가", action = settings::favorite)
                     settings.favorites.forEachIndexed { i, item ->
-                        SampleChoice("즐겨찾기 펜 ${i + 1}", item == brush, { settings.applyBrush(item) }) { Sample(item) }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            SampleChoice("즐겨찾기 펜 ${i + 1}", item == brush, { settings.applyBrush(item) }) { Sample(item) }
+                            Muted(if (item.tool == InkTool.TAPE) "가리개" else item.activeNib.label)
+                        }
                     }
                 }
                 if (brush.tool != InkTool.TAPE) Adjustment("필압 감도", brush.sensitivity) { settings.applyBrush(brush.copy(sensitivity = it)) }
