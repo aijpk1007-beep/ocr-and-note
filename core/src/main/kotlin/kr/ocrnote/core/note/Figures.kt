@@ -14,7 +14,7 @@ fun InkPoints.contours(): List<List<InkPoint>> {
     return (listOf(0) + cuts + samples.size).zipWithNext(samples::subList)
 }
 
-private fun Figure.build(paths: List<List<InkPoint>>) = InkPoints(paths.flatten(), 0,
+internal fun Figure.build(paths: List<List<InkPoint>>) = InkPoints(paths.flatten(), 0,
     figure = copy(breaks = paths.dropLast(1).runningFold(0) { n, path -> n + path.size }.drop(1)))
 
 internal fun figurePoints(kind: ShapeKind, box: PaperBox, vertices: Int): InkPoints {
@@ -48,11 +48,12 @@ internal fun figurePoints(kind: ShapeKind, box: PaperBox, vertices: Int): InkPoi
         })
         ShapeKind.CYLINDER -> {
             extra += arc(.5,.15,.5,.15,.0,PI)
+            extra += arc(.5,.85,.5,.15,PI,PI).zipWithNext().flatMap { (a,b) -> dashes(a,b) }
             closed(arc(.5,.15,.5,.15,PI,PI) + arc(.5,.85,.5,.15,.0,PI))
         }
         ShapeKind.CUBE -> {
-            extra += listOf(p(.0,.24),p(.76,.24),p(1.0,.0))
-            extra += listOf(p(.76,.24),p(.76,1.0))
+            extra += listOf(p(.76,.24),p(1.0,.0))
+            extra += dashes(p(.0,.24),p(.76,.24)) + dashes(p(.76,.24),p(.76,1.0))
             closed(listOf(p(.0,.24),p(.24,.0),p(1.0,.0),p(1.0,.76),p(.76,1.0),p(.0,1.0)))
         }
         ShapeKind.GRID -> {
@@ -67,7 +68,7 @@ internal fun figurePoints(kind: ShapeKind, box: PaperBox, vertices: Int): InkPoi
             extra += listOf(p(.0,1.0),p(1.0,.0))
             listOf(p(.0,.0),p(1.0,1.0))
         }
-        else -> error("Unsupported figure")
+        else -> return galleryFigure(kind, box)
     }
     return Figure(kind).build(listOf(outer) + extra)
 }
@@ -108,8 +109,7 @@ fun InkPoints.editable(): InkPoints {
         ShapeKind.RECTANGLE else ShapeKind.LINE))
 }
 
-val InkPoints.closedShape get() = figure != null && figure.kind !in listOf(
-    ShapeKind.LINE,ShapeKind.ARROW,ShapeKind.CHECK,ShapeKind.CROSS)
+val InkPoints.closedShape get() = figure != null && figure.kind !in OPEN_SHAPES
 
 fun InkPoints.hitsShape(at: InkPoint, radius: Float): Boolean {
     if (!near(at,at,radius)) return false

@@ -19,6 +19,7 @@ import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke as InkStroke
 import android.graphics.Paint
 import android.graphics.Path
+import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxScope
@@ -400,6 +401,7 @@ internal class PageInk {
                     var writing: PointerId? = null
                     var androidPenId: Int? = null
                     var gesture: ElementGesture? = null
+                    var laserTrail: LaserTrail? = null
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val axes = penEvent
@@ -413,6 +415,22 @@ internal class PageInk {
                             writing = null
                             moving = null
                             gesture = null
+                            continue
+                        }
+                        if (model.ink.laser) {
+                            // 레이저 포인터: 저장하지 않고 화면에만 잠깐 그린다.
+                            val tip = pen ?: event.changes.firstOrNull { it.type == PointerType.Touch }
+                            val board = model.ink.laserBoard
+                            if (tip != null) {
+                                val now = SystemClock.uptimeMillis()
+                                if (laserTrail == null && tip.pressed) laserTrail = board.begin(pageId, model.ink)
+                                laserTrail?.let { trail ->
+                                    if (tip.pressed) board.add(trail, transform.points(tip.position.x),
+                                        transform.points(tip.position.y), now)
+                                    else { board.lift(trail, now); laserTrail = null }
+                                }
+                                event.changes.forEach { it.consume() }
+                            } else laserTrail?.let { board.lift(it, SystemClock.uptimeMillis()); laserTrail = null }
                             continue
                         }
                         val start = pen ?: event.changes.singleOrNull()?.takeIf {
@@ -717,6 +735,7 @@ internal class PageInk {
                 }
             }
         }
+        if (interactive) LaserOverlay(model.ink.laserBoard, sheet.page.id, scale)
         if (current?.erase == true) Canvas(Modifier.matchParentSize()) {
             val tip = current.tip ?: return@Canvas
             drawCircle(PaperColors.selection, scale.screen(current.radius),

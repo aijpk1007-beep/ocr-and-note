@@ -11,6 +11,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -21,6 +24,15 @@ import kr.ocrnote.Recorder
 import kr.ocrnote.core.note.*
 import kr.ocrnote.data.*
 import kr.ocrnote.ui.*
+
+/** 녹음 이름. 저장 구조를 바꾸지 않으려고 기기 안 설정에 둔다(백업에는 들어가지 않는다). */
+internal class RecordingNames(context: android.content.Context) {
+    private val prefs = context.getSharedPreferences("recordingNames", android.content.Context.MODE_PRIVATE)
+    fun name(id: String): String? = prefs.getString(id, null)?.takeIf { it.isNotBlank() }
+    fun rename(id: String, value: String) = prefs.edit {
+        if (value.isBlank()) remove(id) else putString(id, value.trim().take(40))
+    }
+}
 
 /** 강의 녹음 재생기. 필기의 시점과 이어져 재생 위치에 맞춰 획을 흐리게 한다. */
 internal class LecturePlayer(private val files: File, private val store: NoteStore) {
@@ -185,12 +197,22 @@ internal fun RecordingBadge() {
 @Composable
 internal fun PlaybackBar(model: NotesModel) {
     val player = model.player
-    var list by remember { mutableStateOf(false) }
+    // 재생 단추를 누르면 녹음 목록이 먼저 뜬다.
+    var list by remember { mutableStateOf(true) }
+    val appContext = LocalContext.current.applicationContext
+    val names = remember { RecordingNames(appContext) }
+    var renaming by remember { mutableStateOf<Recording?>(null) }
     var removing by remember { mutableStateOf<Recording?>(null) }
     LaunchedEffect(player.playing) {
         while (player.playing) {
             player.tick()
             delay(100)
+        }
+    }
+    renaming?.let { target ->
+        NameDialog("녹음 이름", names.name(target.id).orEmpty(), { renaming = null }) {
+            names.rename(target.id, it)
+            renaming = null
         }
     }
     removing?.let { target ->
@@ -227,11 +249,28 @@ internal fun PlaybackBar(model: NotesModel) {
                 if (player.recordings.isEmpty()) Muted("이 공책에 녹음이 없습니다. 마이크 단추로 녹음을 시작하세요.")
                 for ((index, recording) in player.recordings.withIndex()) Row(verticalAlignment = Alignment.CenterVertically) {
                     val live = Recorder.live?.id == recording.id
-                    TextButton({ player.play(recording) }, Modifier.weight(1f), enabled = !live) {
-                        Text("녹음 ${index + 1} · ${if (live) "녹음 중" else clock(recording.durationMs)}",
+                    val doc = model.document
+                    val page = doc?.sheets?.indexOfFirst { sheet ->
+                        sheet.strokes.any { it.recordingId == recording.id } || sheet.elements.any { it.recordingId == recording.id }
+                    }?.takeIf { it >= 0 }
+                    val title = names.name(recording.id) ?: "녹음 ${index + 1}"
+                    val date = remember(recording.startedAt) {
+                        java.text.SimpleDateFormat("M월 d일 HH:mm", java.util.Locale.KOREA).format(java.util.Date(recording.startedAt))
+                    }
+                    if (doc != null && page != null) Box(Modifier.size(width = 28.dp, height = 36.dp).clipToBounds()) {
+                        PaperSheet(doc.sheets[page], model, 28.dp, preview = true)
+                    }
+                    TextButton({
+                        // 녹음할 때 쓰던 쪽으로 가서 재생한다.
+                        if (page != null) model.scrollTo = page
+                        player.play(recording)
+                    }, Modifier.weight(1f), enabled = !live) {
+                        Text("$title · $date · ${if (live) "녹음 중" else clock(recording.durationMs)}" +
+                            (page?.let { " · ${it + 1}쪽" } ?: ""), maxLines = 2,
                             color = if (player.current?.id == recording.id) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface)
                     }
+                    SmallAction("이름", !live) { renaming = recording }
                     SmallAction("삭제", !live) { removing = recording }
                 }
             }

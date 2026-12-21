@@ -76,6 +76,16 @@ internal class BookRenderer {
         return checkNotNull(renderer).render(index, edge).also { images.put(key, it) }
     }
 
+    /** 작은 미리보기용. 본문 캐시를 밀어내지 않도록 저장하지 않는다. */
+    fun renderSmall(source: File, index: Int, edge: Int): Bitmap {
+        if (file != source) {
+            close()
+            renderer = open(source)
+            file = source
+        }
+        return checkNotNull(renderer).render(index, edge)
+    }
+
     // 본문이나 이전 열 배치에서 이미 그린 쪽은 단일 PDF 작업 큐를 기다리지 않는다.
     fun cachedPreview(source: File, index: Int, edge: Int): Bitmap? {
         val key = images.snapshot().keys
@@ -207,6 +217,10 @@ internal fun PageBrowser(doc: Document, model: NotesModel, dismiss: () -> Unit) 
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
                         ChoiceRow((1..4).toList(), columns, true, { "${it}열" }, true) { columns = it }
+                    }
+                    SmallAction(if (model.ink.pageSidebar) "왼쪽 패널 끄기" else "왼쪽에 고정") {
+                        model.ink.showPageSidebar(!model.ink.pageSidebar)
+                        dismiss()
                     }
                     SmallAction("쪽 추가", !model.busy) { model.addPage(); dismiss() }
                 }

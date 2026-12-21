@@ -284,7 +284,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                     InkTools(model, enabled)
                     extra()
                 }
-                if (available > count + 8) Spacer(Modifier.width(40.dp)) // 레이저 포인터 자리
+                if (available > count + 8) LaserButton(model, enabled)
                 repeat(dots) { BrushShortcut(ink, it, enabled) }
                 if (overflowNeeded) Box {
                     ToolChoice(Icons.Default.MoreHoriz, "도구 더보기", true) { overflow = true }
@@ -293,6 +293,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                             InkTools(model, enabled)
                             extra()
                         }
+                        if (available <= count + 8) LaserButton(model, enabled) { overflow = false }
                         for (group in listOf(dots until 5, maxOf(5, dots) until 8)) {
                             if (!group.isEmpty()) Row {
                                 for (index in group) BrushShortcut(ink, index, enabled)
@@ -412,7 +413,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
         model.recordingError?.let { Muted(it) }
         if (model.player.open) PlaybackBar(model)
         if (model.finder.open) NoteFindBar(model, doc.note.id)
-        if (model.ink.shapePanel && androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600) ShapeTools(model.ink)
+        if (model.ink.shapePanel && androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600) { if (model.ink.laser) LaserTools(model.ink) else ShapeTools(model.ink) }
     }, horizontal = { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { tools() } },
         verticalTools = {
             BarHandle(root.ink, vertical = true)
