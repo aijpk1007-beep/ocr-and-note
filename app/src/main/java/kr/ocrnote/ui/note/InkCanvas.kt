@@ -220,6 +220,8 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     val samples = ArrayList<InkPoint>()
     var changed by mutableStateOf<List<Stroke>?>(null)
     var tip by mutableStateOf<InkPoint?>(null)
+    // 지나온 자리. 펜 버튼 신호가 늦게 오면 처음부터 다시 지우는 데 쓴다.
+    private val path = ArrayList<InkPoint>()
     private var lastTime = Long.MIN_VALUE
 
     fun add(scale: PageScale, pos: Offset, pressure: Float, time: Long, tilt: Float = 0f, ending: Boolean = false) {
@@ -228,6 +230,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
         lastTime = time
         val raw = InkPoint(scale.points(pos.x), scale.points(pos.y), pressure, dt, tilt.coerceIn(0f, 1.5707963f))
         val previous = tip
+        path.add(raw)
         if (selecting) {
             if (samples.isEmpty()) samples.add(raw)
             val start = samples.first()
@@ -256,20 +259,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
                 }
             tip = raw
         } else if (erase) {
-            val current = changed ?: sheet.strokes
-            var edits: MutableList<Stroke>? = null
-            for ((index, stroke) in current.withIndex()) {
-                val pieces = if (stroke.layerId != sheet.activeId || stroke.tool == InkTool.TAPE) null else
-                    eraseInk(stroke.points, stroke.width, previous ?: raw, raw, radius, whole)
-                if (pieces == null) {
-                    edits?.add(stroke)
-                } else {
-                    if (edits == null) edits = current.subList(0, index).toMutableList()
-                    for (part in pieces) edits.add(stroke.copy(id = UUID.randomUUID().toString(), points = part))
-                }
-            }
-            if (edits != null) changed = edits
-            tip = raw
+            rub(raw)
         } else {
             if (recognize) {
                 val last = anchor
@@ -283,6 +273,33 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             if (!ending) pen?.append(raw, previous, brush.drawWidth, brush.color, brush.smoothing, scale.pixelsPerPoint)
             tip = point
         }
+    }
+
+    private fun rub(raw: InkPoint) {
+        val previous = tip
+        val current = changed ?: sheet.strokes
+        var edits: MutableList<Stroke>? = null
+        for ((index, stroke) in current.withIndex()) {
+            val pieces = if (stroke.layerId != sheet.activeId || stroke.tool == InkTool.TAPE) null else
+                eraseInk(stroke.points, stroke.width, previous ?: raw, raw, radius, whole)
+            if (pieces == null) {
+                edits?.add(stroke)
+            } else {
+                if (edits == null) edits = current.subList(0, index).toMutableList()
+                for (part in pieces) edits.add(stroke.copy(id = UUID.randomUUID().toString(), points = part))
+            }
+        }
+        if (edits != null) changed = edits
+        tip = raw
+    }
+
+    /** Erases along everything [other] has drawn so far. */
+    fun takeOver(other: Session) {
+        for (raw in other.path) {
+            path.add(raw)
+            rub(raw)
+        }
+        lastTime = other.lastTime
     }
 
     fun finish(model: NotesModel, rows: List<List<PdfBox>>) {
@@ -400,6 +417,7 @@ internal class PageInk {
                 awaitPointerEventScope {
                     var writing: PointerId? = null
                     var androidPenId: Int? = null
+                    var downTime = 0L
                     var gesture: ElementGesture? = null
                     var laserTrail: LaserTrail? = null
                     while (true) {
@@ -441,7 +459,8 @@ internal class PageInk {
                             writing = start.id
                             val down = axes?.takeIf { start.isPen() && it.down && it.time == start.uptimeMillis }
                             androidPenId = down?.id
-                            val sideButton = down?.sideButton == true
+                            downTime = start.uptimeMillis
+                            val sideButton = down?.sideButton == true && model.ink.penButton.erases
                             live = null
                             moving = null
                             gesture = null
@@ -497,6 +516,16 @@ internal class PageInk {
                         // FLAG_CANCELED applies only to the pointer going up, never to a pen
                         // still down in the same event (e.g. Android just rejected a palm).
                         val interrupted = !change.pressed && (change.isConsumed || canceled == change.uptimeMillis)
+                        // 닿기가 버튼 누름보다 먼저 온 기기: 곧바로 눌리면 이 획 전체를 지우개로 바꾼다.
+                        val drawn = live
+                        if (drawn != null && !drawn.erase && !interrupted && model.ink.penButton.erases &&
+                            change.isPen() && change.uptimeMillis - downTime <= PEN_LATE_BUTTON_MS &&
+                            axes?.let { it.sideButton && it.id == androidPenId && it.time == change.uptimeMillis } == true) {
+                            live = Session(drawn.sheet, model.ink, true, null, null, surface, bufferOrigin)
+                                .also { it.takeOver(drawn) }
+                            gesture = null
+                            model.picked = null
+                        }
                         val action = gesture
                         if (action?.consume != false) event.changes.forEach { it.consume() }
                         if (action != null && !interrupted) {
