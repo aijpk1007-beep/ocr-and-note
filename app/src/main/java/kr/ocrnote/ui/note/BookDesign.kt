@@ -39,6 +39,8 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import kr.ocrnote.data.*
 import kr.ocrnote.core.note.PageSpec
+import kr.ocrnote.core.note.PAGE_HEIGHT
+import kr.ocrnote.core.note.PAGE_WIDTH
 import kr.ocrnote.core.note.PaperSets
 import kr.ocrnote.core.note.CornellTheme
 import kr.ocrnote.core.note.LegalPaper
@@ -222,6 +224,8 @@ private fun BoxScope.PreviewCheck() {
 }
 
 private enum class Format(val label: String, val w: Float, val h: Float) {
+    // 높이는 기기 화면 비율로 만들 때 정한다.
+    SCREEN("이 기기 화면에 맞춤", PAGE_WIDTH, PAGE_HEIGHT),
     A4("A4", 595f, 842f), B5("B5", 499f, 709f), LETTER("레터", 612f, 792f), PHONE("폰 화면", 390f, 844f)
 }
 
@@ -340,13 +344,27 @@ private fun CustomPreview(uri: android.net.Uri, pdf: Boolean) {
     }
 }
 
+// 시스템 막대를 포함한 화면 전체의 비율을 쓴다.
+@Suppress("DEPRECATION")
+internal fun android.content.Context.screenPaperHeight(): Float {
+    val metrics = android.util.DisplayMetrics()
+    getSystemService(android.hardware.display.DisplayManager::class.java)
+        .getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
+    return kr.ocrnote.core.note.screenPaperHeight(metrics.widthPixels, metrics.heightPixels)
+}
+
 @Composable
 internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
     val prefs = LocalContext.current.getSharedPreferences("book_defaults", 0)
     var title by rememberSaveable { mutableStateOf("") }
     var cover by rememberSaveable { mutableStateOf(Cover.find(prefs.getString("cover", null)).key) }
     var paper by rememberSaveable { mutableStateOf(Paper.entries.find { it.name == prefs.getString("paper", null) } ?: Paper.BLANK) }
-    var format by rememberSaveable { mutableStateOf(Format.entries.find { it.name == prefs.getString("format", null) } ?: Format.A4) }
+    val tablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+    // 태블릿은 예전 "format" 기억(A4가 기본이던 값)을 쓰지 않아 처음에 화면 맞춤이 선택된다.
+    var format by rememberSaveable {
+        val saved = prefs.getString("size", null) ?: prefs.getString("format", null).takeUnless { tablet }
+        mutableStateOf(Format.entries.find { it.name == saved } ?: if (tablet) Format.SCREEN else Format.A4)
+    }
     var landscape by rememberSaveable { mutableStateOf(prefs.getBoolean("landscape", false)) }
     var useCover by rememberSaveable { mutableStateOf(true) }
     var editingCover by rememberSaveable { mutableStateOf(true) }
@@ -363,8 +381,11 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
     var setCode by rememberSaveable { mutableStateOf<String?>(null) }
     var optionsFor by rememberSaveable { mutableStateOf<SetKind?>(null) }
     val set = remember(setCode) { setCode?.let(::readSetOptions) }
-    val w = if (landscape) format.h else format.w
-    val h = if (landscape) format.w else format.h
+    val context = LocalContext.current
+    val screenHeight = remember(context) { context.screenPaperHeight() }
+    val tall = if (format == Format.SCREEN) screenHeight else format.h
+    val w = if (landscape) tall else format.w
+    val h = if (landscape) format.w else tall
     if (tagging) BookTags(model, tags, { tagging = false }) { tags = it }
     optionsFor?.let { kind ->
         SetOptionsSheet(kind, set?.takeIf { it.kind == kind }, { optionsFor = null }) { chosen, color ->
@@ -383,7 +404,7 @@ internal fun NewBook(model: NotesModel, cancel: () -> Unit) {
             SmallAction("만들기", !model.busy && model.importing == null) {
                 val defaults = prefs.edit()
                 if (!cover.startsWith("pending:")) defaults.putString("cover", cover)
-                defaults.putString("paper", paper.name).putString("format", format.name)
+                defaults.putString("paper", paper.name).putString("size", format.name)
                     .putBoolean("landscape", landscape).apply()
                 val chosen = set.takeIf { custom == null }
                 val note = Note(title = title.trim(), cover = if (useCover) cover else "none",

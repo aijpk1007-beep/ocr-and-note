@@ -50,7 +50,11 @@ enum class Stationery(val label: String, val category: String = "기본") {
                 rows(h / 4) { y -> horizontal(y - h / 5) }
                 horizontal(h * .8f)
             }
-            MUSIC -> rows(h / 11) { y -> for (i in -2..2) horizontal(y + i * h / 70) }
+            MUSIC -> {
+                // A4보다 긴 화면 맞춤 종이에서는 오선을 늘리지 않고 A4 간격으로 더 그린다.
+                val unit = if (w == PAGE_WIDTH) minOf(h, PAGE_HEIGHT) else h
+                rows(unit / 11) { y -> if (y + unit / 35 < h) for (i in -2..2) horizontal(y + i * unit / 70) }
+            }
             TODO -> rows(42f) { y ->
                 line(40f, y, w, y)
                 line(12f, y, 26f, y)
