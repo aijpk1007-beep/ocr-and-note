@@ -50,8 +50,10 @@ private const val TAP_SLOP = 14f
 
 // A single fill keeps a marker translucent even where its round segments overlap.
 internal class Trace(val width: Float, val sensitivity: Int, tool: InkTool, color: Int) {
+    var interior: Pair<Path, Paint>? = null
     var meshes = emptyList<InkStroke>()
     fun draw(canvas: android.graphics.Canvas, renderer: CanvasStrokeRenderer, matrix: Matrix) {
+        interior?.let { (area, brush) -> canvas.drawPath(area, brush) }
         if (meshes.isEmpty()) canvas.drawPath(path, paint)
         else for (mesh in meshes) renderer.draw(canvas, mesh, matrix)
     }
@@ -107,6 +109,11 @@ internal class TraceCache {
 }
 
 internal fun Stroke.trace(finished: InkStroke? = null) = Trace(width, points.sensitivity, tool, color).apply {
+    points.interior(color)?.let { (polygon, argb) ->
+        outline(polygon)
+        interior = Path(path) to Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = argb }
+        path.rewind()
+    }
     if (tool == InkTool.TAPE) outline(points.tapeOutline(width))
     else if (points.nib != null) {
         meshes = inkStrokes(finished)
@@ -120,6 +127,26 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
     view: PenSurface?, origin: IntOffset) {
     val selecting = settings.lasso && !erase
     val shape = settings.shape.takeIf { settings.shapes && !erase }
+    private val vertices = settings.vertices
+    private var target: Stroke? = null
+    private var wasSelected = false
+    private var grip = -1
+    private var tolerance = 0f
+    private var moved = false
+
+    fun selectShape(at: InkPoint, settings: InkSettings, radius: Float) {
+        if (shape == null) return
+        tolerance = radius / 3
+        val lines = sheet.strokes.filter { it.tool == InkTool.SHAPE && it.layerId == sheet.activeId && it.points.samples.isNotEmpty() }
+        val selected = lines.find { it.id == settings.shapeId }
+        grip = selected?.points?.editable()?.shapeHandle(at, radius) ?: -1
+        target = if (grip >= 0) selected else lines.filter {
+            it.points.editable().hitsShape(at, radius*.6f + it.width/2)
+        }.maxByOrNull { it.z }
+        wasSelected = selected != null && selected == target
+        settings.shapeId = target?.id
+    }
+
     private val fixed = settings.fixed
     val recognize = !erase && !selecting && shape == null && settings.brush.tool == InkTool.PEN && settings.straighten
     var anchor by mutableStateOf<InkPoint?>(null)
@@ -141,6 +168,7 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
         !erase && !selecting && shape == null && settings.brush.tool != InkTool.TAPE && settings.brush.style == LineStyle.SOLID
     }?.let { LivePen(it, settings.brush.activeNib, settings.brush.sensitivity, origin) }
     val frontBuffered get() = pen != null && snapped == null
+    val editingShape get() = target != null
     fun clear() = pen?.clear()
 
     fun straighten() {
@@ -181,7 +209,18 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             tip = raw
         } else if (shape != null) {
             if (samples.isEmpty()) samples.add(raw)
-            snapped = shapePoints(shape, samples.first(), raw, fixed)
+            val start = samples.first()
+            val old = target
+            if (old != null) {
+                if (hypot(raw.x-start.x,raw.y-start.y) > tolerance) moved = true
+                if (moved) {
+                    val next = old.points.editable().dragShape(grip,start,raw,sheet.page.width,sheet.page.height)
+                    changed = sheet.strokes.map { if (it.id == old.id) old.copy(points = next) else it }
+                }
+            } else snapped = if (shape == ShapeKind.ARROW) arrow(start,raw)
+                else shapePoints(shape,start,raw,fixed,vertices).let {
+                    if (it.figure == null) it.copy(figure = Figure(shape)) else it
+                }
             tip = raw
         } else if (erase) {
             val current = changed ?: sheet.strokes
@@ -218,7 +257,15 @@ private class Session(val sheet: Sheet, settings: InkSettings, val erase: Boolea
             if (handle == null) model.picked = sheet.pick(samples)
             else preview?.let { model.replaceSelection(it) }
         } else if (!erase) {
-            if (shape != null && snapped?.samples?.distinct()?.size == 1) return
+            target?.let { old ->
+                if (!moved) model.ink.shapeMenu = !wasSelected || !model.ink.shapeMenu
+                else changed?.find { it.id == old.id }?.let {
+                    model.commitInk(sheet.page.id,sheet.activeId,listOf(old),listOf(it))
+                }
+                return
+            }
+            if (shape != null && (samples.first().let { it.x == tip?.x && it.y == tip?.y } ||
+                    snapped?.samples?.distinct()?.size == 1)) return
             val stroke = Stroke(layerId = sheet.activeId, z = sheet.nextZ(),
                 tool = if (snapped != null) InkTool.SHAPE else brush.tool,
                 color = brush.color, width = brush.width, points = points())
@@ -380,7 +427,10 @@ internal class PageInk {
                                         it.pageId == sheet.page.id && it.layerId == sheet.activeId }?.items
                                     val handle = selection?.bounds?.handle(point, transform.points(16.dp.toPx()))
                                     if (handle == null) model.picked = null
-                                    live = Session(sheet, model.ink, erase, selection, handle, surface, bufferOrigin)
+                                    live = Session(sheet, model.ink, erase, selection, handle, surface, bufferOrigin).also {
+                                        it.selectShape(point,model.ink,transform.points(16.dp.toPx()))
+                                        if (model.ink.shapeId == null) model.ink.shapeMenu = false
+                                    }
                                 }
                             }
                         }
@@ -594,6 +644,24 @@ internal class PageInk {
                 }
             }
         }
+        if (interactive && model.ink.shapes) strokes.find {
+            it.id == model.ink.shapeId && it.layerId == sheet.activeId && it.id in visible
+        }?.let { line ->
+            Canvas(Modifier.matchParentSize()) {
+                val points = line.points.editable()
+                val handles = points.grips(scale.points(32.dp.toPx())).map { Offset(scale.screen(it.x),scale.screen(it.y)) }
+                val color = PaperColors.selection
+                if (handles.size == 5) {
+                    for (i in 0..3) drawLine(color,handles[i],handles[(i+1)%4],1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),4.dp.toPx())))
+                    drawLine(color,(handles[0]+handles[1])/2f,handles.last(),1.dp.toPx())
+                }
+                for (pos in handles) {
+                    drawCircle(color,7.dp.toPx(),pos)
+                    drawCircle(PaperColors.sheet,4.5.dp.toPx(),pos)
+                }
+            }
+        }
         if (current?.erase == true) Canvas(Modifier.matchParentSize()) {
             val tip = current.tip ?: return@Canvas
             drawCircle(PaperColors.selection, scale.screen(current.radius),
@@ -628,7 +696,7 @@ private fun BoxScope.Vectors(lines: List<Stroke>, cache: TraceCache, surface: Pe
             }
         }
     }
-    if (live != null && !live.frontBuffered) Canvas(Modifier.matchParentSize()) {
+    if (live != null && !live.frontBuffered && !live.editingShape) Canvas(Modifier.matchParentSize()) {
         if (live.tip != null) scale(transform.pixelsPerPoint, pivot = Offset.Zero) {
             live.trace.draw(drawContext.canvas.nativeCanvas, renderer, matrix)
             live.previewDrawn()

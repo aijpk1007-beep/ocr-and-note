@@ -10,7 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import kr.ocrnote.core.note.ShapeKind
+import kr.ocrnote.core.note.*
 import kr.ocrnote.data.InkTool
 import kr.ocrnote.data.Element
 import kr.ocrnote.data.BlockType
@@ -29,8 +29,24 @@ internal fun ShapeTools(settings: InkSettings) {
                     ShapeKind.RECTANGLE -> "사각형"
                     ShapeKind.OVAL -> "타원"
                     ShapeKind.TRIANGLE -> "삼각형"
+                    ShapeKind.STAR -> "별"
+                    ShapeKind.POLYGON -> "정다각형"
+                    ShapeKind.ROUND -> "둥근 사각형"
+                    ShapeKind.HEART -> "하트"
+                    ShapeKind.BUBBLE -> "말풍선"
+                    ShapeKind.CLOUD -> "구름"
+                    ShapeKind.CYLINDER -> "원기둥"
+                    ShapeKind.CUBE -> "정육면체"
+                    ShapeKind.GRID -> "격자"
+                    ShapeKind.CHECK -> "체크"
+                    ShapeKind.CROSS -> "X 표시"
                 }
-            }, compact = true) { settings.shape = it }
+            }, compact = true) { settings.shape = it; settings.vertices = 5 }
+            if (settings.shape == ShapeKind.STAR || settings.shape == ShapeKind.POLYGON) {
+                val star = settings.shape == ShapeKind.STAR
+                ChoiceRow((if (star) 4..12 else 3..8).toList(), settings.vertices, true,
+                    { if (star) "별 ${it}개 꼭짓점" else "정${it}각형" }, compact = true) { settings.vertices = it }
+            }
             if (settings.shape == ShapeKind.RECTANGLE || settings.shape == ShapeKind.OVAL) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(settings.fixed, { settings.fixed = it })
@@ -158,6 +174,71 @@ internal fun ElementTools(model: NotesModel, sheet: Sheet, e: Element, modifier:
             for (layer in sheet.layers.filter { it.id != e.layerId }) {
                 SmallAction(layer.name + if (layer.visible) "" else " (숨김)") {
                     model.replaceElement(sheet.page.id, e, e.copy(layerId = layer.id, z = sheet.nextZ(layer.id)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ShapeMenu(model: NotesModel, sheet: Sheet) {
+    val settings = model.ink
+    val line = sheet.strokes.find { it.id == settings.shapeId && it.layerId == sheet.activeId } ?: return
+    val points = line.points.editable()
+    val figure = points.figure ?: return
+    var option by remember(line.id) { mutableStateOf("선 색") }
+    fun replace(next: kr.ocrnote.data.Stroke) {
+        if (next != line) model.commitInk(sheet.page.id,sheet.activeId,listOf(line),listOf(next))
+    }
+    fun fill(argb: Int) = replace(line.copy(points = points.copy(figure = figure.copy(fill = argb))))
+    Panel(Modifier.fillMaxWidth()) {
+        Column {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                ToolIcon(Icons.Default.Close, "도형 메뉴 닫기") { settings.shapeMenu = false }
+                for (label in listOfNotNull("선 색", "채우기".takeIf { points.closedShape },
+                    "화살촉".takeIf { figure.kind == ShapeKind.ARROW }, "선 굵기", "선 모양")) {
+                    SmallAction(label) { option = label }
+                }
+                SmallAction("복제") {
+                    val shift = inkBounds(points.samples).paste(sheet.page.width,sheet.page.height)
+                    val copy = line.copy(id = java.util.UUID.randomUUID().toString(),z = sheet.nextZ(),points = shift.apply(points))
+                    model.commitInk(sheet.page.id,sheet.activeId,emptyList(),listOf(copy))
+                    settings.shapeId = copy.id
+                }
+                SmallAction("삭제") {
+                    model.commitInk(sheet.page.id,sheet.activeId,listOf(line),emptyList())
+                    model.clearSelection()
+                }
+                SmallAction("앞으로") { replace(line.copy(z = sheet.nextZ())) }
+                SmallAction("뒤로") {
+                    val back = minOf(sheet.strokes.minOf { it.z },sheet.elements.minOfOrNull { it.z } ?: 0)
+                    replace(line.copy(z = back - 1))
+                }
+            }
+            when (option) {
+                "선 색" -> Colors(settings, PaperColors.palette, line.color) { replace(line.copy(color = it)) }
+                "채우기" -> {
+                    val rgb = (figure.fill.takeUnless { it == 0 } ?: line.color) and 0xffffff
+                    ChoiceRow(listOf(0,255,105),figure.fill ushr 24,true,
+                        { when (it) { 0 -> "없음"; 255 -> "단색"; else -> "반투명" } },compact = true) {
+                        fill(if (it == 0) 0 else (it shl 24) or rgb)
+                    }
+                    Colors(settings,PaperColors.palette,figure.fill.takeUnless { it == 0 }?.or(0xff000000.toInt())) {
+                        fill(if (figure.fill ushr 24 == 105) (it and 0xffffff) or (105 shl 24) else it)
+                    }
+                }
+                "화살촉" -> ChoiceRow(ArrowHead.entries,figure.head,true,
+                    { listOf("없음","삼각","열린 삼각","원","양쪽")[it.ordinal] }, compact = true) {
+                    replace(line.copy(points = points.changeHead(it)))
+                }
+                "선 모양" -> ChoiceRow(LineStyle.entries,points.style,true,
+                    { listOf("실선","점선","파선","물결","이중선")[it.ordinal] },compact = true) {
+                    replace(line.copy(points = points.copy(style = it)))
+                }
+                "선 굵기" -> Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    repeat(7) { size ->
+                        SmallAction("${size+1}단계") { replace(line.copy(width = Brush(size = size).width)) }
+                    }
                 }
             }
         }

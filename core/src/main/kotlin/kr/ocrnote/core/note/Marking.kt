@@ -60,6 +60,10 @@ fun marks(ink: InkPoints, width: Float, mode: MarkerMode, rows: List<List<PdfBox
 
 // Arc length is continuous across input events, independent of stylus sampling rate.
 fun InkPoints.paths(width: Float): List<List<InkPoint>> {
+    if (figure?.breaks?.isNotEmpty() == true) return contours().flatMapIndexed { index, path ->
+        if (index > 0 && figure.kind == ShapeKind.ARROW) listOf(path)
+        else copy(samples = path, figure = null).paths(width)
+    }
     if (samples.size < 2 || style == LineStyle.SOLID || width <= 0f) return listOf(samples)
     val paths = mutableListOf<MutableList<InkPoint>>()
     val other = mutableListOf<InkPoint>()

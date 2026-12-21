@@ -2,11 +2,11 @@ package kr.ocrnote.core.note
 
 import kotlin.math.*
 
-enum class ShapeKind { LINE, ARROW, RECTANGLE, OVAL, TRIANGLE }
+enum class ShapeKind { LINE, ARROW, RECTANGLE, OVAL, TRIANGLE, STAR, POLYGON, ROUND, HEART, BUBBLE, CLOUD, CYLINDER, CUBE, GRID, CHECK, CROSS }
 
 private fun InkPoint.distance(other: InkPoint) = hypot(x - other.x, y - other.y)
 
-fun shapePoints(kind: ShapeKind, start: InkPoint, end: InkPoint, fixed: Boolean = false): InkPoints {
+fun shapePoints(kind: ShapeKind, start: InkPoint, end: InkPoint, fixed: Boolean = false, vertices: Int = 5): InkPoints {
     val a = InkPoint(start.x, start.y)
     val dx = end.x - a.x
     val dy = end.y - a.y
@@ -33,6 +33,7 @@ fun shapePoints(kind: ShapeKind, start: InkPoint, end: InkPoint, fixed: Boolean 
             val angle = 2 * PI * (it % 128) / 128
             InkPoint(cx + box.w / 2 * cos(angle).toFloat(), cy + box.h / 2 * sin(angle).toFloat())
         }
+        else -> return figurePoints(kind, box, vertices)
     }
     return InkPoints(points, 0)
 }

@@ -115,6 +115,7 @@ internal class LinkSession(val root: NotesModel) {
 internal fun InkSettings.closePanel() {
     panel = false
     shapePanel = false
+    shapeMenu = false
     selectionOption = null
 }
 

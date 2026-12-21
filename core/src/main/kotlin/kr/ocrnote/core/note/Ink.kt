@@ -11,7 +11,7 @@ import kotlin.math.sqrt
 
 data class InkPoint(val x: Float, val y: Float, val pressure: Float = .5f, val dt: Int = 0, val tilt: Float = 0f)
 data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50, val style: LineStyle = LineStyle.SOLID, val band: Boolean = false,
-    val nib: Nib? = null, val smoothing: Int = 20) {
+    val nib: Nib? = null, val smoothing: Int = 20, val figure: Figure? = null) {
     // Compute once when the immutable stroke is loaded or committed. Most eraser
     // moves are far from most strokes, even on a densely written page.
     private val bounds: PaperBox
@@ -41,7 +41,14 @@ data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50, val
 fun encodeInk(ink: InkPoints): ByteArray {
     val bytes = ByteArrayOutputStream()
     DataOutputStream(DeflaterOutputStream(bytes)).use { out ->
-        out.writeByte(3)
+        out.writeByte(if (ink.figure == null) 3 else 4)
+        ink.figure?.let {
+            out.writeUTF(it.kind.name)
+            out.writeUTF(it.head.name)
+            out.writeInt(it.fill)
+            out.writeByte(it.breaks.size)
+            it.breaks.forEach(out::writeInt)
+        }
         out.writeUTF(ink.nib?.name.orEmpty())
         out.writeByte(ink.smoothing)
         out.writeUTF(ink.style.name)
@@ -62,7 +69,9 @@ fun encodeInk(ink: InkPoints): ByteArray {
 fun decodeInk(bytes: ByteArray): InkPoints =
     DataInputStream(InflaterInputStream(bytes.inputStream())).use { input ->
         val version = input.readUnsignedByte()
-        require(version in 1..3)
+        require(version in 1..4)
+        val figure = if (version == 4) Figure(ShapeKind.valueOf(input.readUTF()), ArrowHead.valueOf(input.readUTF()),
+            input.readInt(), List(input.readUnsignedByte()) { input.readInt() }) else null
         val nib = if (version >= 3) input.readUTF().takeIf { it.isNotEmpty() }?.let(Nib::valueOf) else null
         val smoothing = if (version >= 3) input.readUnsignedByte() else 20
         require(smoothing <= 100)
@@ -79,7 +88,12 @@ fun decodeInk(bytes: ByteArray): InkPoints =
             }
         }
         require(input.read() == -1)
-        InkPoints(points, sensitivity, style, band, nib, smoothing)
+        if (figure != null) {
+            require(count > 0 && figure.breaks.all { it in 1 until count })
+            require(figure.breaks.zipWithNext().all { (a,b) -> a < b })
+            if (figure.kind == ShapeKind.ARROW) require((figure.breaks.firstOrNull() ?: count) == 65)
+        }
+        InkPoints(points, sensitivity, style, band, nib, smoothing, figure)
     }
 
 fun pressureWidth(width: Float, pressure: Float, sensitivity: Int): Float =
@@ -159,6 +173,20 @@ private fun intersection(a: InkPoint, b: InkPoint, from: InkPoint, to: InkPoint,
 fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius: Float, whole: Boolean): List<InkPoints>? {
     val pts = ink.samples
     if (pts.isEmpty() || !ink.near(from, to, radius + width * 2)) return null
+    if (ink.figure?.breaks?.isNotEmpty() == true) {
+        var changed = false
+        val remaining = mutableListOf<InkPoints>()
+        for (path in ink.contours()) {
+            val piece = ink.copy(samples = path, figure = null)
+            val cut = eraseInk(piece, width, from, to, radius, whole)
+            if (cut == null) remaining.add(piece) else {
+                if (whole) return emptyList()
+                changed = true
+                remaining.addAll(cut)
+            }
+        }
+        return remaining.takeIf { changed }
+    }
     val parts = mutableListOf<InkPoints>()
     var part = mutableListOf<InkPoint>()
     var start = 0
@@ -175,7 +203,7 @@ fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius:
             a.pressure + (b.pressure - a.pressure) * t, (b.dt * t).roundToInt(), a.tilt + (b.tilt - a.tilt) * t)
         if (start <= i) part.addAll(pts.subList(start, i + 1))
         if (hit.start > 0f) part.add(at(hit.start))
-        if (part.size >= 2) parts.add(ink.copy(samples = part))
+        if (part.size >= 2) parts.add(ink.copy(samples = part, figure = null))
         part = mutableListOf()
         if (hit.endInclusive < 1f) {
             val edge = at(hit.endInclusive)
@@ -186,7 +214,7 @@ fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius:
     }
     if (start == 0) return null
     if (start < pts.size) part.addAll(pts.subList(start, pts.size))
-    if (part.size >= 2) parts.add(ink.copy(samples = part))
+    if (part.size >= 2) parts.add(ink.copy(samples = part, figure = null))
     return parts
 }
 

@@ -136,7 +136,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
     val focus = LocalFocusManager.current
     if (layers) LayerPanel(doc.sheets[model.current], model, input) { layers = false }
     val ink = model.ink
-    BackHandler(ink.panel || ink.shapePanel || ink.selectionOption != null) { ink.closePanel() }
+    BackHandler(ink.panel || ink.shapePanel || ink.shapeMenu || ink.selectionOption != null) { ink.closePanel() }
     var rename by rememberSaveable { mutableStateOf(false) }
     if (rename) NameDialog("이름 바꾸기", doc.note.title, { rename = false }, model::title)
     val pageNumber: @Composable () -> Unit = {
@@ -311,6 +311,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
         if (model.player.open) PlaybackBar(model)
         if (model.finder.open) NoteFindBar(model, doc.note.id)
         if (model.ink.shapePanel) ShapeTools(model.ink)
+        else if (model.ink.shapes && model.ink.shapeMenu) doc.sheets.find { page -> page.strokes.any { it.id == model.ink.shapeId } }?.let { ShapeMenu(model, it) }
     }, horizontal = { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { tools() } },
         verticalTools = {
             BarHandle(root.ink, vertical = true)
