@@ -482,7 +482,7 @@ class ScreenPhotoTest {
             empty()
             stylus(point)
             ui.runOnIdle { check(model.document!!.sheets.single().strokes.size == 1 && model.history.canUndo) }
-            ui.onNodeWithContentDescription("더보기").performClick()
+            secondaryTool("쪽 보기 방식")
             ui.onNodeWithText("쪽 전체 보기").performClick()
             ui.waitUntil(10000) { page.fetchSemanticsNode().boundsInRoot.width < bounds.width * .6f }
             photos("a4-whole", note.title)
@@ -491,7 +491,7 @@ class ScreenPhotoTest {
             ui.runOnIdle { model.open(note.id) }
             ui.waitUntil(15000) { ui.waitForIdle(); !model.busy && page.isDisplayed() }
             check(model.wholePage && page.fetchSemanticsNode().boundsInRoot.width < bounds.width * .6f)
-            ui.onNodeWithContentDescription("더보기").performClick()
+            secondaryTool("쪽 보기 방식")
             ui.onNodeWithText("너비 맞춤").performClick()
             ui.waitUntil(10000) { page.fetchSemanticsNode().boundsInRoot.width == bounds.width }
         }
@@ -549,7 +549,7 @@ class ScreenPhotoTest {
             ui.onNodeWithContentDescription("초록").performClick()
             ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.links.members.single().member.color == notebookColors.getValue("초록") }
             ui.onNodeWithText("나란히 보기").performClick()
-        } else ui.runOnIdle { model.links.pair(model,true) }
+        } else ui.onNodeWithContentDescription("나란히 보기").assertIsDisplayed().performClick()
         ui.waitUntil(15000) { ui.waitForIdle(); model.partner.document != null && model.links.surfaces.isNotEmpty() }
         ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
         photos("links-$device-pair","요약  연결 0곳")
@@ -858,7 +858,8 @@ class ScreenPhotoTest {
         if (ui.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()) {
             ui.onNodeWithContentDescription(label).assertIsDisplayed().performClick()
         } else {
-            ui.onNodeWithContentDescription("도구 더보기").performClick()
+            val menu = if (label in listOf("층", "쪽 추가", "쪽 보기 방식", "이 공책에서 찾기")) "더보기" else "도구 더보기"
+            ui.onNodeWithContentDescription(menu).performClick()
             ui.onNodeWithText(label).performScrollTo().performClick()
         }
     }
@@ -876,7 +877,27 @@ class ScreenPhotoTest {
 
     private fun penPanel(device: String) {
         openTextbook()
-        photos("026-$device-tools", "1/8")
+        ui.waitUntil(15000) { ui.waitForIdle(); ui.onAllNodesWithText("불러오는 중").fetchSemanticsNodes().isEmpty() }
+        photos("028-$device-tools", "1/8")
+        if (device == "tablet-land") {
+            ui.onNodeWithContentDescription("도구 더보기").assertDoesNotExist()
+            ui.onNodeWithContentDescription("빠른 색 5").assertIsDisplayed().performClick()
+            ui.runOnIdle { check(model.ink.brush.color == model.ink.shortcut(4)) }
+            ui.onNodeWithContentDescription("빠른 굵기 3").assertIsDisplayed().performTouchInput { longClick() }
+            ui.onNodeWithContentDescription("굵기 7단계").performScrollTo().performClick()
+            ui.runOnIdle { check(InkSettings(host.context).shortcut(7) == 6 && model.ink.brush.size == 6) }
+            ui.onNodeWithContentDescription("빠른 색 1").performTouchInput { longClick() }
+            ui.onNodeWithContentDescription("주황").performScrollTo().performClick()
+            ui.runOnIdle { check(InkSettings(host.context).shortcut(0) == model.ink.brush.color) }
+            for (mode in listOf("두 쪽", "한 쪽", "세로 이어보기")) {
+                secondaryTool("쪽 보기 방식")
+                ui.onNodeWithText(mode).performClick()
+                ui.waitForIdle()
+                val second = ui.onNodeWithTag(model.document!!.sheets[1].page.id)
+                if (mode == "두 쪽") second.assertIsDisplayed()
+                if (mode == "한 쪽") second.assertIsNotDisplayed()
+            }
+        }
         ui.onNodeWithContentDescription("펜").performClick()
         photos("026-$device-panel", "만년필")
         if (device.startsWith("tablet")) {
@@ -886,6 +907,10 @@ class ScreenPhotoTest {
         }
         ui.onNodeWithContentDescription("도구 설정 닫기").performClick()
         ui.onNodeWithContentDescription("더보기").performClick()
+        photos("028-$device-more", "묶음 만들기")
+        if (device == "tablet-land") {
+            ui.onAllNodes(hasClickAction() and hasAnyAncestor(isPopup())).assertCountEquals(6)
+        }
         ui.onNodeWithText("묶음 만들기").performScrollTo().performClick()
         ui.waitUntil(10000) { ui.waitForIdle(); model.links.exists && !model.busy }
         ui.onNodeWithText("새 공책 추가").performScrollTo().performClick()
@@ -989,11 +1014,9 @@ class ScreenPhotoTest {
             check(centers.max() - centers.min() <= 1f)
             photos("026-phone-toolbar", note.title)
             ui.onNodeWithContentDescription("도구 더보기").assertIsDisplayed().performClick()
-            for (label in listOf("사진", "가져오기", "녹음", "녹음 재생", "층", "쪽 추가", "PDF 쪽 넣기", EXPORT)) {
-                ui.onNodeWithText(label).assertIsDisplayed()
-            }
-            photos("026-phone-more", "녹음 재생")
-            ui.onNodeWithText("쪽 추가").performClick()
+            photos("026-phone-more", "사진")
+            ui.onNodeWithContentDescription("빠른 색 1").assertIsDisplayed()
+            ui.onNodeWithContentDescription("빠른 굵기 3").assertIsDisplayed()
         }
     }
 
@@ -1269,7 +1292,7 @@ class ScreenPhotoTest {
         ui.onAllNodesWithText(note.title)[0].performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("저장됨").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("글상자").assertIsDisplayed()
-        ui.onNode(hasContentDescription("도구 더보기") or hasContentDescription("쪽 추가")).assertIsDisplayed()
+        ui.onNodeWithContentDescription("더보기").assertIsDisplayed()
         waitForPagePhoto()
         photos("toolbar", "1/2")
         ui.onNode(hasContentDescription("사진") and !hasClickAction()).performTouchInput { click() }
@@ -1279,7 +1302,7 @@ class ScreenPhotoTest {
         photo.performTouchInput { pinch(centerLeft, centerRight, topLeft, bottomRight) }
         ui.runOnIdle { check(model.zoom > 1f) }
         photos("zoom", "저장됨")
-        ui.onNodeWithContentDescription("더보기").performClick()
+        secondaryTool("쪽 보기 방식")
         ui.onNodeWithText("너비 맞춤").performClick()
         ui.waitForIdle()
         fun picture() = checkNotNull(model.document).sheets.first().elements.last()
@@ -1451,8 +1474,7 @@ class ScreenPhotoTest {
         val prefix = "search-$device"
         fun type(text: String) = ui.onAllNodes(hasSetTextAction() and !hasAnyAncestor(isDialog()))[0].performTextInput(text)
         // 공책 안 찾기: 초성으로 찾고, 찾은 자리가 반짝인다.
-        ui.onNodeWithContentDescription("더보기").performClick()
-        ui.onNodeWithText("이 공책에서 찾기").performClick()
+        secondaryTool("이 공책에서 찾기")
         type("ㄷㅈㅇㅇㄱ")
         ui.waitUntil("공책 안 찾기", 10000) { ui.waitForIdle(); ui.onAllNodes(hasTestTag("찾은 개수") and hasText("1/1")).fetchSemanticsNodes().isNotEmpty() }
         photos("$prefix-note", "ㄷㅈㅇㅇㄱ")
@@ -1559,7 +1581,7 @@ class ScreenPhotoTest {
         val prefix = "interface-$device"
         val back = ui.onNodeWithContentDescription("뒤로").fetchSemanticsNode().boundsInRoot
         val pen = ui.onNodeWithContentDescription("펜").fetchSemanticsNode().boundsInRoot
-        check((pen.center.y < back.bottom) == !device.startsWith("phone"))
+        check(pen.top >= back.bottom)
         ui.runOnIdle {
             model.edit(image.id) { it.copy(x = sheet.page.width - 120f, y = 8f, w = 120f, h = 60f) }
             model.selected = image.id

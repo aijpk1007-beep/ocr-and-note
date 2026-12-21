@@ -48,7 +48,7 @@ internal class BackupState {
 }
 
 @Composable
-internal fun BackupMenu(model: NotesModel, books: List<Note>): () -> Unit {
+internal fun BackupMenu(model: NotesModel, books: List<Note>, editing: Boolean = false): () -> Unit {
     val activity = LocalActivity.current
     val app = LocalContext.current.applicationContext
     val resolver = app.contentResolver
@@ -123,7 +123,7 @@ internal fun BackupMenu(model: NotesModel, books: List<Note>): () -> Unit {
             done("자동 백업을 설정했습니다.")
         } catch (_: Exception) { error() }
     }
-    LaunchedEffect(Unit) {
+    if (!editing) LaunchedEffect(Unit) {
         val intent = activity?.intent
         if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "content") {
             val uri = intent.data!!
@@ -169,10 +169,13 @@ internal fun BackupMenu(model: NotesModel, books: List<Note>): () -> Unit {
                             ReviewSettings(model)
                         }
                         BackupPage.MENU -> {
-                            SmallAction("전체 백업") { save(BackupScope()) }
-                            for (next in listOf(BackupPage.NOTE, BackupPage.GROUP, BackupPage.AUTO))
-                                SmallAction(next.label) { state.page = next }
-                            SmallAction("파일에서 복원") { open.launch(arrayOf("*/*")) }
+                            if (editing) SmallAction("이 공책 백업") { save(BackupScope(books.single().id)) }
+                            else {
+                                SmallAction("전체 백업") { save(BackupScope()) }
+                                for (next in listOf(BackupPage.NOTE, BackupPage.GROUP, BackupPage.AUTO))
+                                    SmallAction(next.label) { state.page = next }
+                                SmallAction("파일에서 복원") { open.launch(arrayOf("*/*")) }
+                            }
                         }
                         BackupPage.NOTE, BackupPage.GROUP -> {
                             val groups by model.bundles.collectAsStateWithLifecycle(emptyList())

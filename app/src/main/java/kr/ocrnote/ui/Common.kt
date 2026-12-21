@@ -26,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
@@ -260,11 +261,14 @@ fun ToolChoice(icon: ImageVector, label: String, enabled: Boolean, selected: Boo
 }
 
 @Composable
-fun SampleChoice(label: String, active: Boolean, action: () -> Unit, sample: @Composable () -> Unit) {
+fun SampleChoice(label: String, active: Boolean, action: () -> Unit,
+    edit: (() -> Unit)? = null, enabled: Boolean = true, sample: @Composable () -> Unit) {
     val shape = MaterialTheme.shapes.small
     Box(Modifier.size(40.dp).clip(shape)
         .border(2.dp, if (active) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, shape)
-        .selectable(active, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = action)
+        .then(if (edit == null) Modifier.selectable(active, enabled, androidx.compose.ui.semantics.Role.RadioButton, action)
+            else Modifier.combinedClickable(enabled = enabled, onLongClickLabel = "편집", onLongClick = edit, onClick = action)
+                .semantics { selected = active })
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { sample() }
 }
 

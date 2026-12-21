@@ -38,10 +38,10 @@ import kotlin.math.roundToInt
 // 가로 막대와 더보기가 같은 도구의 상태와 동작을 공유한다.
 internal class ToolStrip(val ink: InkSettings, val slots: Int = Int.MAX_VALUE, val dismiss: (() -> Unit)? = null) {
     @Composable
-    fun Item(index: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+    fun Item(tool: WritingTool, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
              enabled: Boolean, selected: Boolean = false, action: () -> Unit) {
         if (dismiss == null) {
-            if (index < slots) {
+            if (tool.ordinal < slots) {
                 var bounds by remember { mutableStateOf(Rect.Zero) }
                 Box(Modifier.onGloballyPositioned { bounds = it.boundsInRoot() }) {
                     ToolChoice(icon, label, enabled, selected) {
@@ -50,7 +50,7 @@ internal class ToolStrip(val ink: InkSettings, val slots: Int = Int.MAX_VALUE, v
                     }
                 }
             }
-        } else if (index >= slots) {
+        } else if (tool.ordinal >= slots) {
             DropdownMenuItem({ Text(label) }, { dismiss(); action() },
                 leadingIcon = { Icon(icon, null) }, enabled = enabled)
         }
@@ -74,16 +74,16 @@ internal fun ToolStrip.InkTools(model: NotesModel, enabled: Boolean) {
         } else settings.choose(tool)
     }
     val drawing = model.selected == null && !settings.erasing && !settings.shapes && !settings.lasso
-    Item(0, Icons.Default.Edit, "펜", enabled, drawing && settings.brush.tool == InkTool.PEN) {
+    Item(WritingTool.PEN, Icons.Default.Edit, "펜", enabled, drawing && settings.brush.tool == InkTool.PEN) {
         select(InkTool.PEN)
     }
-    Item(1, Icons.Default.BorderColor, "형광펜", enabled, drawing && settings.brush.tool == InkTool.HIGHLIGHTER) {
+    Item(WritingTool.MARKER, Icons.Default.BorderColor, "형광펜", enabled, drawing && settings.brush.tool == InkTool.HIGHLIGHTER) {
         select(InkTool.HIGHLIGHTER)
     }
-    Item(2, EraserIcon, "지우개", enabled, settings.erasing && model.selected == null) {
+    Item(WritingTool.ERASER, EraserIcon, "지우개", enabled, settings.erasing && model.selected == null) {
         select(null)
     }
-    Item(3, Icons.Default.Gesture, "올가미", enabled, settings.lasso) {
+    Item(WritingTool.LASSO, Icons.Default.Gesture, "올가미", enabled, settings.lasso) {
         focus.clearFocus()
         model.clearSelection()
         settings.exitSpecial()
@@ -96,7 +96,7 @@ internal fun ToolStrip.InkTools(model: NotesModel, enabled: Boolean) {
 internal fun ToolStrip.ShapeTool(model: NotesModel, enabled: Boolean) {
     val settings = model.ink
     val focus = LocalFocusManager.current
-    Item(4, Icons.Default.Category, "도형", enabled, settings.shapes) {
+    Item(WritingTool.SHAPE, Icons.Default.Category, "도형", enabled, settings.shapes) {
         focus.clearFocus()
         model.clearSelection()
         settings.selectionOption = null
@@ -318,4 +318,35 @@ internal fun StyleChoices(settings: InkSettings) {
             LineStyle.DOUBLE -> "이중선"
         }
     }, compact = true) { settings.applyBrush(settings.brush.copy(style = it)) }
+}
+
+@Composable
+internal fun BrushShortcut(ink: InkSettings, index: Int, enabled: Boolean) {
+    val brush = ink.brush
+    val value = ink.shortcut(index)
+    val color = index < 5
+    val next = if (color) brush.copy(color = value) else brush.preset(value)
+    val label = if (color) "빠른 색 ${index + 1}" else "빠른 굵기 ${index - 4}"
+    var editing by remember(brush.tool) { mutableStateOf(false) }
+    SampleChoice(label, if (color) brush.color == value else brush.width == next.width,
+        { ink.applyBrush(next) }, edit = { editing = true }, enabled = enabled) {
+        val size = if (color) 22.dp else (4 + value * 3).dp
+        Box(Modifier.size(size).background(if (color) Color(value) else MaterialTheme.colorScheme.onSurface, CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
+    }
+    if (editing) GuardedAlert({ editing = false }, { SectionTitle("$label 편집") },
+        confirmButton = { SmallAction("닫기") { editing = false } },
+        text = {
+            fun save(choice: Int) {
+                ink.editShortcut(index, choice)
+                ink.applyBrush(if (color) brush.copy(color = choice) else brush.preset(choice))
+                editing = false
+            }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (color) {
+                    for (group in palettes.values + listOf(ink.custom, ink.recent))
+                        Colors(ink, group, value, ::save)
+                } else WidthChoices(next) { save(it.size) }
+            }
+        })
 }

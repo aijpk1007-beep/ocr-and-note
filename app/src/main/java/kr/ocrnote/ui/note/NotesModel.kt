@@ -262,6 +262,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
     internal var tapeMenu by mutableStateOf<Pair<String, Stroke>?>(null)
     internal val comparing = mutableStateMapOf<String, Boolean>()
 
+    internal var pageView by mutableStateOf(PageView.CONTINUOUS)
     var wholePage by mutableStateOf(false)
     private fun restoreView(doc: Document?, target: String? = null) {
         openedTapes.clear()
@@ -271,6 +272,7 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         val page = target ?: views.getString("$id.page", null)
         current = doc?.sheets?.indexOfFirst { it.page.id == page }?.coerceAtLeast(0) ?: 0
         zoom = views.getFloat("$id.zoom", 1f)
+        pageView = PageView.entries.find { it.name == views.getString("$id.view", null) } ?: PageView.CONTINUOUS
         wholePage = views.getBoolean("$id.whole", false)
     }
 
@@ -995,6 +997,12 @@ class NotesModel private constructor(app: Application, private val state: SavedS
             saved = current
             error = null
         }
+    }
+
+    internal fun prepareBackup(ready: () -> Unit) = perform("백업 전 저장하지 못했습니다.") {
+        if (paired) partner.persist()
+        persist()
+        ready()
     }
 
     fun flush() = flush(discardEmpty = true)

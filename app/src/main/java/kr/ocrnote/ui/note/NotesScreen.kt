@@ -34,7 +34,8 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.runtime.*
@@ -110,6 +111,12 @@ internal fun Photo(file: File, limit: Int = 1600, cover: Boolean = false, linked
     )
 }
 
+internal enum class PageView(val label: String) { SINGLE("한 쪽"), DOUBLE("두 쪽"), CONTINUOUS("세로 이어보기") }
+
+// 각 줄에서 폭이 줄면 뒤쪽 항목부터 더보기로 보낸다.
+internal enum class WritingTool { PEN, MARKER, ERASER, LASSO, SHAPE, TEXT, TAPE, PHOTO }
+private enum class DocumentTool { PAIR, ADD, LAYERS, SCAN, RECORD, PLAY, VIEW, SETTINGS, SEARCH }
+
 @Composable
 internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, input: PanelInput, menu: () -> Unit, pages: @Composable () -> Unit) {
     val book = bookPicker(model)
@@ -138,8 +145,13 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
     BackHandler(ink.panel || ink.shapePanel || ink.shapeMenu || ink.selectionOption != null) { ink.closePanel() }
     var rename by rememberSaveable { mutableStateOf(false) }
     if (rename) NameDialog("이름 바꾸기", doc.note.title, { rename = false }, model::title)
+    val settings = BackupMenu(root, listOf(doc.note), editing = true)
+    var pageSettings by remember { mutableStateOf(false) }
+    var view by remember { mutableStateOf(false) }
     val pageNumber: @Composable () -> Unit = {
-        SmallAction("${model.current + 1}/${doc.sheets.size}") { showPages = true }
+        Box(Modifier.semantics(mergeDescendants = true) { contentDescription = "쪽 미리보기" }) {
+            SmallAction("${model.current + 1}/${doc.sheets.size}") { showPages = true }
+        }
     }
     val sheet = doc.sheets[model.current]
     val page = sheet.page
@@ -168,171 +180,207 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             if (root.links.phone) linkAction("교재 크게") { root.links.activeNote = false; root.links.ratio = 1f }
         }
         ShapeTool(model, enabled)
-        Item(6, Icons.Default.VisibilityOff, "가리개", enabled, taping) {
+        Item(WritingTool.TEXT, Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
+            model.ink.exitSpecial()
+            model.picked = null
+            model.addText()
+        }
+        Item(WritingTool.PHOTO, Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
+            model.ink.exitSpecial()
+            model.picked = null
+            if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+        }
+        Item(WritingTool.TAPE, Icons.Default.VisibilityOff, "가리개", enabled, taping) {
             focus.clearFocus()
             model.clearSelection()
             ink.shapePanel = false
             ink.selectionOption = null
             ink.choose(InkTool.TAPE)
         }
-        Item(5, Icons.Default.TextFields, "글상자", enabled, selected == BlockType.TEXT) {
-            model.ink.exitSpecial()
-            model.picked = null
-            model.addText()
-        }
-        Item(7, Icons.Default.Photo, "사진", enabled, selected == BlockType.IMAGE) {
-            model.ink.exitSpecial()
-            model.picked = null
-            if (model.writable()) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-        }
-        if (vertical) Spacer(Modifier.height(8.dp)) else if (slots > 8) Spacer(Modifier.width(10.dp))
-        Item(8, Icons.Default.FileOpen, "가져오기", enabled) {
-            model.ink.exitSpecial()
-            model.picked = null
-            if (model.writable()) model.importing = ImportStep.Sources
-        }
     }
     var overflow by remember { mutableStateOf(false) }
-    val secondary: @Composable (Boolean) -> Unit = { menuMode ->
+    val pairedAvailable = root.links.members.isNotEmpty() || root.paired
+    val documentTools = DocumentTool.entries.filter { pairedAvailable || it != DocumentTool.PAIR }
+    val actions: @Composable (Set<DocumentTool>, Boolean, Boolean) -> Unit = { visible, menuMode, left ->
         @Composable
-        fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+        fun item(tool: DocumentTool, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
                  available: Boolean, active: Boolean, action: () -> Unit) {
+            if (menuMode == (tool in visible)) return
             if (menuMode) DropdownMenuItem(
-                text = { Text(label) },
-                leadingIcon = { Icon(icon, null) },
-                enabled = available,
-                onClick = { overflow = false; action() }
+                text = { Text(label) }, leadingIcon = { Icon(icon, null) }, enabled = available,
+                onClick = { more = false; action() }
             ) else ToolChoice(icon, label, available, active, action)
         }
-        item(if (live != null) Icons.Default.Stop else Icons.Default.Mic,
-            if (live != null) "녹음 끝내기" else if (model.micDenied) "녹음 (마이크 권한 필요)" else "녹음",
-            enabled && !model.micDenied && (live == null || live.noteId == doc.note.id), live != null) {
-            model.ink.exitSpecial()
-            if (live != null) Recorder.stop(context)
-            else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED) record()
-            else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
-        }
-        item(Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
-            model.ink.exitSpecial()
-            model.player.open = !model.player.open
-            if (!model.player.open) model.player.release()
-        }
-        item(Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null, false) {
-            focus.clearFocus()
-            model.ink.exitSpecial()
-            model.picked = null
-            layers = true
-        }
-        item(Icons.Default.AddCircleOutline, "쪽 추가", enabled, false) {
-            model.ink.exitSpecial()
-            model.picked = null
-            model.addPage()
-        }
-        item(Icons.Default.PictureAsPdf, "PDF 쪽 넣기", enabled, false) { book() }
-        if (menuMode) item(Icons.Default.PictureAsPdf, EXPORT, enabled, false) {
-            model.export.open(doc.note.id, false, doc, model.current)
+        if (left) {
+            item(DocumentTool.RECORD, if (live != null) Icons.Default.Stop else Icons.Default.Mic,
+                if (live != null) "녹음 끝내기" else if (model.micDenied) "녹음 (마이크 권한 필요)" else "녹음",
+                enabled && !model.micDenied && (live == null || live.noteId == doc.note.id), live != null) {
+                model.ink.exitSpecial()
+                if (live != null) Recorder.stop(context)
+                else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) record()
+                else microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+            item(DocumentTool.PLAY, Icons.Default.PlayCircle, "녹음 재생", enabled, model.player.open) {
+                model.ink.exitSpecial()
+                model.player.open = !model.player.open
+                if (!model.player.open) model.player.release()
+            }
+            item(DocumentTool.SCAN, Icons.Default.CameraAlt, "카메라·스캔", enabled, false) {
+                ink.exitSpecial()
+                model.picked = null
+                if (model.writable()) model.importing = ImportStep.Sources
+            }
+        } else {
+            if (pairedAvailable) item(DocumentTool.PAIR, Icons.Default.ViewWeek,
+                if (root.paired) "교재만 보기" else "나란히 보기", enabled, root.paired) {
+                root.links.pair(root, !root.paired)
+            }
+            item(DocumentTool.LAYERS, Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null, false) {
+                focus.clearFocus()
+                model.ink.exitSpecial()
+                model.picked = null
+                layers = true
+            }
+            item(DocumentTool.ADD, Icons.Default.AddCircleOutline, "쪽 추가", enabled, false) {
+                model.ink.exitSpecial()
+                model.picked = null
+                model.addPage()
+            }
+            item(DocumentTool.VIEW, Icons.Default.AutoStories, "쪽 보기 방식", true, false) { view = true }
+            item(DocumentTool.SEARCH, Icons.Default.Search, "이 공책에서 찾기", true, false) {
+                model.finder.open = true
+            }
+            item(DocumentTool.SETTINGS, Icons.Default.Settings, "설정", enabled, false) {
+                root.prepareBackup(settings)
+            }
         }
     }
+    @Composable
+    fun history() {
+        ToolChoice(Icons.AutoMirrored.Filled.Undo, "실행 취소", enabled && model.history.canUndo) { model.replay(true) }
+        ToolChoice(Icons.AutoMirrored.Filled.Redo, "다시 실행", enabled && model.history.canRedo) { model.replay(false) }
+    }
+    val narrow = LocalConfiguration.current.screenWidthDp < 600
     val tools: @Composable RowScope.() -> Unit = {
         BoxWithConstraints(Modifier.weight(1f)) {
-            // 손잡이 32dp와 더보기 40dp를 먼저 확보한다.
-            val compact = maxWidth < 680.dp || root.paired
-            val slots = if (compact) ((maxWidth - 72.dp) / 40.dp).toInt().coerceIn(0, 7) else Int.MAX_VALUE
+            val count = WritingTool.entries.size
+            val space = ((maxWidth - 32.dp) / 40.dp).toInt() - if (narrow) 0 else 2
+            val overflowNeeded = space < count + 8 || root.paired
+            val available = (space - if (overflowNeeded) 1 else 0).coerceAtLeast(0)
+            val slots = minOf(count, available)
+            val dots = (available - count).coerceIn(0, 8)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 BarHandle(root.ink, vertical = false)
+                if (!narrow) history()
                 with(ToolStrip(ink, slots)) {
                     InkTools(model, enabled)
                     extra()
                 }
-                if (compact) Box {
+                if (available > count + 8) Spacer(Modifier.width(40.dp)) // 레이저 포인터 자리
+                repeat(dots) { BrushShortcut(ink, it, enabled) }
+                if (overflowNeeded) Box {
                     ToolChoice(Icons.Default.MoreHoriz, "도구 더보기", true) { overflow = true }
                     GuardedMenu(overflow, { overflow = false }) {
                         with(ToolStrip(ink, slots) { overflow = false }) {
                             InkTools(model, enabled)
                             extra()
                         }
-                        secondary(true)
+                        for (group in listOf(dots until 5, maxOf(5, dots) until 8)) {
+                            if (!group.isEmpty()) Row {
+                                for (index in group) BrushShortcut(ink, index, enabled)
+                            }
+                        }
                     }
-                } else secondary(false)
+                }
             }
         }
     }
-    val header: @Composable RowScope.(Boolean) -> Unit = { wide ->
-        ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, root::close)
-        Box((if (wide) Modifier.width(132.dp) else Modifier.weight(1f)).clickable(enabled) { model.selected = null; rename = true }
-            .padding(vertical = 12.dp)) {
-            SectionTitle(doc.note.displayTitle, 1)
+    val header: @Composable RowScope.(Set<DocumentTool>) -> Unit = { visible ->
+        ToolChoice(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", enabled, action = root::close)
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f, fill = false).widthIn(max = 220.dp)
+                .clickable(enabled) { model.selected = null; rename = true }.padding(vertical = 12.dp)) {
+                SectionTitle(doc.note.displayTitle, 1)
+            }
+            actions(visible, false, true)
+            RecordingBadge()
         }
-        if (wide && bar.dock == Dock.TOP) tools()
-        else if (wide) Spacer(Modifier.weight(1f))
-        ToolIcon(Icons.AutoMirrored.Filled.Undo, "실행 취소", enabled && model.history.canUndo) { model.replay(true) }
-        ToolIcon(Icons.AutoMirrored.Filled.Redo, "다시 실행", enabled && model.history.canRedo) { model.replay(false) }
-        if (wide) pageNumber()
-        RecordingBadge()
         Muted(if (model.isSaved) "저장됨" else "저장 중")
+        if (narrow) history()
+        pageNumber()
+        actions(visible, false, false)
         Box {
-            ToolIcon(Icons.Default.MoreVert, "더보기") { more = true }
-            GuardedMenu(more, { more = false }) {
+            ToolChoice(Icons.Default.MoreVert, "더보기", true) { more = true }
+            GuardedMenu(view, { view = false }) {
+                for (mode in PageView.entries) DropdownMenuItem({ Text(mode.label) }, {
+                    model.pageView = mode
+                    model.wholePage = mode != PageView.CONTINUOUS
+                    model.zoom = 1f
+                    model.scrollTo = model.current
+                    view = false
+                })
+                DropdownMenuItem({ Text(if (model.wholePage || model.zoom != 1f) "너비 맞춤" else "쪽 전체 보기") }, {
+                    model.wholePage = !model.wholePage && model.zoom == 1f
+                    model.scrollTo = model.current
+                    model.zoom = 1f
+                    view = false
+                })
+            }
+            GuardedMenu(pageSettings, { pageSettings = false }) {
+                DropdownMenuItem({ Text("PDF 쪽 넣기") }, { pageSettings = false; book() }, enabled = enabled)
                 if (page.retryFrom == null) DropdownMenuItem({ Text("다시 풀기") }, {
-                    more = false
+                    pageSettings = false
                     practice = "retry"
                 }, enabled = enabled)
                 DropdownMenuItem({ Text("빈 쪽 끼우기") }, {
-                    more = false
+                    pageSettings = false
                     practice = "blank"
                 }, enabled = enabled)
                 if (page.pdfId != null) {
                     DropdownMenuItem({ Text("오른쪽 여백 늘리기") }, {
-                        more = false
+                        pageSettings = false
                         model.extend(true)
                     }, enabled = enabled && page.rightMargin * 2 < page.width)
                     DropdownMenuItem({ Text("아래 여백 늘리기") }, {
-                        more = false
+                        pageSettings = false
                         model.extend(false)
                     }, enabled = enabled && page.bottomMargin * 2 < page.height)
                 }
+            }
+            GuardedMenu(more, { more = false }) {
                 if (root.document?.sheets?.any { it.page.pdfId != null } == true) {
                     DropdownMenuItem({ Text(if (root.links.exists) "묶음 관리" else "묶음 만들기") }, {
                         more = false
                         menu()
                     })
-                    if (root.links.members.isNotEmpty()) DropdownMenuItem({
-                        Text(if (root.paired) "교재만 보기" else "나란히 보기")
-                    }, {
-                        more = false
-                        root.links.pair(root, !root.paired)
-                    }, enabled = enabled)
                 }
-                DropdownMenuItem({ Text(if (model.wholePage || model.zoom != 1f) "너비 맞춤" else "쪽 전체 보기") }, {
-                    model.wholePage = !model.wholePage && model.zoom == 1f
-                    model.scrollTo = model.current
-                    model.zoom = 1f
-                    more = false
-                })
-                DropdownMenuItem({ Text("이 공책에서 찾기") }, {
-                    more = false
-                    model.finder.open = true
-                })
                 for (label in listOf(EXPORT, PRINT)) DropdownMenuItem({ Text(label) }, {
                     more = false
                     model.export.open(doc.note.id, label == PRINT, doc, model.current)
                 }, enabled = enabled)
+                DropdownMenuItem({ Text("공유") }, {
+                    more = false
+                    root.prepareBackup { root.shareBook = doc.note.id }
+                }, enabled = enabled)
+                DropdownMenuItem({ Text("백업") }, {
+                    more = false
+                    root.prepareBackup { root.backups.page = BackupPage.MENU }
+                }, enabled = enabled)
+                DropdownMenuItem({ Text("쪽 설정") }, { more = false; pageSettings = true })
+                actions(visible, true, false)
+                actions(visible, true, true)
             }
         }
     }
     DockLayout(root.ink, model, header = {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val wide = maxWidth >= 840.dp
+            // 뒤로·더보기 80dp, 쪽 번호와 저장 상태 110dp, 제목 70dp.
+            val fixed = 260.dp + (if (narrow) 80.dp else 0.dp) + (if (live != null) 86.dp else 0.dp)
+            val visible = documentTools.take(((maxWidth - fixed) / 40.dp).toInt().coerceAtLeast(0)).toSet()
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    header(wide)
-                }
-                if (!wide && bar.dock == Dock.TOP) Row(verticalAlignment = Alignment.CenterVertically) {
-                    tools()
-                    pageNumber()
-                }
-                if (!wide && bar.dock != Dock.TOP) pageNumber()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { header(visible) }
+                if (bar.dock == Dock.TOP) Row(verticalAlignment = Alignment.CenterVertically) { tools() }
                 PracticeTools(model, sheet, taping, practice) { practice = it }
             }
         }
@@ -347,16 +395,25 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
     }, horizontal = { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { tools() } },
         verticalTools = {
             BarHandle(root.ink, vertical = true)
+            if (!narrow) history()
             with(ToolStrip(ink)) {
                 InkTools(model, enabled)
                 extra()
             }
-            secondary(false)
+            Spacer(Modifier.height(40.dp))
+            repeat(8) { BrushShortcut(ink, it, enabled) }
         }, pages = pages)
 }
 
 @Composable
 internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScope.() -> Unit) {
+    val mode = model.pageView
+    key(mode) { PageRows(doc, model, mode, shield) }
+}
+
+@Composable
+private fun PageRows(doc: Document, model: NotesModel, mode: PageView, shield: @Composable BoxScope.() -> Unit) {
+    val columns = if (mode == PageView.DOUBLE) 2 else 1
     val id = doc.note.id
     val prefs = model.views
     // A split layout can recreate both panes before the old panes are disposed.
@@ -365,21 +422,26 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
         model.scrollTo == null && doc.sheets[model.current].page.id == prefs.getString("$id.page", null)
     }
     val list = androidx.compose.foundation.lazy.rememberLazyListState(
-        model.current, if (restoreOffset) prefs.getInt("$id.y", 0) else 0)
+        model.current / columns, if (restoreOffset) prefs.getInt("$id.y", 0) else 0)
     val horizontal = rememberScrollState(if (restoreOffset) prefs.getInt("$id.x", 0) else 0)
     val zoom by rememberUpdatedState(model.zoom)
     val whole by rememberUpdatedState(model.wholePage)
     val sheets by rememberUpdatedState(doc.sheets)
     fun saveView() {
-        val page = sheets.getOrNull(list.firstVisibleItemIndex)?.page ?: return
-        prefs.edit().putString("$id.page", page.id).putInt("$id.y", list.firstVisibleItemScrollOffset)
+        val first = list.firstVisibleItemIndex * columns
+        val active = model.current.takeIf { it in first until first + columns } ?: first
+        val page = sheets.getOrNull(active)?.page ?: return
+        prefs.edit().putString("$id.view", mode.name).putString("$id.page", page.id).putInt("$id.y", list.firstVisibleItemScrollOffset)
             .putInt("$id.x", horizontal.value).putFloat("$id.zoom", zoom).putBoolean("$id.whole", whole).apply()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { saveView() }
     DisposableEffect(id) { onDispose { saveView() } }
     val fit = remember { mutableFloatStateOf(1f) }
     LaunchedEffect(model.scrollTo) {
-        model.scrollTo?.let { list.scrollToItem(it) }
+        model.scrollTo?.let {
+            list.scrollToItem(it / columns)
+            if (columns == 2 && it in sheets.indices) model.current = it
+        }
         model.scrollTo = null
     }
     LaunchedEffect(list) {
@@ -388,7 +450,10 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
             info.visibleItemsInfo.maxByOrNull {
                 minOf(it.offset + it.size, info.viewportEndOffset) - maxOf(it.offset, info.viewportStartOffset)
             }?.index
-        }.collect { if (it != null && it in sheets.indices) model.current = it }
+        }.collect { row ->
+            if (row != null && row * columns in sheets.indices && model.current / columns != row)
+                model.current = row * columns
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)
         .pointerInput(Unit) {
@@ -413,10 +478,11 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
             }
         }) {
         val page = doc.sheets[model.current].page
-        val layout = pageFit(maxWidth.value, maxHeight.value, page.width, page.height)
+        val layout = pageFit((maxWidth.value - 6 * (columns - 1)) / columns, maxHeight.value, page.width, page.height)
         SideEffect { fit.floatValue = layout.wholeZoom }
         val width = layout.width.dp * (if (model.wholePage) layout.wholeZoom else model.zoom)
-        val margin = maxOf(3.dp, (maxWidth - width) / 2)
+        val rowWidth = width * columns + 6.dp * (columns - 1)
+        val margin = maxOf(3.dp, (maxWidth - rowWidth) / 2)
         val density = LocalDensity.current
         val jump = model.jump
         LaunchedEffect(jump, model.scrollTo, width) {
@@ -426,8 +492,8 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
                     val factor = with(density) { width.toPx() } / doc.sheets[index].page.width
                     val target = linkScroll(Point(jump.x,jump.y + jump.h),factor,
                         constraints.maxWidth,constraints.maxHeight)
-                    list.scrollToItem(index,target.y.toInt())
-                    horizontal.scrollTo(target.x.toInt())
+                    list.scrollToItem(index / columns, target.y.toInt())
+                    horizontal.scrollTo(target.x.toInt() + with(density) { (width + 6.dp).roundToPx() } * (index % columns))
                     model.jump = null
                 }
             }
@@ -439,16 +505,37 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
                 if (index >= 0) {
                     val factor = with(density) { width.toPx() } / doc.sheets[index].page.width
                     val target = linkScroll(Point(flash.x, flash.y + flash.h), factor, constraints.maxWidth, constraints.maxHeight)
-                    list.scrollToItem(index, target.y.toInt())
-                    horizontal.scrollTo(target.x.toInt())
+                    list.scrollToItem(index / columns, target.y.toInt())
+                    horizontal.scrollTo(target.x.toInt() + with(density) { (width + 6.dp).roundToPx() } * (index % columns))
                 }
             }
         }
         Box(Modifier.horizontalScroll(horizontal)) {
-            LazyColumn(Modifier.width(width + margin * 2), state = list,
+            val paged = mode != PageView.CONTINUOUS && model.wholePage
+            val viewport = this@BoxWithConstraints.maxHeight - 6.dp
+            LazyColumn(Modifier.width(rowWidth + margin * 2), state = list,
+                flingBehavior = if (paged) androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(list)
+                    else ScrollableDefaults.flingBehavior(),
                 horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(vertical = 3.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(doc.sheets, key = { it.page.id }) { sheet -> PaperSheet(sheet, model, width) }
+                items((doc.sheets.size + columns - 1) / columns, key = { doc.sheets[it * columns].page.id }) { row ->
+                    Row(if (paged) Modifier.heightIn(min = viewport.coerceAtLeast(0.dp)) else Modifier,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        repeat(columns) { col ->
+                            val sheet = doc.sheets.getOrNull(row * columns + col)
+                            if (sheet == null) Spacer(Modifier.width(width))
+                            else key(sheet.page.id) {
+                                if (columns == 1) PaperSheet(sheet, model, width)
+                                else Box(Modifier.pointerInput(row, col) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(false, PointerEventPass.Initial)
+                                        model.current = row * columns + col
+                                    }
+                                }) { PaperSheet(sheet, model, width) }
+                            }
+                        }
+                    }
+                }
             }
         }
         shield()
@@ -459,15 +546,17 @@ internal fun Pages(doc: Document, model: NotesModel, shield: @Composable BoxScop
             SelectionTools(model, Modifier.align(Alignment.TopCenter).padding(top = 6.dp).softCard())
         } else if (shapeId != null || selection != null || (!lasso && model.selected != null && !model.ink.shapes)) {
             val info = list.layoutInfo
-            for (item in info.visibleItemsInfo) {
-                val sheet = doc.sheets.getOrNull(item.index)?.takeIf { it.page.id == item.key } ?: continue
+            for (item in info.visibleItemsInfo) for (col in 0 until columns) {
+                val start = item.index * columns
+                if (doc.sheets.getOrNull(start)?.page?.id != item.key) continue
+                val sheet = doc.sheets.getOrNull(start + col) ?: continue
                 val element = sheet.elements.find { !lasso && it.id == model.selected }
                 val shape = shapeId?.let { id -> sheet.strokes.find { it.id == id && it.layerId == sheet.activeId } }
                 val bounds = shape?.let { inkBounds(it.points.samples) } ?: element?.box ?: selection?.takeIf { it.pageId == item.key }?.items?.bounds ?: continue
                 val factor = width / sheet.page.width
                 val top = with(density) { (item.offset - info.viewportStartOffset).toDp() } + factor * bounds.y
                 val bottom = top + factor * bounds.h
-                val left = margin + factor * bounds.x - with(density) { horizontal.value.toDp() }
+                val left = margin + (width + 6.dp) * col + factor * bounds.x - with(density) { horizontal.value.toDp() }
                 val right = left + factor * bounds.w
                 if (bottom < 0.dp || top > maxHeight || left > maxWidth || right < 0.dp) continue
                 key(element?.id ?: sheet.page.id) {

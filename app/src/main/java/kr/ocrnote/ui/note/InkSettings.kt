@@ -76,6 +76,21 @@ internal class InkSettings(context: Context) {
         applyBrush(brush.copy(color = color))
     }
 
+    private val shortcuts = mutableStateMapOf<String, Int>()
+
+    fun shortcut(index: Int): Int {
+        val key = "shortcut.${brush.tool}.$index"
+        val default = if (index >= 5) listOf(0, 2, 5)[index - 5]
+            else kr.ocrnote.ui.PaperColors.palette[index]
+        return shortcuts[key] ?: prefs.getInt(key, default)
+    }
+
+    fun editShortcut(index: Int, value: Int) {
+        val key = "shortcut.${brush.tool}.$index"
+        shortcuts[key] = value
+        prefs.edit { putInt(key, value) }
+    }
+
     private val marker = Brush(InkTool.HIGHLIGHTER, 0xffffdc31.toInt())
     var brush by mutableStateOf(prefs.readBrush("last", Brush()))
         private set
