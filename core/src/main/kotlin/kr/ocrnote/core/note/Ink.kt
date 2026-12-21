@@ -194,8 +194,7 @@ fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius:
         val a = pts[i]
         val b = pts.getOrElse(i + 1) { a }
         val diameter = ink.nib?.let { nib ->
-            width * nib.scale * nib.response((a.pressure + b.pressure) / 2, ink.sensitivity) *
-                nib.spread((a.tilt + b.tilt) / 2)
+            nib.diameter(width, ink.sensitivity, a, b)
         } ?: segmentWidth(width, ink.sensitivity, a, b)
         val hit = intersection(a, b, from, to, radius + diameter / 2) ?: continue
         if (whole || pts.size == 1) return emptyList()

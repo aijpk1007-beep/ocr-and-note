@@ -410,6 +410,22 @@ internal fun PenArt(nib: Nib, color: Color, modifier: Modifier = Modifier) {
                     drawCircle(outline, 1.3f * u, Offset(20 * u, 28f * u))
                     drawLine(outline, Offset(20 * u, 29.5f * u), Offset(20 * u, 38.5f * u), 1f * u)
                 }
+                Nib.CALLIGRAPHY -> {
+                    body(4f, 1f, 22f)
+                    drawRect(gold, Offset(15.5f * u, 20f * u), androidx.compose.ui.geometry.Size(9f * u, 2.5f * u))
+                    // A flat, slanted chisel nib.
+                    fill(p(15.5f, 22.5f, 24.5f, 22.5f, 24.5f, 31f, 15.5f, 39f), gold)
+                }
+                Nib.PAINT -> {
+                    body(4.5f, 1f, 21f)
+                    fill(p(15f, 21f, 25f, 21f, 24f, 25f, 16f, 25f), steel)
+                    val tip = Path().apply {
+                        moveTo(15.5f * u, 25f * u); lineTo(24.5f * u, 25f * u)
+                        quadraticBezierTo(28f * u, 33f * u, 20f * u, 40f * u)
+                        quadraticBezierTo(12f * u, 33f * u, 15.5f * u, 25f * u); close()
+                    }
+                    fill(tip, dark)
+                }
                 Nib.BALL -> {
                     body(3f, 1f, 24f)
                     drawRect(steel, Offset(18.2f * u, 3f * u), androidx.compose.ui.geometry.Size(1.4f * u, 8f * u))

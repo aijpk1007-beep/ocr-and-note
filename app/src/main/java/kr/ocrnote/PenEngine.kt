@@ -39,6 +39,7 @@ private fun Nib.family(smoothing: Int): BrushFamily {
         }
     }
     val tip = when (this) {
+        Nib.CALLIGRAPHY -> BrushTip(scaleY = .5f, rotationDegrees = -15f, cornerRounding = .2f, behaviors = effects)
         Nib.FOUNTAIN -> BrushTip(scaleY = .62f, rotationDegrees = -35f, cornerRounding = .65f, behaviors = effects)
         Nib.HIGHLIGHT -> BrushTip(scaleX = .58f, cornerRounding = .5f, behaviors = effects)
         Nib.MARKER -> BrushTip(scaleX = .48f, cornerRounding = .18f, rotationDegrees = 20f, behaviors = effects)
@@ -61,12 +62,21 @@ private fun Nib.pen(width: Float, color: Int, smoothing: Int): Brush {
 
 internal class PenInputs(private val nib: Nib, private val sensitivity: Int) {
     private var elapsed = 0L
+    private var anchor: InkPoint? = null
+    private var held = 1f
     fun input(p: InkPoint, prediction: Boolean = false, out: StrokeInput = StrokeInput()): StrokeInput {
         val time = elapsed + p.dt.coerceAtLeast(1)
         if (!prediction) elapsed = time
+        // Direction/speed need the previous sample; keep the last value over tiny moves.
+        val from = anchor
+        val dynamics = if (from == null) held else nib.dynamics(from, p.copy(dt = p.dt.coerceAtLeast(1)), held)
+        if (!prediction) {
+            held = dynamics
+            if (from == null || kotlin.math.hypot(p.x - from.x, p.y - from.y) >= Nib.MIN_DIRECTION) anchor = p
+        }
         return out.apply {
             update(p.x, p.y, time, InputToolType.STYLUS,
-                pressure = nib.normalized(p, sensitivity, time), tiltRadians = p.tilt)
+                pressure = nib.normalized(p, sensitivity, time, dynamics), tiltRadians = p.tilt)
         }
     }
 }
