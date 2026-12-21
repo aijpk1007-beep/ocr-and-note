@@ -307,6 +307,10 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 PracticeTools(model, sheet, taping, practice) { practice = it }
             }
         }
+        model.editing?.takeIf { it.id == model.selected }?.let { request ->
+            doc.sheets.firstNotNullOfOrNull { page -> page.elements.find { it.id == request.id } }
+                ?.let { FormatBar(model, request, it) }
+        }
         model.recordingError?.let { Muted(it) }
         if (model.player.open) PlaybackBar(model)
         if (model.finder.open) NoteFindBar(model, doc.note.id)
@@ -532,7 +536,8 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
             }
             LaunchedEffect(measured, e.x, e.y, scale) {
                 val layout = measured ?: return@LaunchedEffect
-                val text = layout.layoutInput.text.text
+                val text = e.text
+                if (text.length != layout.layoutInput.text.length) return@LaunchedEffect
                 ink.textRows[e.id] = List(layout.lineCount) { line ->
                     (layout.getLineStart(line) until layout.getLineEnd(line)).mapNotNull { i ->
                         if (text[i].isWhitespace()) return@mapNotNull null
@@ -542,31 +547,46 @@ private fun PaperElement(e: Element, page: Page, scale: PageScale, model: NotesM
                     }
                 }
             }
+            val format = remember(e.formatting, e.text.length) { Formatting.read(e.formatting, e.text.length) }
+            val content = formattedText(e.text, format, with(density) { dp(e.textScale).toSp().value })
+            val box = Modifier.fillMaxWidth()
+                .then(format.fill?.let { Modifier.background(androidx.compose.ui.graphics.Color(it)) } ?: Modifier)
+                .then(format.border?.let { Modifier.border(dp(1f), androidx.compose.ui.graphics.Color(it)) } ?: Modifier)
+                .heightIn(min = dp(minOf(e.h, page.height - e.y)))
             val style = TextStyle(color = PaperColors.ink,
                 fontSize = with(density) { dp(20f * e.textScale).toSp() }, lineHeight = with(density) { dp(LINE * e.textScale).toSp() })
             val request = model.editing
             if (!active || request?.id != e.id) {
-                Text(e.text, style = style, modifier = Modifier.fillMaxWidth(), onTextLayout = ::record)
+                Text(content, style = style, modifier = box, onTextLayout = ::record)
                 return@Box
             }
             val requester = remember { FocusRequester() }
             val keyboard = LocalSoftwareKeyboardController.current
-            var field by remember(request) { mutableStateOf(TextFieldValue(e.text, TextRange(e.text.length))) }
+            val field = request.value ?: TextFieldValue(e.text, TextRange(e.text.length))
             var pending by remember(request) { mutableStateOf(request.position) }
             LaunchedEffect(request) {
                 requester.requestFocus()
                 keyboard?.show()
             }
             BasicTextField(field, { value ->
-                field = value
-                if (value.text != e.text) model.edit(e.id) {
-                    it.copy(text = value.text, h = textHeight(value.text, it.w / it.textScale) * it.textScale)
-                }
-            }, Modifier.fillMaxWidth().focusRequester(requester), enabled = !model.busy, textStyle = style,
+                request.value = value
+                if (value.text != field.text) {
+                    model.edit(e.id) {
+                        val current = Formatting.read(it.formatting, it.text.length)
+                        val cursor = minOf(field.selection.min, value.selection.min)
+                        it.withFormatting(value.text, current.edited(it.text, value.text, cursor, request.typing))
+                    }
+                } else if (value.selection != field.selection) request.typing = null
+            }, box.focusRequester(requester), enabled = !model.busy, textStyle = style,
+                visualTransformation = { input ->
+                    androidx.compose.ui.text.input.TransformedText(
+                        if (input.text == e.text) content else input,
+                        androidx.compose.ui.text.input.OffsetMapping.Identity)
+                },
                 onTextLayout = { layout ->
                     record(layout)
                     pending?.let { position ->
-                        field = field.copy(selection = TextRange(layout.getOffsetForPosition(position)))
+                        request.value = field.copy(selection = TextRange(layout.getOffsetForPosition(position)))
                         pending = null
                     }
                 })

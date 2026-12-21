@@ -404,6 +404,11 @@ internal class PageInk {
                                         e.id == model.selected && visible.any { it.id == e.layerId }
                                     }
                                     val grip = selected?.box?.elementHandle(point, transform, density)
+                                    // Let BasicTextField handle cursor placement and long-press selection.
+                                    if (selected != null && model.editing?.id == selected.id && selected.box.containsPoint(point)) {
+                                        writing = null
+                                        continue
+                                    }
                                     if (model.selected != null && grip == null) {
                                         model.clearSelection()
                                         focus.clearFocus()

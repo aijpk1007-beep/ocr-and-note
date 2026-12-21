@@ -1,5 +1,6 @@
 package kr.ocrnote.ui.note
 
+import kr.ocrnote.core.note.height
 import androidx.compose.runtime.mutableStateListOf
 import kr.ocrnote.data.Element
 import kr.ocrnote.data.Sheet
@@ -44,7 +45,9 @@ internal sealed class Edit(val pageId: String, val layerId: String) {
             val target = if (undo) before else after
             return sheet.copy(elements = sheet.elements.map {
                 if (it.id != target.id) it else it.copy(x = target.x, y = target.y, w = target.w,
-                    h = if (it.text == target.text) target.h else kr.ocrnote.core.note.textHeight(it.text, target.w / target.textScale) * target.textScale)
+                    h = if (it.text == target.text && it.formatting == target.formatting) target.h
+                    else kr.ocrnote.core.note.Formatting.read(it.formatting, it.text.length)
+                        .height(it.text, target.w / target.textScale) * target.textScale)
             })
         }
     }

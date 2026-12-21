@@ -13,6 +13,7 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.util.Matrix
 import kr.ocrnote.core.note.*
 import kr.ocrnote.data.*
@@ -28,8 +29,9 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
     require(sheets.isNotEmpty())
     PDFBoxResourceLoader.init(context.applicationContext)
     PDDocument(MemoryUsageSetting.setupMixed(12L * 1024 * 1024).setTempDir(context.cacheDir)).use { pdf ->
-        val font by lazy {
-            context.assets.open("fonts/NanumGothic-Regular.ttf").use { PDType0Font.load(pdf, it) }
+        val fonts = mutableMapOf<Face, PDType0Font>()
+        fun font(face: Face) = fonts.getOrPut(face) {
+            context.assets.open(face.asset).use { PDType0Font.load(pdf, it) }
         }
         val alpha = PDExtendedGraphicsState().apply {
             nonStrokingAlphaConstant = 105 / 255f
@@ -77,7 +79,7 @@ internal fun writeNotePdf(context: Context, sheets: List<Sheet>, options: PdfOpt
                                 var cursor = 0
                                 for (item in group.texts) {
                                     while (cursor < group.pens.size && group.pens[cursor].z < item.z) draw(group.pens[cursor++])
-                                    if (item.text.isNotEmpty()) textBox(item, font)
+                                    if (item.text.isNotEmpty() || item.formatting != null) textBox(item, ::font)
                                 }
                                 while (cursor < group.pens.size) draw(group.pens[cursor++])
                                 group.picture?.let {
@@ -214,42 +216,94 @@ private fun PDPageContentStream.cap(p: InkPoint, x: Float, y: Float) {
     curveTo(p.x + x - k*y, p.y + y + k*x, p.x - y + k*x, p.y + x + k*y, p.x - y, p.y + x)
 }
 
-private fun PDPageContentStream.textBox(e: Element, font: PDType0Font) {
-    val size = 20f * e.textScale
-    color(PaperColors.ink.toArgb())
-    beginText()
-    setFont(font, size)
-    var baseline = e.y + 21f * e.textScale
-    for (paragraph in e.text.lineSequence()) {
-        val line = StringBuilder()
+private class TextPart(val style: Letter, val font: PDType0Font) {
+    val text = StringBuilder()
+    var width = 0f
+}
+
+private fun PDPageContentStream.textBox(e: Element, font: (Face) -> PDType0Font) {
+    val format = Formatting.read(e.formatting, e.text.length)
+    saveGraphicsState()
+    format.fill?.let {
+        color(it)
+        addRect(e.x, e.y, e.w, e.h)
+        fill()
+    }
+    format.border?.let {
+        color(it)
+        setLineWidth(1f)
+        addRect(e.x, e.y, e.w, e.h)
+        stroke()
+    }
+    var top = e.y
+    format.paragraphs(e.text) { start, end, paragraph, height ->
+        val line = mutableListOf<TextPart>()
         var width = 0f
+        val step = height * e.textScale
         fun flush() {
-            if (line.isNotEmpty()) {
-                setTextMatrix(Matrix(1f, 0f, 0f, -1f, e.x, baseline))
-                showText(line.toString())
-                line.clear()
+            var x = e.x + (e.w - width) * paragraph.align / 2
+            val baseline = top + step / 2 + (line.maxOfOrNull { it.style.size } ?: 20) * .35f * e.textScale
+            for (part in line) {
+                part.style.highlight?.let {
+                    color(it)
+                    addRect(x, top, part.width, step)
+                    fill()
+                }
+                x += part.width
             }
+            x -= width
+            for (part in line) {
+                val style = part.style
+                val size = style.size * e.textScale
+                color(style.ink ?: PaperColors.ink.toArgb())
+                setLineWidth(size * .035f)
+                beginText()
+                setFont(part.font, size)
+                setRenderingMode(if (style.bold) RenderingMode.FILL_STROKE else RenderingMode.FILL)
+                setTextMatrix(Matrix(1f, 0f, if (style.italic) .2f else 0f, -1f, x, baseline))
+                showText(part.text.toString())
+                endText()
+                fun rule(y: Float) {
+                    moveTo(x, y)
+                    lineTo(x + part.width, y)
+                    stroke()
+                }
+                if (style.underline) rule(baseline + size * .12f)
+                if (style.strike) rule(baseline - size * .32f)
+                x += part.width
+            }
+            line.clear()
             width = 0f
-            baseline += LINE * e.textScale
+            top += step
         }
-        var i = 0
-        while (i < paragraph.length) {
-            val cp = paragraph.codePointAt(i)
+        var i = start
+        while (i < end) {
+            val style = format.at(i)
+            val cp = e.text.codePointAt(i)
             i += Character.charCount(cp)
+            if (cp == 10 || cp == 13) continue
+            var face = font(style.face)
             var glyph = if (cp == 9) "    " else String(Character.toChars(cp))
-            val advance = try {
-                font.getStringWidth(glyph)
+            val units = try {
+                face.getStringWidth(glyph)
             } catch (_: IllegalArgumentException) {
-                glyph = "□"
-                font.getStringWidth(glyph)
-            } * size / 1000
+                face = font(Face.GOTHIC)
+                try { face.getStringWidth(glyph) } catch (_: IllegalArgumentException) {
+                    glyph = "□"
+                    face.getStringWidth(glyph)
+                }
+            }
+            val advance = units * style.size * e.textScale / 1000
             if (width + advance > e.w + .001f && line.isNotEmpty()) flush()
-            line.append(glyph)
+            val part = line.lastOrNull()?.takeIf { it.style == style && it.font == face }
+                ?: TextPart(style, face).also { line.add(it) }
+            part.text.append(glyph)
+            part.width += advance
             width += advance
         }
         flush()
     }
-    endText()
+    restoreGraphicsState()
 }
 
 private fun PDPageContentStream.picture(pdf: PDDocument, e: Element, file: File) {

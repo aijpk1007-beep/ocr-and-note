@@ -18,7 +18,7 @@ import kr.ocrnote.core.note.wheelHS
 import kr.ocrnote.ui.*
 import kotlin.math.roundToInt
 
-private val palettes = linkedMapOf(
+internal val palettes = linkedMapOf(
     "기본" to (PaperColors.palette + listOf(0xff805338.toInt(), 0xff828892.toInt())),
     "파스텔" to listOf(0xfffab5c1,0xffffcfa8,0xffffeca5,0xffceecad,0xff9de8cb,
         0xffa6e9f2,0xffadd2ff,0xffc0c3fa,0xffd8b7ef,0xfff3bced).map { it.toInt() },

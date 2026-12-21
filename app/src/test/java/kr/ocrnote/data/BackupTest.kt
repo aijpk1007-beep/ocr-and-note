@@ -46,6 +46,8 @@ class BackupTest {
                 insert(Layer("l", "q"))
                 insert(listOf(Element("e", "l", 0, BlockType.IMAGE, 1f, 2f, 3f, 4f, imagePath = picture,
                     link = SourceLink("book", "p", 1, 1f, 2f, 3f, 4f, "link"))))
+                insert(listOf(Element("formatted", "l", 3, BlockType.TEXT, 1f, 2f, 100f, 40f, text = "서식",
+                    formatting = Formatting().apply(0, 1) { it.copy(bold = true) }.encode())))
                 insertStrokes(listOf(Stroke("s", "l", 1, InkTool.TAPE, 1, 2f, InkPoints(listOf(InkPoint(1f, 2f)))), pen))
                 create(StudyBundle("book"))
                 put(Member("book", "member", 0, 1))
