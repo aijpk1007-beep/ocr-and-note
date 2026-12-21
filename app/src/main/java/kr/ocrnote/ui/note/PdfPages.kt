@@ -188,7 +188,7 @@ internal fun PageBrowser(doc: Document, model: NotesModel, dismiss: () -> Unit) 
         }
     }
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxHeight(.82f).padding(horizontal = 12.dp)) {
+        Column(popupGuard(dismiss, sheet = true).fillMaxHeight(.82f).padding(horizontal = 12.dp)) {
             ChoiceRow(listOf("쪽 미리보기", "목차"), tab, true, { it }) { tab = it }
             if (tab == "쪽 미리보기") {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

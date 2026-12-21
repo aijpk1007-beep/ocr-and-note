@@ -474,6 +474,9 @@ class ScreenPhotoTest {
             empty(open = true)
             ui.mainClock.advanceTimeBy(500)
             ui.onRoot().performTouchInput { click(point) }
+            empty(open = true)
+            ui.runOnIdle { model.ink.useFinger(false) }
+            ui.onRoot().performTouchInput { click(point) }
             empty()
             stylus(point)
             ui.runOnIdle { check(model.document!!.sheets.single().strokes.size == 1 && model.history.canUndo) }
@@ -845,15 +848,40 @@ class ScreenPhotoTest {
     @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w924dp-h1480dp-port-mdpi")
     fun penTabletPortrait() = penPanel("tablet-port")
 
+    @Test fun penPhonePortrait() = penPanel("phone-port")
+
+    @Test @Config(sdk=[35], qualifiers="ko-rKR-sw924dp-w1480dp-h924dp-land-mdpi")
+    fun penTabletLandscape() = penPanel("tablet-land")
+
     private fun penPanel(device: String) {
-        start()
-        val note = Note(title = "필기 도구")
-        val sheet = Sheet(Page(noteId = note.id, position = 0, paper = Paper.BLANK))
-        ui.runOnIdle { model.open(newBook = Document(note, listOf(sheet))) }
-        ui.waitUntil(10000) { ui.waitForIdle(); !model.busy && model.document?.note?.id == note.id }
-        photos("026-$device-tools", note.title)
+        openTextbook()
+        photos("026-$device-tools", "1/8")
         ui.onNodeWithContentDescription("펜").performClick()
         photos("026-$device-panel", "만년필")
+        if (device.startsWith("tablet")) {
+            val button = ui.onNodeWithContentDescription("펜").fetchSemanticsNode().boundsInRoot
+            val close = ui.onNodeWithContentDescription("도구 설정 닫기").fetchSemanticsNode().boundsInRoot
+            check(close.top >= button.bottom && close.right - button.center.x < 432f)
+        }
+        ui.onNodeWithContentDescription("도구 설정 닫기").performClick()
+        ui.onNodeWithContentDescription("더보기").performClick()
+        ui.onNodeWithText("묶음 만들기").performScrollTo().performClick()
+        ui.waitUntil(10000) { ui.waitForIdle(); model.links.exists && !model.busy }
+        ui.onNodeWithText("새 공책 추가").performScrollTo().performClick()
+        ui.onNodeWithText("확인").assertIsDisplayed()
+        val dialog = ui.runOnIdle { org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView }
+        panelTouch(Offset(-60f, 100f), major = 180f, target = dialog)
+        panelTouch(Offset(-60f, 100f), hover = true, target = dialog)
+        photos("027-$device-palm", "확인")
+        ui.runOnIdle {
+            val pen = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_STYLUS }
+            val coords = MotionEvent.PointerCoords().apply { x = -60f; y = 100f }
+            val event = MotionEvent.obtain(0, 10, MotionEvent.ACTION_DOWN, 1, arrayOf(pen), arrayOf(coords),
+                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0)
+            dialog.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        ui.onNodeWithText("확인").assertDoesNotExist()
     }
 
     private val hoverButton = HoverButton()
@@ -906,7 +934,7 @@ class ScreenPhotoTest {
         fun event(action: Int, button: Int) {
             val pen = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_STYLUS }
             val coords = MotionEvent.PointerCoords().apply { x = root.right - 8f; y = root.bottom - 8f }
-            val motion = MotionEvent.obtain(0, 10, action, 1, arrayOf(pen), arrayOf(coords), 0,
+            val motion = MotionEvent.obtain(0, android.os.SystemClock.uptimeMillis(), action, 1, arrayOf(pen), arrayOf(coords), 0,
                 button, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0)
             hoverButton.observe(motion)
             motion.recycle()
@@ -920,6 +948,12 @@ class ScreenPhotoTest {
             event(MotionEvent.ACTION_UP, 0)
             event(MotionEvent.ACTION_HOVER_ENTER, 0)
             event(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_STYLUS_PRIMARY)
+        }
+        ui.onNodeWithText("볼펜").assertDoesNotExist()
+        ui.runOnIdle {
+            event(MotionEvent.ACTION_BUTTON_RELEASE, 0)
+            event(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_STYLUS_PRIMARY)
+            event(MotionEvent.ACTION_BUTTON_RELEASE, 0)
         }
         photos("$prefix-quick", "볼펜")
         val lastTool = ui.onNodeWithContentDescription("빠른 올가미").assertIsDisplayed().fetchSemanticsNode()
@@ -1267,6 +1301,7 @@ class ScreenPhotoTest {
                 val event = MotionEvent.obtain(start, start + i * 8L, action, 1, arrayOf(properties),
                     arrayOf(coords), 0, if (button) MotionEvent.BUTTON_STYLUS_PRIMARY else 0,
                     1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0)
+                hoverButton.observe(event)
                 host.dispatchTouchEvent(event)
                 event.recycle()
             }
@@ -1633,7 +1668,9 @@ class ScreenPhotoTest {
         }
         photos("ink", note.title)
         stylus(center, button = true)
-        ui.runOnIdle { check(strokes().size == 3) }
+        ui.mainClock.advanceTimeBy(600)
+        ui.onNodeWithContentDescription("빠른 지우개").assertDoesNotExist()
+        ui.runOnIdle { check(strokes().size == 3 && !model.ink.erasing) }
         click("실행 취소")
         ui.runOnIdle { check(strokes().size == 5) }
         click("다시 실행")

@@ -28,7 +28,7 @@ import java.util.Date
 @Composable
 internal fun NameDialog(label: String, initial: String, cancel: () -> Unit, save: (String) -> Unit) {
     var value by rememberSaveable { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest = cancel, title = { SectionTitle(label) },
+    GuardedAlert(onDismissRequest = cancel, platformWidth = false, title = { SectionTitle(label) },
         text = { EditField(value, when (label) { "폴더 추가" -> "폴더 이름"; "새 태그" -> "태그 이름"; else -> "제목 없음" }, true, true) { value = it } },
         confirmButton = {
             SmallAction("확인", (label != "폴더 추가" && label != "새 태그") || value.isNotBlank()) {
@@ -52,7 +52,7 @@ private fun BookActions(note: Note, folders: List<Folder>, model: NotesModel, ca
     when (action) {
         Action.NAME -> NameDialog(action.label, note.title, cancel) { update(note.copy(title = it)) }
         Action.DELETE -> ConfirmDelete("공책과 사진을 삭제할까요?", cancel) { model.delete(note.id); cancel() }
-        else -> AlertDialog(onDismissRequest = cancel,
+        else -> GuardedAlert(onDismissRequest = cancel,
             title = { SectionTitle(if (action == Action.MENU) note.displayTitle else action.label, 1) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -179,7 +179,7 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
                 ViewMode.PAGE -> Icons.Default.Description
                 ViewMode.LIST -> Icons.AutoMirrored.Filled.ViewList
             }, "보기 방식") { views = true }
-            DropdownMenu(views, { views = false }) {
+            GuardedMenu(views, { views = false }) {
                 ViewMode.entries.forEach { option ->
                     DropdownMenuItem({ Text(option.label) }, {
                         mode = option
@@ -246,7 +246,7 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
                             Muted(if (folderId == null) "모든 공책" else "폴더 안 공책")
                             Box {
                                 SmallAction("${order.label} ▾") { sorting = true }
-                                DropdownMenu(sorting, { sorting = false }) {
+                                GuardedMenu(sorting, { sorting = false }) {
                                     Order.entries.forEach { option ->
                                         DropdownMenuItem({ Text(option.label) }, { order = option; sorting = false })
                                     }
@@ -276,7 +276,7 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
             AddButton { menu = true }
-            DropdownMenu(menu, { menu = false }) {
+            GuardedMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("새 공책") }, { menu = false; creating = true })
                 DropdownMenuItem({ Text("PDF 불러오기") }, { menu = false; book() }, enabled = !model.busy)
                 DropdownMenuItem({ Text("스캔해서 PDF 만들기") }, { menu = false; scan() })

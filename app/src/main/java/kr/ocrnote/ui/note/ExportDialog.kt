@@ -109,16 +109,16 @@ internal fun ExportDialog(export: NoteExport, store: NoteStore) {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(CreateDocument("application/pdf"), export::save)
     export.progress?.let { label ->
-        AlertDialog(onDismissRequest = export::cancel, title = { SectionTitle(label) },
+        GuardedAlert(onDismissRequest = export::cancel, title = { SectionTitle(label) },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
             confirmButton = { SmallAction("취소", action = export::cancel) })
     }
     export.failure?.let {
-        AlertDialog(onDismissRequest = { export.failure = null }, title = { SectionTitle(it) },
+        GuardedAlert(onDismissRequest = { export.failure = null }, title = { SectionTitle(it) },
             confirmButton = { SmallAction("확인") { export.failure = null } })
     }
     export.shared?.let { uri ->
-        AlertDialog(onDismissRequest = { export.shared = null }, title = { SectionTitle("PDF를 저장했습니다.") },
+        GuardedAlert(onDismissRequest = { export.shared = null }, title = { SectionTitle("PDF를 저장했습니다.") },
             dismissButton = { SmallAction("닫기") { export.shared = null } },
             confirmButton = {
                 SmallAction("공유") {
@@ -148,6 +148,7 @@ internal fun ExportDialog(export: NoteExport, store: NoteStore) {
         else -> pageIndices(range, count)
     }
     Dialog(onDismissRequest = { export.book = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        popupGuard({ export.book = null })
         Panel(Modifier.padding(20.dp).widthIn(max = 400.dp).fillMaxWidth()) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp)) {
                 SectionTitle(if (printing) PRINT else EXPORT)

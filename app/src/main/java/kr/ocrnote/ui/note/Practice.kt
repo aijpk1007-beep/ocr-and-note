@@ -14,6 +14,7 @@ import kr.ocrnote.ui.*
 @Composable
 private fun PracticeDialog(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(close) {
+        popupGuard(close)
         Panel {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                 SectionTitle(title)

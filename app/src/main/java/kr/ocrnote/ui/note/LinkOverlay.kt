@@ -280,7 +280,7 @@ internal fun StudyCard(close: () -> Unit, chip: Rect? = null, dim: Boolean = tru
     var top by remember { mutableFloatStateOf(0f) }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { top = it.positionInRoot().y }
         .then(if (dim) Modifier.background(MaterialTheme.colorScheme.scrim.copy(alpha = .36f)) else Modifier)
-        .pointerInput(Unit) { detectTapGestures { close() } }) {
+        .penOutside(close)) {
         val above = chip != null && chip.center.y - top >= constraints.maxHeight / 2f
         val alignment = when {
             chip == null -> Alignment.Center

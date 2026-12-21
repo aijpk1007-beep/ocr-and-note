@@ -2,6 +2,8 @@ package kr.ocrnote.ui.note
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -16,7 +18,7 @@ import kr.ocrnote.core.note.*
 import kotlin.math.roundToInt
 
 private class BarDrag {
-    var origin = Offset.Zero
+    var origin by mutableStateOf(Offset.Zero)
     var size = IntSize.Zero
     var pointer by mutableStateOf<Offset?>(null)
 }
@@ -95,6 +97,21 @@ internal fun DockLayout(settings: InkSettings, model: NotesModel, header: @Compo
             drag.pointer?.let { p ->
                 Box(Modifier.offset { IntOffset(p.x.roundToInt() - 12.dp.roundToPx(), p.y.roundToInt() - 12.dp.roundToPx()) }
                     .size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+            }
+            val ink = model.ink
+            if (androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600 &&
+                (ink.panel || ink.shapePanel)) {
+                val anchor = ink.anchor.translate(-drag.origin)
+                Box(Modifier.layout { measurable, limits ->
+                    val panel = measurable.measure(limits.copy(minWidth = 0, minHeight = 0))
+                    val (x, y) = panelPosition(anchor.center.x.roundToInt(), anchor.top.roundToInt(),
+                        anchor.bottom.roundToInt(), limits.maxWidth, limits.maxHeight, panel.width, panel.height)
+                    layout(limits.maxWidth, limits.maxHeight) { panel.place(x, y) }
+                }.widthIn(max = 432.dp).shadow(4.dp)
+                    .pointerInput(Unit) { detectTapGestures {} }) {
+                    if (ink.shapePanel) Box(Modifier.verticalScroll(rememberScrollState())) { ShapeTools(ink) }
+                    else BrushPanel(ink, Modifier)
+                }
             }
             QuickMenu(model)
         }

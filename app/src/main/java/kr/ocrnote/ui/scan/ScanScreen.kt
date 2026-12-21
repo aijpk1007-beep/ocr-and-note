@@ -1,5 +1,6 @@
 package kr.ocrnote.ui.scan
 
+import kr.ocrnote.ui.*
 import android.app.Activity
 import android.app.Application
 import android.graphics.Bitmap
@@ -314,7 +315,7 @@ fun ScanScreen(pickPdf: Boolean = false, onPicked: () -> Unit = {}, onClose: () 
     moving?.let { from ->
         var number by remember { mutableStateOf("") }
         val target = number.toIntOrNull()?.takeIf { it in 1..pages.size }
-        AlertDialog(onDismissRequest = { moving = null }, title = { Text("${from + 1}쪽 이동") },
+        GuardedAlert(onDismissRequest = { moving = null }, title = { Text("${from + 1}쪽 이동") },
             text = {
                 OutlinedTextField(number, { number = it }, singleLine = true,
                     label = { Text("옮길 위치 (1~${pages.size})") },

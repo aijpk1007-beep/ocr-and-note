@@ -1,6 +1,8 @@
 package kr.ocrnote.ui.note
 
 import android.Manifest
+import kr.ocrnote.ui.penDown
+import kr.ocrnote.ui.outsideDismiss
 import android.app.NotificationManager
 import android.app.TimePickerDialog
 import android.os.Build
@@ -87,11 +89,14 @@ internal fun ReviewSettings(model: NotesModel) {
             else setAlarm(on)
         })
         SmallAction("매일 %02d:%02d".format(minute / 60, minute % 60)) {
-            TimePickerDialog(context, { _, hour, min ->
+            object : TimePickerDialog(context, { _, hour, min ->
                 minute = hour * 60 + min
                 prefs.edit().putInt("minute", minute).apply()
                 context.scheduleReview()
-            }, minute / 60, minute % 60, true).show()
+            }, minute / 60, minute % 60, true) {
+                override fun onTouchEvent(event: android.view.MotionEvent): Boolean =
+                    outsideDismiss(event.penDown()) && super.onTouchEvent(event)
+            }.show()
         }
     }
     if (!enabled || manager?.areNotificationsEnabled() != true) Muted("서재에만 복습 개수를 표시합니다.")

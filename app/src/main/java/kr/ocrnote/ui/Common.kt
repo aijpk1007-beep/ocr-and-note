@@ -153,7 +153,7 @@ fun SmallAction(label: String, enabled: Boolean = true, action: () -> Unit) {
 
 @Composable
 fun ConfirmDelete(message: String, cancel: () -> Unit, confirm: () -> Unit) {
-    AlertDialog(
+    GuardedAlert(
         onDismissRequest = cancel,
         title = { SectionTitle(message) },
         confirmButton = { SmallAction("삭제", action = confirm) },
