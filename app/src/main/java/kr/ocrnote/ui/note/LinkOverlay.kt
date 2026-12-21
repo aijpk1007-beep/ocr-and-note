@@ -33,7 +33,15 @@ internal fun DrawScope.dashed(rect: Rect) {
 @Composable
 internal fun BoxScope.DropSurface(page: Page, session: LinkSession) {
     DisposableEffect(page.id) { onDispose { session.surfaces.remove(page.id) } }
-    Box(Modifier.matchParentSize().onGloballyPositioned { session.surfaces[page.id] = it })
+    // 잇기 중에 공책을 한 번 누르면 그 자리가 연결 자리가 된다(빈 곳이면 작은 연결 표시가 생긴다).
+    val tap = if (!session.selecting) Modifier else Modifier.pointerInput(page.id) {
+        detectTapGestures { at ->
+            val coords = session.surfaces[page.id] ?: return@detectTapGestures
+            val box = PaperBox(0f,0f,coords.size.width.toFloat(),coords.size.height.toFloat())
+            box.drop(Point(at.x,at.y))?.let { session.noteTap(DropTarget(page.id,it)) }
+        }
+    }
+    Box(Modifier.matchParentSize().onGloballyPositioned { session.surfaces[page.id] = it }.then(tap))
 }
 
 internal val SourceLink.region get() = Region(left,top,right,bottom)
@@ -47,6 +55,8 @@ internal fun BoxScope.RegionOverlay(sheet: Sheet, session: LinkSession) {
     val area = session.area?.takeIf { it.page.id == page.id }
     val flash = session.flash?.takeIf { it.pageId == page.id }
     val latest by rememberUpdatedState(sheet)
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var loop by remember { mutableStateOf<List<Offset>>(emptyList()) }
     val input = if (!session.selecting) Modifier else Modifier.pointerInput(page.id) {
         try {
@@ -87,13 +97,25 @@ internal fun BoxScope.RegionOverlay(sheet: Sheet, session: LinkSession) {
                     if (!model.busy) session.drop = if (moved) session.target(last.position + origin)
                         else model.document?.sheets?.getOrNull(model.current)?.let { DropTarget(it.page.id,Point(.08f,.12f)) }
                 } else if (!moved) {
+                    // 두 번 누르기: 글자 위는 문장 단위, 칠한 형광펜은 그 범위, 그림만 있는 곳은 끌어서 고른다.
                     val marker = latest.strokes.lastOrNull { s ->
                         s.tool == InkTool.HIGHLIGHTER && latest.layers.any { it.id == s.layerId && it.visible } &&
                             s.sourceBounds(page).contains(p)
                     }
-                    session.area = if (marker != null && last.uptimeMillis-down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)
-                        Area(page,marker.sourceBounds(page)) else null
+                    if (marker != null) {
+                        session.area = Area(page,marker.sourceBounds(page))
+                        session.noteSpot?.let(session::complete)
+                    } else scope.launch {
+                        val rows = withContext(session.root.renderer.textWorker) {
+                            runCatching { if (context.cacheText(page)) context.cachedRows(page) else emptyList() }
+                                .getOrDefault(emptyList())
+                        }
+                        val region = sentenceRegion(rows,page.width,page.height,p)
+                        session.area = region?.let { Area(page,it) }
+                        if (region != null) session.noteSpot?.let(session::complete)
+                    }
                 } else if (session.area?.region?.let { it.left >= it.right || it.top >= it.bottom } == true) session.area = null
+                else if (moved) session.noteSpot?.let(session::complete)
             }
         } finally {
             session.drag = null
@@ -121,18 +143,15 @@ internal fun BoxScope.LinkChips(sheet: Sheet, model: NotesModel, session: LinkSe
         key(element.id) {
             val tab = session.tabs.find { it.member.noteId == sheet.page.noteId && it.member.bookId == link.bookId }
             val color = tab?.member?.color?.let { Color(it) } ?: PaperColors.selection
-            var rename by remember { mutableStateOf(false) }
-            if (rename) NameDialog("연결 이름",link.label,{ rename=false }) { name ->
-                model.edit(element.id) { it.copy(link=link.copy(label=name.ifBlank { link.label })) }
-            }
             val current = session.root.document
             val index = current?.sheets?.indexOfFirst { it.page.id == link.pageId } ?: -1
             val number = if (index < 0) link.number else index + 1
+            val badge = session.numbers[element.id]
             var measured by remember { mutableStateOf(IntSize.Zero) }
             val partner = session.root != model
             DisposableEffect(element.id) { onDispose { if (partner) session.chips.remove(element.id) } }
             var chip by remember { mutableStateOf(Rect.Zero) }
-            Text("교재 p.$number · ${link.label}", color = PaperColors.ink, maxLines=1,
+            Text((if (badge != null) badgeLabel(badge) + " " else "") + "교재 p.$number · ${link.label}", color = PaperColors.ink, maxLines=1,
                 style=MaterialTheme.typography.labelMedium,
                 modifier=Modifier.onSizeChanged { measured=it }.offset {
                     val y = if (element.text.isEmpty() && element.imagePath == null) element.y else element.y+element.h
@@ -142,7 +161,9 @@ internal fun BoxScope.LinkChips(sheet: Sheet, model: NotesModel, session: LinkSe
                     if (partner) session.chips[element.id] = chip }.background(PaperColors.sheet,MaterialTheme.shapes.small)
                     .background(color.copy(alpha=.26f),MaterialTheme.shapes.small)
                     .border(1.dp,color,MaterialTheme.shapes.small)
-                    .combinedClickable(onLongClick={ rename=true }) {
+                    .combinedClickable(onLongClick={
+                        session.menu = BadgeMenuTarget(element.id, sheet.page.noteId, link, badge ?: number, color, false, chip, null)
+                    }) {
                         session.chosen = element.id
                         if (session.root.paired && session.root.current == index) session.flash = link
                         else session.peek = Peek(link, number, color, chip)

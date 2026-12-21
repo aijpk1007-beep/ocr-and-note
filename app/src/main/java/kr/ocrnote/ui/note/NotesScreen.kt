@@ -65,6 +65,9 @@ fun NotesScreen(model: NotesModel = viewModel(), startReview: Boolean = false) {
         return
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.flush() }
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    model.wideScreen = config.smallestScreenWidthDp >= 600 &&
+        config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     ExportDialog(model.export, model.store)
     ImportDialog(model)
     model.excerptTarget?.let {
@@ -170,11 +173,14 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                 if (dismiss == null) SmallAction(label, action = action)
                 else DropdownMenuItem({ Text(label) }, { dismiss?.invoke(); action() })
             }
-            linkAction(if (root.links.selecting) "선택 끝" else "영역 선택") {
+            linkAction(if (root.links.selecting) "잇기 끝" else "잇기") {
                 root.links.selecting = !root.links.selecting
                 root.links.area = null
+                root.links.noteSpot = null
+                root.links.relink = null
             }
-            linkAction(if (root.links.visible) "실 보기 ✓" else "실 보기") {
+            linkAction("연결 목록") { root.links.listing = true }
+            linkAction(if (root.links.visible) "연결 선 보기 ✓" else "연결 선 보기") {
                 root.links.threads = !root.links.visible
             }
             if (root.links.selecting) linkAction(if (root.links.freehand) "올가미" else "사각형") { root.links.freehand = !root.links.freehand }
@@ -200,7 +206,7 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
         }
     }
     var overflow by remember { mutableStateOf(false) }
-    val pairedAvailable = root.links.members.isNotEmpty() || root.paired
+    val pairedAvailable = true
     val documentTools = DocumentTool.entries.filter { pairedAvailable || it != DocumentTool.PAIR }
     val actions: @Composable (Set<DocumentTool>, Boolean, Boolean) -> Unit = { visible, menuMode, left ->
         @Composable
@@ -234,8 +240,8 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
             }
         } else {
             if (pairedAvailable) item(DocumentTool.PAIR, Icons.Default.ViewWeek,
-                if (root.paired) "교재만 보기" else "나란히 보기", enabled, root.paired) {
-                root.links.pair(root, !root.paired)
+                if (root.paired) "한 쪽 보기" else "나란히 보기", enabled, root.paired) {
+                if (!root.paired && root.links.members.isEmpty()) menu() else root.links.toggle(root)
             }
             item(DocumentTool.LAYERS, Icons.Default.Layers, "층", enabled && doc.sheets[model.current].page.retryFrom == null, false) {
                 focus.clearFocus()

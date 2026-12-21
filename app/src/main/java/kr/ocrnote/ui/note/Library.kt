@@ -388,7 +388,17 @@ internal fun NoteList(model: NotesModel, startReview: Boolean, scan: () -> Unit)
                                 when {
                                     selecting -> selected = if (note.id in selected) selected - note.id else selected + note.id
                                     trash -> options()
-                                    else -> model.open(note.id)
+                                    else -> {
+                                        // 묶음의 공책을 열면 교재와 나란히 연다.
+                                        val book = shelf.tabs.entries.find { (id, tabs) ->
+                                            id != note.id && tabs.any { it.member.noteId == note.id }
+                                        }?.key
+                                        if (book != null && note.id !in shelf.tabs) {
+                                            model.views.edit().putString("$book.member", note.id)
+                                                .putBoolean("$book.paired", true).apply()
+                                            model.open(book)
+                                        } else model.open(note.id)
+                                    }
                                 }
                             }
                             Box {

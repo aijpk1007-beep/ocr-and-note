@@ -38,6 +38,14 @@ internal fun BoxScope.StudyMap(session: LinkSession, doc: Document, other: Docum
     }
     val rows = saved.filter { it.noteId != other?.note?.id } + live
     val tabs = session.members.associateBy { it.member.noteId }
+    val pageIndex = remember(doc.sheets) { doc.sheets.mapIndexed { i,s -> s.page.id to i }.toMap() }
+    val numbers = remember(rows,pageIndex) {
+        badgeNumbers(rows.map { Triple(it.id,pageIndex[it.link.pageId] ?: Int.MAX_VALUE,it.link.top) })
+    }
+    SideEffect {
+        session.rows = rows
+        session.numbers = numbers
+    }
     fun color(row: Backlink) = tabs[row.noteId]?.member?.color?.let { Color(it) } ?: PaperColors.selection
     val bounds = session.bookBounds
     val touch = with(LocalDensity.current) { 44.dp.toPx() }
