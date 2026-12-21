@@ -74,7 +74,8 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
 
     internal fun readSheet(page: Page): Sheet {
         val layers = dao.layers(page.id)
-        return Sheet(page, layers, layers.flatMap { dao.elements(it.id) }, layers.flatMap { dao.strokes(it.id) })
+        return Sheet(page, layers, layers.flatMap { dao.elements(it.id) }, layers.flatMap { dao.strokes(it.id) },
+            shortcuts = dao.shortcuts(page.id))
     }
 
     fun load(id: String): Document? = db.runInTransaction<Document?> {
@@ -83,10 +84,11 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
             val layers = dao.bookLayers(id).groupBy { it.pageId }
             val elements = dao.bookElements(id).groupBy { it.layerId }
             val strokes = dao.bookStrokes(id).groupBy { it.layerId }
+            val shortcuts = dao.bookShortcuts(id).groupBy { it.pageId }
             Document(note, dao.pages(id).map { page ->
                 val stack = layers.getValue(page.id)
                 Sheet(page, stack, stack.flatMap { elements[it.id].orEmpty() },
-                    stack.flatMap { strokes[it.id].orEmpty() })
+                    stack.flatMap { strokes[it.id].orEmpty() }, shortcuts = shortcuts[page.id].orEmpty())
             })
         }
     }
@@ -99,15 +101,18 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
         val note = source.note.copy(id = fresh(), title = source.note.title.ifBlank { "공책" } + " 복사본",
             createdAt = now, updatedAt = now)
         val recordings = dao.recordings(id).associate { it.id to it.copy(id = fresh(), noteId = note.id) }
+        val pageIds = source.sheets.associate { it.page.id to fresh() }
         val sheets = source.sheets.map { sheet ->
             val layers = sheet.layers.associate { it.id to fresh() }
-            val page = sheet.page.copy(id = fresh(), noteId = note.id,
+            val page = sheet.page.copy(id = pageIds.getValue(sheet.page.id), noteId = note.id,
                 retryFrom = sheet.page.retryFrom?.let(layers::get))
             Sheet(page, sheet.layers.map { it.copy(id = layers.getValue(it.id), pageId = page.id) },
                 sheet.elements.map { it.copy(id = fresh(), layerId = layers.getValue(it.layerId),
                     recordingId = recordings[it.recordingId]?.id) },
                 sheet.strokes.map { it.copy(id = fresh(), layerId = layers.getValue(it.layerId),
-                    recordingId = recordings[it.recordingId]?.id) })
+                    recordingId = recordings[it.recordingId]?.id) },
+                shortcuts = sheet.shortcuts.map { it.copy(id = fresh(), pageId = page.id,
+                    targetPageId = pageIds[it.targetPageId] ?: it.targetPageId) })
         }
         val copied = mutableListOf<File>()
         try {
@@ -179,12 +184,14 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
     fun save(document: Document, discardEmpty: Boolean = false, previous: Document? = null, index: Boolean = true) {
         restoreImages(document.sheets)
         val note = document.note
+        val pageIds = document.sheets.mapTo(hashSetOf()) { it.page.id }
         val sheets = document.sheets.map { sheet ->
             val kept = sheet.elements.filter { it.link != null || it.type == BlockType.IMAGE || it.text.isNotEmpty() }
-            sheet.copy(elements = kept)
+            sheet.copy(elements = kept, shortcuts = sheet.shortcuts.filter { it.targetPageId in pageIds })
         }
         val empty = sheets.all { sheet ->
             sheet.page.pdfId == null && sheet.page.bookmark == null && sheet.strokes.isEmpty() &&
+                sheet.page.paperData == null && sheet.shortcuts.isEmpty() &&
                 sheet.elements.all { it.link == null && it.type == BlockType.TEXT && it.text.isBlank() }
         }
         if (discardEmpty && note.title.isBlank() && empty && !dao.isMember(note.id)) return delete(note.id)
@@ -194,7 +201,8 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
             sheets.indices.all { i ->
                 val old = previous.sheets[i]
                 val new = document.sheets[i]
-                old.page == new.page && old.layers == new.layers && old.elements == new.elements
+                old.page == new.page && old.layers == new.layers && old.elements == new.elements &&
+                    old.shortcuts == new.shortcuts
             }) {
             db.runInTransaction {
                 dao.put(note)
@@ -215,6 +223,7 @@ class NoteStore(private val db: NoteDatabase, private val filesDir: File,
             dao.clear(note.id)
             dao.insertPages(sheets.map { it.page })
             dao.insertLayers(sheets.flatMap { it.layers })
+            dao.insertShortcuts(sheets.flatMap { it.shortcuts })
             dao.insertStrokes(sheets.flatMap { it.strokes })
             dao.insert(sheets.flatMap { it.elements })
             if (index) {
@@ -337,6 +346,7 @@ data class Sheet(
     val elements: List<Element> = emptyList(),
     val strokes: List<Stroke> = emptyList(),
     val activeId: String = layers.last().id,
+    val shortcuts: List<Shortcut> = emptyList(),
 ) {
     constructor(page: Page, layer: Layer, elements: List<Element>) : this(page, listOf(layer), elements)
 
@@ -372,6 +382,14 @@ fun Note.sheet(position: Int) = Sheet(Page(noteId = id, position = position, pap
 data class Document(val note: Note, val sheets: List<Sheet> = listOf(note.sheet(0))) {
     fun newSheet(position: Int): Sheet {
         val first = sheets.first().page
+        // 세트 공책에서 쪽을 더하면 앞 쪽과 같은 모양의 복제 쪽이 된다.
+        val before = sheets.getOrNull(position - 1)?.page
+        if (note.paper == Paper.SET && before?.paper == Paper.SET) {
+            val spec = before.spec
+            return Sheet(Page(noteId = note.id, position = position, paper = Paper.SET, width = first.width,
+                height = first.height, paperColor = first.paperColor,
+                paperData = spec?.copy(args = spec.args + ("x" to "1"))?.encode()))
+        }
         return Sheet(Page(noteId = note.id, position = position, paper = note.paper,
             width = first.width, height = first.height, paperColor = first.paperColor))
     }

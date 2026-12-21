@@ -11,7 +11,7 @@ class StationeryTest {
                 assertTrue(x in 0f..endX && endX <= 595f && y in 0f..endY && endY <= 842f)
                 count++
             }
-            assertEquals(paper == Stationery.BLANK, count == 0)
+            assertEquals(paper == Stationery.BLANK || paper == Stationery.SET, count == 0)
         }
     }
 }

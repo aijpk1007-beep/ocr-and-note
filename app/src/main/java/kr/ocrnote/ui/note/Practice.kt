@@ -28,7 +28,7 @@ private fun PracticeDialog(title: String, close: () -> Unit, content: @Composabl
 @Composable
 internal fun BlankDialog(model: NotesModel, after: Int, close: () -> Unit, inserted: () -> Unit = {}) {
     PracticeDialog("${after + 1}쪽 뒤에 빈 쪽 끼우기", close) {
-        Paper.entries.forEach { paper ->
+        Paper.entries.filter { it != Paper.SET }.forEach { paper ->
             SmallAction(if (paper == Paper.LINED) "줄" else paper.label, !model.busy) {
                 model.insertBlank(after, paper)
                 close()
@@ -59,6 +59,7 @@ internal fun PracticeTools(model: NotesModel, sheet: Sheet, taping: Boolean, dia
         }
     }
     if (dialog == "blank") BlankDialog(model, model.current, close)
+    if (dialog == "shortcuts") ShortcutDialog(model, sheet, null, close)
     if (dialog == "retry") PracticeDialog("다시 풀기", close) {
         if (!retry) {
             val visible = sheet.layers.filter { it.visible }

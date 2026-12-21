@@ -464,6 +464,18 @@ internal class PageInk {
                                 }
                                 if (hit != null) model.player.playAt(hit.recordingId, hit.recordingMs)
                             }
+                            // 바로가기: 손가락 탭이나 펜 짧은 탭은 이동하고, 길게 그으면 그대로 필기가 된다.
+                            if (!change.pressed && sheetNow != null && target == null && tape == null && action.handle == null &&
+                                !model.ink.lasso && !model.ink.shapes && !model.ink.erasing &&
+                                (change.isPen() || !guard.rejectFinger) &&
+                                isElementTap(action.distance, change.uptimeMillis - action.down.uptimeMillis)) {
+                                val doc = model.document
+                                val hit = doc?.shortcutAt(sheetNow, transform.points(change.position.x), transform.points(change.position.y))
+                                if (hit != null) {
+                                    live = null
+                                    model.followShortcut(sheetNow, hit)
+                                }
+                            }
                             if (tape != null && !change.pressed && action.distance <= 8f) {
                                 live = null
                                 val elapsed = change.uptimeMillis - action.down.uptimeMillis

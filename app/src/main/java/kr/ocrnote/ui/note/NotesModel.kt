@@ -635,6 +635,49 @@ class NotesModel private constructor(app: Application, private val state: SavedS
 
     internal var flash by mutableStateOf<Flash?>(null)
 
+    // 바로가기를 누른 순간 반짝이는 칸
+    internal var pressed by mutableStateOf<Flash?>(null)
+
+    /** 바로가기를 눌러 같은 공책의 다른 쪽으로 이동한다. */
+    internal fun followShortcut(from: Sheet, hit: ShortcutHit) {
+        pressed = Flash(from.page.id, hit.box.x, hit.box.y, hit.box.w, hit.box.h)
+        current = hit.index
+        scrollTo = hit.index
+        clearSelection()
+    }
+
+    internal fun addShortcut(pageId: String, area: PaperBox, target: String) {
+        val doc = document ?: return
+        val sheet = doc.sheets.find { it.page.id == pageId } ?: return
+        if (busy) return
+        val pad = 4f
+        val x = (area.x - pad).coerceAtLeast(0f)
+        val y = (area.y - pad).coerceAtLeast(0f)
+        replaceSheet(doc, sheet.copy(shortcuts = sheet.shortcuts + Shortcut(pageId = pageId, x = x, y = y,
+            w = minOf(area.w + 2 * pad, sheet.page.width - x), h = minOf(area.h + 2 * pad, sheet.page.height - y),
+            targetPageId = target)))
+        clearSelection()
+    }
+
+    internal fun removeShortcut(pageId: String, id: String) {
+        val doc = document ?: return
+        val sheet = doc.sheets.find { it.page.id == pageId } ?: return
+        if (!busy) replaceSheet(doc, sheet.copy(shortcuts = sheet.shortcuts.filter { it.id != id }))
+    }
+
+    /** 세트의 현재 쪽과 같은 모양 쪽을 바로 뒤에 더한다(예: 이 장에 쪽 더하기). */
+    internal fun addSetPage(index: Int) {
+        val doc = document ?: return
+        val source = doc.sheets.getOrNull(index)?.page?.takeIf { it.paper == Paper.SET && it.spec != null } ?: return
+        if (busy) return
+        val spec = source.spec!!
+        val copy = Sheet(Page(noteId = doc.note.id, position = index + 1, paper = Paper.SET, width = source.width,
+            height = source.height, paperColor = source.paperColor,
+            paperData = spec.copy(args = spec.args + ("x" to "1")).encode()))
+        updatePages(doc, doc.sheets.toMutableList().apply { add(index + 1, copy) })
+        scrollTo = index + 1
+    }
+
     internal suspend fun search(query: String, note: String? = null): List<SearchHit> =
         withContext(Dispatchers.IO) { store.find(query, note) }
 

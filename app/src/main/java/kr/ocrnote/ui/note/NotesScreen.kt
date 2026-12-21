@@ -338,6 +338,20 @@ internal fun EditorTools(doc: Document, model: NotesModel, root: NotesModel, inp
                     pageSettings = false
                     practice = "blank"
                 }, enabled = enabled)
+                page.spec?.takeIf { page.paper == Paper.SET }?.let { spec ->
+                    DropdownMenuItem({ Text(when (spec.kind) {
+                        SetKind.CORNELL -> "이 장에 쪽 더하기"
+                        SetKind.LEGAL -> "이 구역에 쪽 더하기"
+                        SetKind.PLANNER -> "같은 모양 쪽 더하기"
+                    }) }, {
+                        more = false
+                        model.addSetPage(model.current)
+                    }, enabled = enabled)
+                }
+                if (sheet.shortcuts.isNotEmpty()) DropdownMenuItem({ Text("이 쪽의 바로가기") }, {
+                    more = false
+                    practice = "shortcuts"
+                }, enabled = enabled)
                 if (page.pdfId != null) {
                     DropdownMenuItem({ Text("오른쪽 여백 늘리기") }, {
                         pageSettings = false
@@ -606,7 +620,7 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
                 if (page.bottomMargin > 0) drawLine(edge, Offset(0f, y), Offset(x, y), 1.dp.toPx(), pathEffect = dash)
             }
             if (page.pdfId != null) PdfBackground(page, width, preview, model, ink) else Canvas(Modifier.matchParentSize()) {
-                drawPaper(page.paper, page.paperColor, page.width, page.height)
+                drawPaper(page.paper, page.paperColor, page.width, page.height, page.paperData)
             }
             val picked = if (preview) null else model.picked?.takeIf { it.pageId == page.id }?.items
             val single = if (preview || model.ink.lasso || model.ink.shapes || model.selected == null) null else
@@ -627,6 +641,8 @@ internal fun PaperSheet(sheet: Sheet, model: NotesModel, width: Dp, preview: Boo
             LinkChips(sheet, model, session, scale)
         }
         if (!preview) FlashMark(model, page.id, scale)
+        if (!preview) ShortcutOutlines(sheet, scale)
+        if (!preview) PressMark(model, page.id, scale)
         if (ink.reading.isNotEmpty()) Muted("글자 인식 중", Modifier.align(Alignment.BottomEnd)
             .background(MaterialTheme.colorScheme.surface))
     }

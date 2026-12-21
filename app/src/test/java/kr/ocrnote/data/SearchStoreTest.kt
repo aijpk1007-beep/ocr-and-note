@@ -42,7 +42,7 @@ class SearchStoreTest {
             close()
         }
         helper.runMigrationsAndValidate("s7", 8, true, SearchMigration).close()
-        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "s7").addMigrations(SearchMigration, PracticeMigration, ReviewMigration, RecordingMigration, FormattingMigration, LibraryMigration)
+        val db = Room.databaseBuilder(context, NoteDatabase::class.java, "s7").addMigrations(SearchMigration, PracticeMigration, ReviewMigration, RecordingMigration, FormattingMigration, LibraryMigration, SetMigration)
             .allowMainThreadQueries().build()
         try {
             val store = NoteStore(db, context.filesDir)
