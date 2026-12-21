@@ -55,6 +55,7 @@ internal fun PracticeTools(model: NotesModel, sheet: Sheet, taping: Boolean, dia
                 model.changeTape(id, tape, it)
                 dismiss()
             }
+            ReviewChoice(model, tape.id, dismiss)
             SmallAction("삭제") {
                 model.changeTape(id, tape, null)
                 dismiss()

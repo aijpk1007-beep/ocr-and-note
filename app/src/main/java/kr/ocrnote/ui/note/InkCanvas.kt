@@ -345,7 +345,7 @@ internal class PageInk {
     }
 
     @Composable
-    fun Content(scope: BoxScope, model: NotesModel, original: Sheet, scale: PageScale, picked: Picked?, element: @Composable (Element) -> Unit) = with(scope) {
+    fun Content(scope: BoxScope, model: NotesModel, original: Sheet, scale: PageScale, picked: Picked?, review: TapeReview?, element: @Composable (Element) -> Unit) = with(scope) {
         val current = live
         if (current?.recognize == true) LaunchedEffect(current) {
             snapshotFlow { current.anchor }.collectLatest { anchor ->
@@ -393,7 +393,9 @@ internal class PageInk {
             }
         }
         val tapes = sheet.tapes()
-        val (open, closed) = tapes.partition { model.openedTapes[it.id] == true }
+        val (open, closed) = tapes.partition {
+            if (review == null) model.openedTapes[it.id] == true else review.revealed && it.id == review.id
+        }
         if (open.isNotEmpty()) Canvas(Modifier.matchParentSize()) {
             val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -405,6 +407,19 @@ internal class PageInk {
             }
         }
         Vectors(closed, traces, scale, current?.takeIf { !it.erase && !it.selecting && it.brush.tool == InkTool.TAPE })
+        // 같은 쪽의 다른 가리개는 닫아 두고 이번 문제만 표시한다.
+        review?.let { traces[it.id] }?.let { target ->
+            Canvas(Modifier.matchParentSize()) {
+                val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = PaperColors.selection.toArgb()
+                    strokeWidth = scale.points(2.dp.toPx())
+                }
+                scale(scale.pixelsPerPoint, pivot = Offset.Zero) {
+                    drawContext.canvas.nativeCanvas.drawPath(target.path, border)
+                }
+            }
+        }
         if (picked != null || current?.selecting == true) Canvas(Modifier.matchParentSize()) {
             val color = PaperColors.selection
             val weight = scale.points(1.5.dp.toPx())

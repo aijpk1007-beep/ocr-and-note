@@ -59,6 +59,31 @@ class NotesModel private constructor(app: Application, private val state: SavedS
         emitAll(this@inModel.produceIn(viewModelScope))
     }
 
+    internal var autoReview by mutableStateOf(app.reviewPrefs.getBoolean("auto", false))
+    internal fun reviews(auto: Boolean) = db.reviews().cards(auto).inModel()
+    internal fun reviewAction(block: (ReviewDao) -> Unit) = perform("복습을 저장하지 못했습니다.") {
+        withContext(Dispatchers.IO) { block(db.reviews()) }
+    }
+
+    internal suspend fun reviewContent(card: ReviewCard) = readFromScreen {
+        db.runInTransaction<ReviewContent?> {
+            if (card.snapshot != null) {
+                val e = db.search().excerpt(card.id) ?: return@runInTransaction null
+                val sheet = store.firstSheet(card.snapshot) ?: return@runInTransaction null
+                ReviewContent(sheet, card.page?.let { Flash(it, e.x, e.y, e.w, e.h) },
+                    "${e.noteTitle.ifBlank { "발췌" }} · ${e.pageNumber}쪽")
+            } else {
+                val page = card.page?.let(db.notes()::page) ?: return@runInTransaction null
+                val sheet = store.readSheet(page)
+                val tape = sheet.strokes.find { it.id == card.id } ?: return@runInTransaction null
+                val box = Picked(strokes = listOf(tape)).bounds
+                ReviewContent(sheet.copy(layers = sheet.layers.map {
+                    if (it.id == tape.layerId) it.copy(visible = true) else it
+                }), Flash(page.id, box.x, box.y, box.w, box.h), "가리개 · ${page.position + 1}쪽")
+            }
+        }
+    }
+
     val books = db.notes().books().inModel()
     val folders = db.notes().folders().inModel()
     var folder by mutableStateOf(state.get<String>("folder"))

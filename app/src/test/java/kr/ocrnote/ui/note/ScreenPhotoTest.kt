@@ -34,7 +34,10 @@ import kr.ocrnote.data.*
 import kr.ocrnote.pdf.openBookPdf
 import kr.ocrnote.pdf.cacheText
 import kr.ocrnote.pdf.cachedRows
+import kr.ocrnote.core.note.InkPoint
+import kr.ocrnote.core.note.InkPoints
 import kr.ocrnote.core.note.LineStyle
+import kr.ocrnote.ui.PaperColors
 import kr.ocrnote.ui.theme.OcrNoteTheme
 import org.junit.After
 import org.junit.Rule
@@ -64,6 +67,58 @@ class FileImageSourceShadow {
 @Config(sdk = [34], qualifiers = "ko-rKR-w390dp-h844dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenPhotoTest {
+
+    @Test fun tapeReviewPhotos() {
+        start()
+        runBlocking(Dispatchers.IO) {
+            val note = Note(title = "과학")
+            val sheet = Sheet(Page(noteId = note.id, position = 0, paper = Paper.LINED))
+            fun line(top: Float, text: String) = Element(layerId = sheet.activeId, z = 0,
+                type = BlockType.TEXT, x = 48f, y = top, w = 490f, h = 30f, text = text)
+            fun tape(top: Float) = Stroke(layerId = sheet.activeId, z = 1, tool = InkTool.TAPE,
+                color = PaperColors.tape.first(), width = 32f,
+                points = InkPoints(listOf(InkPoint(180f, top), InkPoint(292f, top))))
+            val target = tape(90f)
+            model.store.save(Document(note, listOf(sheet.copy(
+                elements = listOf(line(76f, "물의 끓는점            100℃"), line(132f, "물의 어는점            0℃")),
+                strokes = listOf(target, tape(146f))))))
+            db.reviews().select(target.id, true)
+        }
+        ui.waitUntil(15000) { ui.onNodeWithText("오늘 복습 1").isDisplayed() }
+        ui.onNodeWithText("오늘 복습 1").performClick()
+        ui.waitUntil(15000) { ui.onNodeWithText("눌러서 확인").isDisplayed() }
+        photos("review-tape-front", "눌러서 확인")
+        ui.onNodeWithText("눌러서 확인").performClick()
+        photos("review-tape-back", "모름")
+        ui.onNodeWithText("원래 자리로").performClick()
+        ui.waitUntil(15000) { ui.runOnIdle { model.document != null && !model.busy } }
+    }
+
+    @Test fun reviewPhotos() {
+        start()
+        runBlocking(Dispatchers.IO) {
+            val source = Document(Note(title = "과학")).insert(0,
+                listOf(kr.ocrnote.core.note.Content("물의 끓는점은 1기압에서 100℃이다."))).first
+            model.store.save(source)
+            val sheet = source.sheets.first()
+            val excerpt = model.store.createExcerpt(source.note, sheet.page, emptyList(),
+                sheet.elements, "", emptyList())!!
+            db.reviews().select(excerpt.id, true)
+        }
+        fun visible(text: String) = ui.waitUntil(15000) { ui.onNodeWithText(text).isDisplayed() }
+        visible("오늘 복습 1")
+        photos("review-library", "오늘 복습 1")
+        ui.onNodeWithContentDescription("설정").performClick()
+        photos("review-settings", "복습 알림")
+        ui.onNodeWithText("취소").performClick()
+        ui.onNodeWithText("오늘 복습 1").performClick()
+        visible("눌러서 확인")
+        photos("review-front", "눌러서 확인")
+        ui.onNodeWithText("눌러서 확인").performClick()
+        photos("review-back-choices", "헷갈림")
+        ui.onNodeWithText("앎").performClick()
+        visible("오늘 남은 복습이 없습니다.")
+    }
 
     @Test fun backupPhotos() {
         start()

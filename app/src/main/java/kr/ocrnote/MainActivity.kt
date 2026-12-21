@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             OcrNoteTheme {
                 Surface {
-                    NotesScreen()
+                    NotesScreen(startReview = intent.action == kr.ocrnote.data.REVIEW_ACTION)
                 }
             }
         }
