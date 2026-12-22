@@ -280,7 +280,9 @@ class NotePdfTest {
         }
         for (nib in Nib.entries) {
             val dot = pen.copy(points = InkPoints(listOf(InkPoint(3f, 4f)), nib = nib))
-            assertFalse(nib.name, dot.trace().meshes.isEmpty())
+            // The calligraphy nib is our own outline, not an Ink mesh.
+            val trace = dot.trace()
+            assertFalse(nib.name, if (nib == Nib.CALLIGRAPHY) trace.path.isEmpty else trace.meshes.isEmpty())
         }
     }
 

@@ -11,7 +11,9 @@ import kotlin.math.sqrt
 
 data class InkPoint(val x: Float, val y: Float, val pressure: Float = .5f, val dt: Int = 0, val tilt: Float = 0f)
 data class InkPoints(val samples: List<InkPoint>, val sensitivity: Int = 50, val style: LineStyle = LineStyle.SOLID, val band: Boolean = false,
-    val nib: Nib? = null, val smoothing: Int = 20, val figure: Figure? = null) {
+    val nib: Nib? = null, val smoothing: Int = 20, val figure: Figure? = null,
+    // 서예펜 펜촉 각도. 저장할 때는 기본값이 아닐 때만 펜 이름 뒤에 "@각도"로 붙인다.
+    val angle: Int = Chisel.DEFAULT_ANGLE) {
     // Compute once when the immutable stroke is loaded or committed. Most eraser
     // moves are far from most strokes, even on a densely written page.
     private val bounds: PaperBox
@@ -49,7 +51,8 @@ fun encodeInk(ink: InkPoints): ByteArray {
             out.writeByte(it.breaks.size)
             it.breaks.forEach(out::writeInt)
         }
-        out.writeUTF(ink.nib?.name.orEmpty())
+        val turned = ink.nib == Nib.CALLIGRAPHY && ink.angle != Chisel.DEFAULT_ANGLE
+        out.writeUTF(ink.nib?.name.orEmpty() + if (turned) "@${ink.angle}" else "")
         out.writeByte(ink.smoothing)
         out.writeUTF(ink.style.name)
         out.writeBoolean(ink.band)
@@ -72,7 +75,10 @@ fun decodeInk(bytes: ByteArray): InkPoints =
         require(version in 1..4)
         val figure = if (version == 4) Figure(ShapeKind.valueOf(input.readUTF()), ArrowHead.valueOf(input.readUTF()),
             input.readInt(), List(input.readUnsignedByte()) { input.readInt() }) else null
-        val nib = if (version >= 3) input.readUTF().takeIf { it.isNotEmpty() }?.let(Nib::valueOf) else null
+        val name = if (version >= 3) input.readUTF() else ""
+        val nib = name.substringBefore('@').takeIf { it.isNotEmpty() }?.let(Nib::valueOf)
+        val angle = name.substringAfter('@', "").toIntOrNull() ?: Chisel.DEFAULT_ANGLE
+        require(angle in 0..90)
         val smoothing = if (version >= 3) input.readUnsignedByte() else 20
         require(smoothing <= 100)
         val style = if (version >= 2) LineStyle.valueOf(input.readUTF()) else LineStyle.SOLID
@@ -93,7 +99,7 @@ fun decodeInk(bytes: ByteArray): InkPoints =
             require(figure.breaks.zipWithNext().all { (a,b) -> a < b })
             if (figure.kind == ShapeKind.ARROW) require((figure.breaks.firstOrNull() ?: count) == 65)
         }
-        InkPoints(points, sensitivity, style, band, nib, smoothing, figure)
+        InkPoints(points, sensitivity, style, band, nib, smoothing, figure, angle)
     }
 
 fun pressureWidth(width: Float, pressure: Float, sensitivity: Int): Float =
@@ -194,7 +200,7 @@ fun eraseInk(ink: InkPoints, width: Float, from: InkPoint, to: InkPoint, radius:
         val a = pts[i]
         val b = pts.getOrElse(i + 1) { a }
         val diameter = ink.nib?.let { nib ->
-            nib.diameter(width, ink.sensitivity, a, b)
+            nib.diameter(width, ink.sensitivity, a, b, ink.angle)
         } ?: segmentWidth(width, ink.sensitivity, a, b)
         val hit = intersection(a, b, from, to, radius + diameter / 2) ?: continue
         if (whole || pts.size == 1) return emptyList()

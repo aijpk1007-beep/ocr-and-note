@@ -18,6 +18,7 @@ internal data class Brush(
     val nib: Nib = Nib.FOUNTAIN,
     val tenths: Int = 0,
     val reach: MarkerReach = MarkerReach.FULL,
+    val angle: Int = Chisel.DEFAULT_ANGLE,
 ) {
     val activeNib get() = if (tool == InkTool.HIGHLIGHTER) Nib.HIGHLIGHT else nib
     val widths get() = if (tool == InkTool.PEN) penWidths else broadWidths
@@ -41,13 +42,14 @@ private fun SharedPreferences.readBrush(key: String, default: Brush): Brush = Br
     Nib.pens.firstOrNull { it.name == getString("$key.nib", null) } ?: default.nib,
     getInt("$key.tenths", 0),
     MarkerReach.entries.firstOrNull { it.name == getString("$key.reach", null) } ?: MarkerReach.FULL,
+    getInt("$key.angle", Chisel.DEFAULT_ANGLE).coerceIn(0, 90),
 )
 
 private fun SharedPreferences.Editor.writeBrush(key: String, brush: Brush) =
     putBoolean("$key.marker", brush.tool == InkTool.HIGHLIGHTER)
         .putBoolean("$key.tape", brush.tool == InkTool.TAPE)
         .putInt("$key.color", brush.color).putInt("$key.size", brush.size)
-        .putInt("$key.tenths", brush.tenths).putString("$key.reach", brush.reach.name)
+        .putInt("$key.angle", brush.angle).putInt("$key.tenths", brush.tenths).putString("$key.reach", brush.reach.name)
         .putString("$key.nib", brush.nib.name)
         .putString("$key.style", brush.style.name).putString("$key.mode", brush.mode.name)
         .putInt("$key.pressure", brush.sensitivity).putInt("$key.smoothing", brush.smoothing)

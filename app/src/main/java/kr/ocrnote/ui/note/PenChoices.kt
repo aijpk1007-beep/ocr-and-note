@@ -1,5 +1,6 @@
 package kr.ocrnote.ui.note
 
+import kr.ocrnote.core.note.Nib
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -164,6 +165,8 @@ internal fun WidthPanel(settings: InkSettings) {
     ValueSlider(label, "%.2fmm".format(brush.mm), kind.fraction(brush.mm),
         ((kind.maxMm - kind.minMm) / if (kind == WidthKind.PEN) .5f else 1f).toInt(),
         { settings.applyBrush(brush.withMm(kind.fromFraction(it))) })
+    if (brush.tool == InkTool.PEN && brush.nib == Nib.CALLIGRAPHY) ValueSlider("펜촉 각도", "${brush.angle}°",
+        brush.angle / 90f, 6, { settings.applyBrush(brush.copy(angle = (it * 90).roundToInt())) })
     // Quick picks drawn at their real thickness; a long press stores the current width in that slot.
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         settings.presets(kind).forEachIndexed { i, mm ->
